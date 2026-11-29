@@ -14,6 +14,7 @@ using WuwatappoNative.Ui;
 internal static class Program
 {
     static readonly List<string> OffsetCommands = new();
+    static int _lbRefreshCalls;
 
     [STAThread]
     static int Main(string[] args)
@@ -1212,6 +1213,168 @@ internal static class Program
                         throw new InvalidOperationException("Atlas rotation button must stop propagation and update state: " + atlasToggled);
                     Console.WriteLine("PASS: atlas cards expose rotation toggles for owned/unowned character/accessory entries, not emotes.");
 
+                    // 社区排行榜：导航顺序、免责声明、双榜、自己的高亮。
+                    var lbLoaded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    core.NavigationCompleted += (_, ev) => lbLoaded.TrySetResult(ev.IsSuccess);
+                    core.Navigate("https://wuwatappo.local/index.html?preview=leaderboard#page=leaderboard");
+                    if (!await lbLoaded.Task) throw new InvalidOperationException("leaderboard preview navigation failed.");
+                    await Task.Delay(900);
+                    string lbBootJson = JsonSerializer.Deserialize<string>(
+                        await core.ExecuteScriptAsync("JSON.stringify(window.__previewBoot(window.__previewMode))"));
+                    var lbBoot = JsonNode.Parse(lbBootJson) as JsonObject
+                        ?? throw new InvalidOperationException("leaderboard preview boot missing");
+                    boot = lbBoot;
+                    core.PostWebMessageAsJson(JsonSerializer.Serialize(new { evt = "boot", data = lbBoot }));
+                    await Task.Delay(800);
+                    string lbUiJson = await core.ExecuteScriptAsync(@"
+                      (() => JSON.stringify({
+                        tabs: [...document.querySelectorAll('.tab')].map(x => x.dataset.page),
+                        tabVisible: !document.querySelector('.tab[data-page=""leaderboard""]')?.classList.contains('hidden'),
+                        title: document.getElementById('pageTitle')?.textContent || '',
+                        disclaimer: document.querySelector('.leaderboard-disclaimer')?.textContent || '',
+                        activeTab: document.querySelector('[data-lb-board=""luck""]')?.classList.contains('active'),
+                        rows: [...document.querySelectorAll('.leaderboard-row')].map(x => (x.textContent || '').replace(/\s+/g, ' ').trim()),
+                        self: !!document.querySelector('.leaderboard-row.self'),
+                        xss: !!document.querySelector('#leaderboardList img'),
+                        literal: [...document.querySelectorAll('.leaderboard-row')].some(x => (x.textContent || '').includes('<img')),
+                        help: document.getElementById('lbLuckHelp')?.textContent.trim() || '',
+                        helpScale: [...document.querySelectorAll('.leaderboard-local .setting-sub')].some(x => (x.textContent || '').includes('每箱平均')),
+                        luckBlocks: document.querySelectorAll('.leaderboard-luck-block').length,
+                        luckMarker: document.querySelector('.leaderboard-luck-marker')?.getAttribute('style') || '',
+                        luckAxis: document.querySelector('.leaderboard-luck-axis')?.textContent || '',
+                        luckRaw: [...document.querySelectorAll('.leaderboard-local .setting-sub')].map(x => x.textContent || '').find(t => t.includes('原始平均')) || '',
+                        big: [...document.querySelectorAll('.leaderboard-big')].map(x => x.textContent || '')
+                      }))()");
+                    var lbUi = JsonNode.Parse(JsonSerializer.Deserialize<string>(lbUiJson)!)!.AsObject();
+                    var lbTabs = lbUi["tabs"]!.AsArray().Select(x => x!.GetValue<string>()).ToArray();
+                    var lbRows = lbUi["rows"]!.AsArray().Select(x => x!.GetValue<string>()).ToArray();
+                    if (Array.IndexOf(lbTabs, "leaderboard") != Array.IndexOf(lbTabs, "settings") - 1
+                        || !lbUi["tabVisible"]!.GetValue<bool>()
+                        || lbUi["title"]!.GetValue<string>() != "排行榜"
+                        || !lbUi["disclaimer"]!.GetValue<string>().Contains("第三方", StringComparison.Ordinal)
+                        || !lbUi["activeTab"]!.GetValue<bool>()
+                        || lbRows.Length < 3 || !lbUi["self"]!.GetValue<bool>()
+                        || !lbRows[0].Contains("欧皇A", StringComparison.Ordinal)
+                        || lbUi["xss"]!.GetValue<bool>() || !lbUi["literal"]!.GetValue<bool>()
+                        || lbUi["help"]!.GetValue<string>() != "?"
+                        || !lbUi["helpScale"]!.GetValue<bool>()
+                        || lbUi["luckBlocks"]!.GetValue<int>() != 8
+                        || !lbUi["luckMarker"]!.GetValue<string>().Contains("67.0%", StringComparison.Ordinal)
+                        || !lbUi["luckAxis"]!.GetValue<string>().Contains("非酋", StringComparison.Ordinal)
+                        || !lbUi["luckAxis"]!.GetValue<string>().Contains("欧皇", StringComparison.Ordinal)
+                        || !lbUi["luckRaw"]!.GetValue<string>().Contains("4.10", StringComparison.Ordinal)
+                        || !lbUi["luckRaw"]!.GetValue<string>().Contains("42", StringComparison.Ordinal)
+                        || !lbUi["big"]!.AsArray().Any(x => x!.GetValue<string>().Contains('%')))
+                        throw new InvalidOperationException("Leaderboard page did not render tabs/disclaimer/rows/self: " + lbUiJson);
+                    await core.ExecuteScriptAsync("document.getElementById('lbLuckHelp')?.click()");
+                    await Task.Delay(300);
+                    string luckHelpJson = await core.ExecuteScriptAsync(@"
+                      (() => JSON.stringify({
+                        modal: !document.getElementById('modalHost')?.classList.contains('hidden'),
+                        title: document.querySelector('#modalHost .about-title')?.textContent || '',
+                        text: document.querySelector('#modalHost .leaderboard-help-body')?.textContent || '',
+                        chips: document.querySelectorAll('#modalHost .leaderboard-weight').length
+                      }))()");
+                    var luckHelp = JsonNode.Parse(JsonSerializer.Deserialize<string>(luckHelpJson)!)!.AsObject();
+                    if (!luckHelp["modal"]!.GetValue<bool>()
+                        || !luckHelp["title"]!.GetValue<string>().Contains("欧气值", StringComparison.Ordinal)
+                        || !luckHelp["text"]!.GetValue<string>().Contains("史诗", StringComparison.Ordinal)
+                        || !luckHelp["text"]!.GetValue<string>().Contains("20", StringComparison.Ordinal)
+                        || !luckHelp["text"]!.GetValue<string>().Contains("平滑", StringComparison.Ordinal)
+                        || luckHelp["chips"]!.GetValue<int>() != 4)
+                        throw new InvalidOperationException("Leaderboard luck help did not explain weights/smoothing: " + luckHelpJson);
+                    await core.ExecuteScriptAsync("document.getElementById('lbLuckHelpClose')?.click()");
+                    await Task.Delay(200);
+                    string luckHelpClosed = await core.ExecuteScriptAsync(
+                        "document.getElementById('modalHost')?.classList.contains('hidden') ? 'hidden' : 'open'");
+                    if (JsonSerializer.Deserialize<string>(luckHelpClosed) != "hidden")
+                        throw new InvalidOperationException("Leaderboard luck help did not close: " + luckHelpClosed);
+                    Console.WriteLine("PASS: leaderboard luck help explains weights, example, smoothing and sample threshold.");
+                    if (_lbRefreshCalls < 1)
+                        throw new InvalidOperationException("Opening the leaderboard must refresh it once: " + _lbRefreshCalls);
+                    int refreshBeforeSwitch = _lbRefreshCalls;
+                    await core.ExecuteScriptAsync("document.querySelector('.tab[data-page=\"settings\"]')?.click()");
+                    await Task.Delay(400);
+                    await core.ExecuteScriptAsync("document.querySelector('.tab[data-page=\"leaderboard\"]')?.click()");
+                    await Task.Delay(800);
+                    if (_lbRefreshCalls != refreshBeforeSwitch)
+                        throw new InvalidOperationException("Leaderboard refreshed again inside the 5-minute throttle: "
+                            + refreshBeforeSwitch + " -> " + _lbRefreshCalls);
+                    Console.WriteLine("PASS: opening the leaderboard refreshes once and menu re-entry stays inside the 5-minute throttle.");
+                    await core.ExecuteScriptAsync("document.querySelector('[data-lb-board=\"collection\"]')?.click()");
+                    await Task.Delay(700);
+                    string lbCollectionJson = await core.ExecuteScriptAsync(@"
+                      (() => JSON.stringify({
+                        active: document.querySelector('[data-lb-board=""collection""]')?.classList.contains('active'),
+                        rows: [...document.querySelectorAll('.leaderboard-row')].map(x => (x.textContent || '').replace(/\s+/g, ' ').trim())
+                      }))()");
+                    var lbCollection = JsonNode.Parse(JsonSerializer.Deserialize<string>(lbCollectionJson)!)!.AsObject();
+                    if (!lbCollection["active"]!.GetValue<bool>()
+                        || !lbCollection["rows"]!.AsArray().Any(x => x!.GetValue<string>().Contains('%')))
+                        throw new InvalidOperationException("Leaderboard collection tab did not render percentages: " + lbCollectionJson);
+                    await core.ExecuteScriptAsync("document.getElementById('lbSync')?.click()");
+                    await Task.Delay(700);
+                    string lbAfterSyncJson = await core.ExecuteScriptAsync(@"
+                      (() => JSON.stringify({
+                        rows: [...document.querySelectorAll('.leaderboard-row')].map(x => (x.textContent || '').replace(/\s+/g, ' ').trim())
+                      }))()");
+                    var lbAfterSync = JsonNode.Parse(JsonSerializer.Deserialize<string>(lbAfterSyncJson)!)!.AsObject();
+                    var afterSyncRows = lbAfterSync["rows"]!.AsArray().Select(x => x!.GetValue<string>()).ToArray();
+                    if (!afterSyncRows.Any(x => x.Contains('%')) || afterSyncRows.Any(x => x.Contains("/箱")))
+                        throw new InvalidOperationException("Syncing from the collection tab must keep collection rows: " + lbAfterSyncJson);
+                    Console.WriteLine("PASS: leaderboard nav sits above settings; disclaimer, luck/collection boards and self highlight render.");
+
+                    // 首次进入拒绝后隐藏入口，设置里可重新启用。
+                    var consentLoaded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    core.NavigationCompleted += (_, ev) => consentLoaded.TrySetResult(ev.IsSuccess);
+                    core.Navigate("https://wuwatappo.local/index.html?preview=leaderboard-consent#page=leaderboard");
+                    if (!await consentLoaded.Task) throw new InvalidOperationException("leaderboard consent preview navigation failed.");
+                    await Task.Delay(900);
+                    string consentBootJson = JsonSerializer.Deserialize<string>(
+                        await core.ExecuteScriptAsync("JSON.stringify(window.__previewBoot(window.__previewMode))"));
+                    var consentBoot = JsonNode.Parse(consentBootJson) as JsonObject
+                        ?? throw new InvalidOperationException("leaderboard consent boot missing");
+                    boot = consentBoot;
+                    core.PostWebMessageAsJson(JsonSerializer.Serialize(new { evt = "boot", data = consentBoot }));
+                    await Task.Delay(500);
+                    string consentUi = await core.ExecuteScriptAsync(@"
+                      (() => JSON.stringify({
+                        modal: !document.getElementById('modalHost')?.classList.contains('hidden'),
+                        text: document.querySelector('#modalHost .about-title')?.textContent || ''
+                      }))()");
+                    var consentState = JsonNode.Parse(JsonSerializer.Deserialize<string>(consentUi)!)!.AsObject();
+                    if (!consentState["modal"]!.GetValue<bool>()
+                        || !consentState["text"]!.GetValue<string>().Contains("社区第三方排行榜", StringComparison.Ordinal))
+                        throw new InvalidOperationException("Leaderboard consent modal did not render: " + consentUi);
+                    await core.ExecuteScriptAsync("document.getElementById('lbConsentDecline')?.click()");
+                    await Task.Delay(900);
+                    string declinedUi = await core.ExecuteScriptAsync(@"
+                      (() => JSON.stringify({
+                        hidden: document.querySelector('.tab[data-page=""leaderboard""]')?.classList.contains('hidden'),
+                        page: document.getElementById('pageTitle')?.textContent || '',
+                        reenable: document.getElementById('leaderboardOpenBtn')?.textContent || ''
+                      }))()");
+                    var declinedState = JsonNode.Parse(JsonSerializer.Deserialize<string>(declinedUi)!)!.AsObject();
+                    if (!declinedState["hidden"]!.GetValue<bool>()
+                        || !declinedState["reenable"]!.GetValue<string>().Contains("重新启用", StringComparison.Ordinal))
+                        throw new InvalidOperationException("Declining leaderboard consent must hide the tab and keep a settings re-enable button: " + declinedUi);
+                    await core.ExecuteScriptAsync("document.getElementById('leaderboardOpenBtn')?.click()");
+                    await Task.Delay(300);
+                    await core.ExecuteScriptAsync("document.getElementById('lbConsentAccept')?.click()");
+                    await Task.Delay(900);
+                    string reenabledUi = await core.ExecuteScriptAsync(@"
+                      (() => JSON.stringify({
+                        hidden: document.querySelector('.tab[data-page=""leaderboard""]')?.classList.contains('hidden'),
+                        title: document.getElementById('pageTitle')?.textContent || '',
+                        rows: document.querySelectorAll('.leaderboard-row').length
+                      }))()");
+                    var reenabledState = JsonNode.Parse(JsonSerializer.Deserialize<string>(reenabledUi)!)!.AsObject();
+                    if (reenabledState["hidden"]!.GetValue<bool>()
+                        || reenabledState["title"]!.GetValue<string>() != "排行榜"
+                        || reenabledState["rows"]!.GetValue<int>() < 3)
+                        throw new InvalidOperationException("Re-enabling the leaderboard from settings did not restore the tab/page: " + reenabledUi);
+                    Console.WriteLine("PASS: leaderboard consent decline hides the entry and settings can re-enable it.");
+
                     var i18nLoaded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                     core.NavigationCompleted += (_, ev) => i18nLoaded.TrySetResult(ev.IsSuccess);
                     core.Navigate("https://wuwatappo.local/index.html?preview=settings&lang=en#page=settings");
@@ -1481,6 +1644,31 @@ internal static class Program
             }
             case "favorite":
                 return new JsonObject { ["favorite"] = data["on"]?.GetValue<bool>() ?? false };
+            case "leaderboard.refresh":
+                _lbRefreshCalls++;
+                return LeaderboardStatus(boot, data);
+            case "leaderboard.status":
+            case "leaderboard.sync":
+                return LeaderboardStatus(boot, data);
+            case "leaderboard.consent":
+            {
+                string value = data["value"]?.GetValue<string>() ?? "";
+                var lb = LeaderboardBoot(boot);
+                lb["consent"] = value == "declined" ? "declined" : "accepted:1";
+                lb["paused"] = false;
+                return value == "declined"
+                    ? new JsonObject { ["consent"] = "declined", ["canParticipate"] = true }
+                    : LeaderboardStatus(boot, data);
+            }
+            case "leaderboard.pause":
+            {
+                var lb = LeaderboardBoot(boot);
+                lb["paused"] = data["paused"]?.GetValue<bool>() ?? false;
+                return LeaderboardStatus(boot, data);
+            }
+            case "leaderboard.withdraw":
+                LeaderboardBoot(boot)["consent"] = "declined";
+                return new JsonObject { ["ok"] = true };
             case "settings.set":
                 foreach (var kv in data)
                     settings[kv.Key] = kv.Value?.DeepClone();
@@ -1622,6 +1810,93 @@ internal static class Program
         ["previewUrl"] = "",
         ["gameRoleId"] = 0,
     };
+
+    static JsonObject LeaderboardBoot(JsonObject boot)
+    {
+        if (boot["leaderboard"] is JsonObject lb) return lb;
+        lb = new JsonObject
+        {
+            ["consent"] = "accepted:1",
+            ["consentVersion"] = 1,
+            ["configured"] = true,
+            ["paused"] = false,
+            ["canParticipate"] = true,
+            ["region"] = "cn",
+            ["nickname"] = "Daniel兔兔",
+            ["maskedUid"] = "103****55",
+            ["season"] = "2026-11",
+            ["risk"] = "",
+        };
+        boot["leaderboard"] = lb;
+        return lb;
+    }
+
+    static JsonObject LeaderboardStatus(JsonObject boot, JsonObject data)
+    {
+        var lb = LeaderboardBoot(boot);
+        bool accepted = (lb["consent"]?.GetValue<string>() ?? "") == "accepted:1";
+        bool configured = lb["configured"]?.GetValue<bool>() ?? true;
+        bool collection = (data["board"]?.GetValue<string>() ?? "luck") == "collection";
+        var local = accepted ? new JsonObject
+        {
+            ["collection"] = new JsonObject
+            {
+                ["percent"] = 64.2,
+                ["ownedCount"] = 52,
+                ["totalCount"] = 81,
+                ["types"] = new JsonObject
+                {
+                    ["character_skin"] = new JsonObject { ["ownedCount"] = 20, ["totalCount"] = 30 },
+                    ["accessory"] = new JsonObject { ["ownedCount"] = 18, ["totalCount"] = 27 },
+                    ["emote"] = new JsonObject { ["ownedCount"] = 14, ["totalCount"] = 24 },
+                },
+            },
+            ["luck"] = new JsonObject
+            {
+                ["score"] = 4.35,
+                ["raw"] = 4.1,
+                ["chestCount"] = 42,
+                ["sampleTarget"] = 20,
+                ["enough"] = true,
+                ["season"] = "2026-11",
+            },
+        } : null;
+        JsonObject board = null;
+        if (configured && accepted)
+        {
+            var entries = new JsonArray
+            {
+                new JsonObject { ["rank"] = 1, ["nickname"] = "欧皇A", ["maskedUid"] = "100****01", ["score"] = collection ? 92.5 : 8.42, ["chestCount"] = 66, ["ownedCount"] = 72 },
+                new JsonObject { ["rank"] = 2, ["nickname"] = "欧皇B", ["maskedUid"] = "100****02", ["score"] = collection ? 88.1 : 7.18, ["chestCount"] = 51, ["ownedCount"] = 69 },
+                new JsonObject { ["rank"] = 3, ["nickname"] = "Daniel兔兔", ["maskedUid"] = "103****55", ["score"] = collection ? 64.2 : 4.35, ["chestCount"] = 42, ["ownedCount"] = 52, ["isSelf"] = true },
+                new JsonObject { ["rank"] = 4, ["nickname"] = "<img src=x onerror=window.__lbXss=1>恶意昵称", ["maskedUid"] = "100****04", ["score"] = collection ? 40.0 : 2.0, ["chestCount"] = 21, ["ownedCount"] = 33 },
+            };
+            board = new JsonObject
+            {
+                ["updatedAt"] = "2026-11-28 10:00",
+                ["entries"] = entries,
+                ["self"] = new JsonObject { ["rank"] = 3, ["nickname"] = "Daniel兔兔", ["maskedUid"] = "103****55", ["score"] = collection ? 64.2 : 4.35 },
+            };
+        }
+        return new JsonObject
+        {
+            ["consent"] = lb["consent"]?.DeepClone(),
+            ["consentVersion"] = 1,
+            ["configured"] = configured,
+            ["paused"] = lb["paused"]?.DeepClone() ?? false,
+            ["canParticipate"] = lb["canParticipate"]?.DeepClone() ?? true,
+            ["region"] = lb["region"]?.DeepClone() ?? "cn",
+            ["nickname"] = lb["nickname"]?.DeepClone() ?? "Daniel兔兔",
+            ["maskedUid"] = lb["maskedUid"]?.DeepClone() ?? "103****55",
+            ["season"] = "2026-11",
+            ["risk"] = lb["risk"]?.DeepClone() ?? "",
+            ["local"] = local,
+            ["localError"] = "",
+            ["board"] = board,
+            ["boardFetchedAt"] = 0,
+            ["rateLimited"] = false,
+        };
+    }
 
     static JsonObject AtlasItem(long mainId, string assetName, string type, string name, string rarity) => new()
     {

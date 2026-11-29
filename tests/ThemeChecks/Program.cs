@@ -3,9 +3,12 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using WuwatappoNative.Assets;
 using WuwatappoNative.Core;
@@ -77,6 +80,7 @@ internal static class Program
             CheckTrayHideOtherPets();
             CheckContextMenuDismissBehavior();
             CheckRemoteBlink();
+            CheckLeaderboard();
             CheckChestNotificationFilters();
             CheckAdvancedSynthRemoved();
             if (args.Length > 0 && File.Exists(args[0])) CheckExternalPresetFile(args[0]);
@@ -3121,6 +3125,210 @@ internal static class Program
         Console.WriteLine("PASS: remote/companion blink phases, shared clock, cache-friendly head and settings wiring.");
     }
 
+    static void CheckLeaderboard()
+    {
+        var cfg = new Settings
+        {
+            UserId = 143765,
+            PlayerId = 103242655,
+            Nickname = "Daniel兔兔",
+            ServerRegion = "cn",
+        };
+        Assert(new Settings().LeaderboardApiUrl == LeaderboardService.DefaultApiUrl,
+            "Leaderboard must default to the self-hosted tappoHang service URL.");
+        var identity = LeaderboardIdentity.From(cfg);
+        Assert(identity.CanParticipate
+                && identity.Key == "cn:143765:103242655"
+                && identity.MaskedGameUid == "103****55",
+            "Leaderboard identity must use the dual UID pair and mask the public game UID.");
+        Assert(!LeaderboardIdentity.From(new Settings { UserId = 143765, PlayerId = 0 }).CanParticipate,
+            "An account without a bound game character must not participate.");
+        var scopedConsent = new Settings
+        {
+            LeaderboardConsent = "accepted:1",
+            LeaderboardConsentScope = identity.Key,
+        };
+        Assert(LeaderboardPolicy.EffectiveConsent(scopedConsent, identity) == "accepted:1",
+            "Consent must apply to its bound identity.");
+        scopedConsent.LeaderboardConsentScope = "cn:1:2";
+        Assert(LeaderboardPolicy.EffectiveConsent(scopedConsent, identity) == "",
+            "Switching to another account on the same PC must require fresh consent.");
+        var pausedScoped = new Settings { LeaderboardPaused = true, LeaderboardPausedScope = identity.Key };
+        Assert(LeaderboardPolicy.EffectivePaused(pausedScoped, identity),
+            "Pause must apply to its bound identity.");
+        pausedScoped.LeaderboardPausedScope = "cn:1:2";
+        Assert(!LeaderboardPolicy.EffectivePaused(pausedScoped, identity),
+            "Switching accounts must not inherit another account's paused state.");
+        Assert(LeaderboardPolicy.WeightOf("epic") == 30
+                && LeaderboardPolicy.WeightOf("rare") == 10
+                && LeaderboardPolicy.WeightOf("uncommon") == 3
+                && LeaderboardPolicy.WeightOf("common") == 1,
+            "Rarity weights must match the documented leaderboard rules.");
+        Assert(LeaderboardPolicy.MaxLedgerEvents >= 5000
+                && LeaderboardPolicy.SyncIntervalMs >= 30 * 60 * 1000L,
+            "The ledger and sync interval must be sized for heavy chest users.");
+        var seasonTime = new DateTimeOffset(2026, 11, 15, 12, 0, 0, TimeSpan.FromHours(8));
+        Assert(LeaderboardPolicy.SeasonId(seasonTime) == "2026-11"
+                && LeaderboardPolicy.PreviousSeasonId(seasonTime) == "2026-10",
+            "The luck board must use a natural-month season.");
+        var luck = LeaderboardPolicy.ComputeLuck(new[]
+        {
+            new AcquisitionEvent { Rarity = "epic" },
+            new AcquisitionEvent { Rarity = "common" },
+        });
+        Assert(luck.Count == 2 && Math.Abs(luck.Sum - 31) < 0.001
+                && Math.Abs(luck.Raw - 15.5) < 0.001
+                && Math.Abs(luck.Smoothed - 91.0 / 22.0) < 0.001,
+            "Luck must be the weighted mean smoothed toward the prior with K=20.");
+        Assert(LeaderboardPolicy.IsAccepted("accepted:1") && LeaderboardPolicy.IsDeclined("declined")
+                && !LeaderboardPolicy.IsAccepted("") && !LeaderboardPolicy.IsDeclined(""),
+            "Leaderboard consent must distinguish accepted/declined/undecided.");
+        Assert(LeaderboardPolicy.NormalizeDisplayName(new string('A', 30)).Length == 24,
+            "Leaderboard display names must be bounded.");
+
+        string previousRoot = Paths.Root;
+        string testRoot = Path.Combine(Path.GetTempPath(), "wuwa-leaderboard-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Paths.Root = testRoot;
+            Directory.CreateDirectory(testRoot);
+            var now = DateTimeOffset.Now;
+            string currentSeason = LeaderboardPolicy.SeasonId(now);
+            long nowMs = now.ToUnixTimeMilliseconds();
+            AcquisitionLedgerStore.Record(identity, "chest_left", 1, "character_skin", "epic", 1000, nowMs);
+            AcquisitionLedgerStore.Record(identity, "chest_right", 2, "accessory", "common", 1000, nowMs);
+            AcquisitionLedgerStore.Record(identity, "chest_left", 3, "emote", "rare", 1000,
+                now.AddMonths(-3).ToUnixTimeMilliseconds());
+            var currentEvents = AcquisitionLedgerStore.Events(identity, currentSeason);
+            Assert(currentEvents.Count == 2 && currentEvents.Any(x => x.Rarity == "epic"),
+                "The monthly ledger must keep the current month and drop older seasons.");
+            Assert(currentEvents.All(x => x.Id.StartsWith("nat_" + x.TsMs + "_")
+                    && x.Id.Length == 4 + x.TsMs.ToString().Length + 1 + 8),
+                "Ledger event ids must use nat_<tsMs>_<8hex> so server-side event sources are recognizable.");
+            Assert(AcquisitionLedgerStore.Events(identity, "", nowMs - 1).Count == 2,
+                "Server-provided season start must filter ledger events by timestamp, not local month.");
+            AcquisitionLedgerStore.Clear(identity);
+            Assert(AcquisitionLedgerStore.Events(identity, currentSeason).Count == 0,
+                "Clearing the leaderboard must clear the acquisition ledger.");
+
+            LeaderboardStore.SaveAccount(new LeaderboardAccountState
+            {
+                Key = identity.Key,
+                Token = "test-token",
+                LastSyncMs = 123,
+                AcceptedDay = "2026-11-15",
+                AcceptedCount = 2,
+            });
+            var account = LeaderboardStore.LoadAccount(identity.Key);
+            Assert(account.Token == "test-token" && account.AcceptedCount == 2,
+                "Leaderboard account state must round-trip.");
+            LeaderboardStore.SaveBoard(new LeaderboardBoardCache
+            {
+                Key = "cn:luck:2026-11",
+                Board = "luck",
+                Region = "cn",
+                Season = "2026-11",
+                Etag = "W/\"1\"",
+                Payload = "{\"entries\":[]}",
+            });
+            Assert(LeaderboardStore.LoadBoard("cn:luck:2026-11").Payload.Contains("entries"),
+                "Leaderboard board cache must round-trip.");
+            LeaderboardStore.ClearBoards("cn");
+            Assert(LeaderboardStore.LoadBoard("cn:luck:2026-11").Payload.Length == 0,
+                "Switching/clearing a region must clear board caches.");
+        }
+        finally
+        {
+            Paths.Root = previousRoot;
+            try { Directory.Delete(testRoot, true); } catch { }
+        }
+
+        var catalog = new Catalog();
+        catalog.ByType["character_skin"] = new Dictionary<long, AssetEntry>
+        {
+            [1] = new AssetEntry { Id = 1, Type = "character_skin", Rarity = "epic" },
+            [2] = new AssetEntry { Id = 2, Type = "character_skin", Rarity = "rare" },
+            [3] = new AssetEntry { Id = 3, Type = "character_skin", Rarity = "uncommon" },
+            [4] = new AssetEntry { Id = 4, Type = "character_skin", Rarity = "common" },
+        };
+        foreach (var pair in catalog.ByType["character_skin"])
+            catalog.Rarities[pair.Key] = pair.Value.Rarity;
+        var bag = new JsonArray
+        {
+            new JsonObject { ["asset_id"] = 1, ["asset_type"] = "character_skin", ["rarity"] = "epic" },
+            new JsonObject { ["asset_id"] = 4, ["asset_type"] = "character_skin", ["rarity"] = "common" },
+        };
+        var snapshot = CollectionSnapshotBuilder.Build(bag, catalog);
+        Assert(snapshot.AssetIds.SequenceEqual(new long[] { 1, 4 })
+                && snapshot.Stats.OwnedCount == 2
+                && snapshot.Stats.TotalCount == 4
+                && Math.Abs(snapshot.Stats.Percent - (31.0 / 44.0 * 100)) < 0.01
+                && snapshot.Stats.Types["character_skin"].OwnedCount == 2,
+            "Collection snapshot must compute weighted rarity completion from the official bag shape.");
+
+        using var service = new LeaderboardService(
+            cfg, catalog, _ => Task.FromResult(bag), () => 1234);
+        var payload = service.BuildSyncPayload(identity, "2026-11", snapshot, new[]
+        {
+            new AcquisitionEvent
+            {
+                Id = "event-1", TsMs = 1, Source = "chest_left", AssetId = 1,
+                Type = "character_skin", Rarity = "epic", ClickConsume = 1000,
+            },
+        });
+        string payloadJson = payload.ToJsonString();
+        Assert(payloadJson.Contains("tappoUserId") && payloadJson.Contains("gameUid")
+                && payloadJson.Contains("assetIds") && payloadJson.Contains("chestCount")
+                && !payloadJson.Contains("Token") && !payloadJson.Contains("Cuid")
+                && !payloadJson.Contains("SdkDeviceNum"),
+            "Leaderboard payload must contain the dual UID whitelist and never the official credentials.");
+
+        var declinedCfg = new Settings
+        {
+            UserId = 143765,
+            PlayerId = 103242655,
+            Nickname = "Daniel兔兔",
+            ServerRegion = "cn",
+            LeaderboardConsent = "declined",
+            LeaderboardConsentScope = identity.Key,
+            LeaderboardApiUrl = "https://leaderboard.invalid",
+        };
+        var counting = new CountingHandler();
+        using (var declinedService = new LeaderboardService(
+            declinedCfg, catalog, _ => Task.FromResult(bag), () => 0, counting))
+        {
+            declinedService.SyncAsync(false).GetAwaiter().GetResult();
+        }
+        Assert(counting.Calls == 0,
+            "Declining leaderboard consent must prevent every leaderboard network request.");
+
+        string app = ReadRepoSource("wwwroot", "app.js");
+        string i18n = ReadRepoSource("wwwroot", "i18n.js");
+        string panel = ReadRepoSource("src", "Ui", "PanelWindow.cs");
+        string config = ReadRepoSource("src", "Core", "Config.cs");
+        Assert(app.IndexOf("key: 'leaderboard'", StringComparison.Ordinal) > 0
+                && app.IndexOf("key: 'leaderboard'", StringComparison.Ordinal)
+                    < app.IndexOf("key: 'settings'", StringComparison.Ordinal)
+                && app.Contains("renderLeaderboard", StringComparison.Ordinal)
+                && app.Contains("maybeShowLeaderboardConsent", StringComparison.Ordinal)
+                && app.Contains("leaderboard.consent", StringComparison.Ordinal)
+                && app.Contains("data-lb-board", StringComparison.Ordinal),
+            "Leaderboard must sit above settings and expose the page/consent bindings.");
+        Assert(panel.Contains("leaderboard = _app.Leaderboard.BootPayload()", StringComparison.Ordinal)
+                && panel.Contains("case \"leaderboard.status\"", StringComparison.Ordinal)
+                && panel.Contains("case \"leaderboard.consent\"", StringComparison.Ordinal)
+                && panel.Contains("case \"leaderboard.sync\"", StringComparison.Ordinal)
+                && config.Contains("LeaderboardConsent", StringComparison.Ordinal)
+                && config.Contains("LeaderboardApiUrl", StringComparison.Ordinal),
+            "Panel boot/settings must expose leaderboard status, consent and sync commands.");
+        Assert(i18n.Contains("'nav.leaderboard'", StringComparison.Ordinal)
+                && i18n.Contains("'leaderboard.consent.title'", StringComparison.Ordinal)
+                && i18n.Contains("'settings.leaderboard.title'", StringComparison.Ordinal),
+            "English/Japanese dictionaries must cover the leaderboard page and consent flow.");
+
+        Console.WriteLine("PASS: dual UID identity, monthly luck policy, ledger/cache/payload privacy and leaderboard wiring.");
+    }
+
     static void CheckHiddenMemberVisibility()
     {
         string remote = ReadRepoSource("src", "Pet", "RemoteCatWindow.cs");
@@ -3908,5 +4116,16 @@ internal static class Program
         var field = target.GetType().GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
         if (field == null) throw new InvalidOperationException("Field not found: " + name);
         field.SetValue(target, value);
+    }
+
+    sealed class CountingHandler : HttpMessageHandler
+    {
+        public int Calls { get; private set; }
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        }
     }
 }

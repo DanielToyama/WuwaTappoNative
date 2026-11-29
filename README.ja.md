@@ -25,6 +25,8 @@ Wuwatappo Native は WuwaTappo 1.0.2 の Windows ネイティブ実装です。C
 - ✅ カスタムコンパニオンに対応：ローカル装飾ペット、ランダム一括追加、複数選択削除、個別位置、一時非表示
 - ✅ キャラクターとアクセサリーの外観ローテーションに対応し、間隔を設定して自動切り替え
 - ✅ 宝箱通知をレアリティとカテゴリでフィルター可能
+- ✅ コミュニティの第三者ランキングに対応：運勢 / コレクション、開封記録の自動同期、色の目盛り（初回利用時は同意が必要）
+- ✅ マルチプレイのキャラクターとカスタムコンパニオンのまばたきに対応（設定で無効化可能）
 - ✅ トレイメニューから他のキャラクターのペットをすばやく非表示にできる
 - ✅ テーマカラーから配色セット全体を自動生成、スムーズなカラーピッカー、画像からの自動色抽出に対応
 - ✅ 操作パネルの背景画像アップロード、透明度/ぼかしの調整、テーマプリセットの保存と自動ローテーションに対応
@@ -257,14 +259,14 @@ dotnet run --project tests/SqliteChecks/SqliteChecks.csproj -c Release
 PowerShell 7 と Inno Setup 6.7 以上が必要です。
 
 ```powershell
-pwsh -File .\installer\build.ps1 -Version 0.3.7
+pwsh -File .\installer\build.ps1 -Version 0.4.0
 ```
 
 出力：
 
 ```text
-dist/WuwatappoNative-0.3.7-Setup.exe
-dist/WuwatappoNative-0.3.7-portable.zip
+dist/WuwatappoNative-0.4.0-Setup.exe
+dist/WuwatappoNative-0.4.0-portable.zip
 dist/WuwatappoTokenExtractor-1.1.2-x64.zip
 ```
 

@@ -28,6 +28,10 @@ public static class Paths
     public static string ClickLedgerFile => Path.Combine(Root, "click_ledger.json");
     /// <summary>面板关闭期间领取到的宝箱奖励；下次打开面板时补进「最近获得」。</summary>
     public static string RecentChestFile => Path.Combine(Root, "recent_chests.json");
+    /// <summary>社区排行榜匿名凭据、待上报状态与榜单缓存。</summary>
+    public static string LeaderboardFile => Path.Combine(Root, "leaderboard.json");
+    /// <summary>按账号隔离的开箱事件账本，用于欧气榜月度统计。</summary>
+    public static string AcquisitionLedgerFile => Path.Combine(Root, "acquisition_ledger.json");
     public static string UpdatesDir => Path.Combine(Root, "updates");
     /// <summary>日志根目录；按天滚动的 app/diag 日志和合成 JSONL 都放在这里。</summary>
     public static string LogsDir => Path.Combine(Root, "logs");

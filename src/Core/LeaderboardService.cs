@@ -1,0 +1,604 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Reflection;
+using System.Text;
+using System.Text.Json.Nodes;
+using System.Threading;
+using System.Threading.Tasks;
+using WuwatappoNative.Assets;
+
+namespace WuwatappoNative.Core;
+
+/// <summary>
+/// 社区排行榜客户端：匿名 HTTP、双 UID 身份、月度开箱账本、频控与本地缓存。
+/// 默认使用 tappoHang 自建服务；服务器不可达时降级为本地统计。
+/// 绝不上报官方 token/Cuid/设备号。
+/// </summary>
+internal sealed class LeaderboardService : IDisposable
+{
+    internal const string DefaultApiUrl = "https://p.danieluu.top:39000/tappo/api/leaderboard";
+
+    readonly Settings _cfg;
+    readonly Catalog _catalog;
+    readonly Func<CancellationToken, Task<JsonArray>> _bagLoader;
+    readonly Func<long> _totalConsume;
+    readonly HttpClient _http;
+    readonly SemaphoreSlim _gate = new(1, 1);
+    bool _disposed;
+    LeaderboardCollectionSnapshot _collectionCache;
+    string _collectionCacheKey = "";
+    long _collectionCacheAtMs;
+    const long CollectionCacheMs = 60 * 1000L;
+    string _serverSeasonId = "";
+    long _serverSeasonResetMs;
+    double _serverPriorMean = LeaderboardPolicy.DefaultPriorMean;
+    long _serverConfigAtMs;
+    string _serverConfigRegion = "";
+    const long ServerConfigTtlMs = 10 * 60 * 1000L;
+
+    internal LeaderboardService(
+        Settings cfg, Catalog catalog,
+        Func<CancellationToken, Task<JsonArray>> bagLoader, Func<long> totalConsume,
+        HttpMessageHandler handler = null)
+    {
+        _cfg = cfg ?? throw new ArgumentNullException(nameof(cfg));
+        _catalog = catalog;
+        _bagLoader = bagLoader;
+        _totalConsume = totalConsume ?? (() => 0);
+        HttpMessageHandler effective = handler ?? new HttpClientHandler { UseCookies = false };
+        _http = new HttpClient(effective, disposeHandler: handler == null)
+        {
+            Timeout = TimeSpan.FromSeconds(10),
+        };
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd(ClientUserAgent());
+    }
+
+    internal LeaderboardIdentity Identity => LeaderboardIdentity.From(_cfg);
+    internal string EffectiveConsent => LeaderboardPolicy.EffectiveConsent(_cfg, Identity);
+    internal bool EffectivePaused => LeaderboardPolicy.EffectivePaused(_cfg, Identity);
+    internal bool Configured => !string.IsNullOrWhiteSpace(_cfg.LeaderboardApiUrl);
+
+    internal object BootPayload()
+    {
+        var identity = Identity;
+        var account = LeaderboardStore.LoadAccount(identity.Key);
+        return new
+        {
+            consent = EffectiveConsent ?? "",
+            consentVersion = LeaderboardPolicy.ConsentVersion,
+            configured = Configured,
+            paused = EffectivePaused,
+            canParticipate = identity.CanParticipate,
+            region = identity.Region,
+            nickname = identity.DisplayName,
+            maskedUid = identity.MaskedGameUid,
+            season = !string.IsNullOrEmpty(_serverSeasonId)
+                ? _serverSeasonId : LeaderboardPolicy.SeasonId(CurrentSeasonTime()),
+            risk = account.Risk ?? "",
+        };
+    }
+
+    async Task<LeaderboardCollectionSnapshot> LoadCollectionAsync(
+        LeaderboardIdentity identity, bool force, CancellationToken cancellationToken)
+    {
+        long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (!force && _collectionCache != null
+            && _collectionCacheKey == identity.Key
+            && nowMs - _collectionCacheAtMs < CollectionCacheMs)
+            return _collectionCache;
+        var bag = await _bagLoader(cancellationToken);
+        var snapshot = CollectionSnapshotBuilder.Build(bag, _catalog);
+        _collectionCache = snapshot;
+        _collectionCacheKey = identity.Key;
+        _collectionCacheAtMs = nowMs;
+        return snapshot;
+    }
+
+    /// <summary>
+    /// 赛季必须由服务端下发：不同区服/时区在月初不能各按本机时间切账本。
+    /// /v1/config 失败时回退本地月份，不阻塞页面。
+    /// </summary>
+    async Task EnsureServerConfigAsync(LeaderboardIdentity identity, CancellationToken cancellationToken)
+    {
+        if (!Configured) return;
+        long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (_serverConfigRegion == identity.Region && nowMs - _serverConfigAtMs < ServerConfigTtlMs)
+            return;
+        try
+        {
+            using var request = new HttpRequestMessage(
+                HttpMethod.Get, Resolve("v1/config?region=" + Uri.EscapeDataString(identity.Region)));
+            using var response = await _http.SendAsync(request, cancellationToken);
+            if (!response.IsSuccessStatusCode) return;
+            string body = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (JsonNode.Parse(body) is not JsonObject obj || ReadLong(obj["schema"]) != 1) return;
+            string season = ReadString(obj["seasonId"]);
+            long reset = ReadLong(obj["seasonResetAtMs"]);
+            double prior = ReadDouble(obj["luckPriorMean"]);
+            _serverSeasonId = season;
+            _serverSeasonResetMs = reset;
+            if (prior > 0) _serverPriorMean = prior;
+            _serverConfigAtMs = nowMs;
+            _serverConfigRegion = identity.Region;
+        }
+        catch (Exception ex)
+        {
+            Log.Debug("排行榜配置读取失败 " + ex.GetType().Name, "leaderboard");
+        }
+    }
+
+    (string Season, long ResetMs) CurrentSeason(LeaderboardIdentity identity)
+    {
+        string local = LeaderboardPolicy.SeasonId(CurrentSeasonTime());
+        if (string.IsNullOrEmpty(_serverSeasonId)) return (local, 0);
+        return (_serverSeasonId, _serverSeasonResetMs);
+    }
+
+    /// <summary>页面状态：本地统计 + 缓存的榜单。includeLocal 会读取官方背包，只在同意后调用。</summary>
+    internal async Task<object> StatusAsync(
+        string board, bool includeLocal, CancellationToken cancellationToken = default)
+    {
+        var identity = Identity;
+        bool accepted = LeaderboardPolicy.IsAccepted(EffectiveConsent);
+        if (accepted && Configured) await EnsureServerConfigAsync(identity, cancellationToken);
+        var (season, resetMs) = CurrentSeason(identity);
+        var account = LeaderboardStore.LoadAccount(identity.Key);
+        object local = null;
+        string localError = "";
+        // 暂停只停止上传，本地统计仍需展示。
+        if (includeLocal && accepted && identity.CanParticipate)
+        {
+            try
+            {
+                var snapshot = await LoadCollectionAsync(identity, force: false, cancellationToken);
+                var events = AcquisitionLedgerStore.Events(identity, season, resetMs);
+                var luck = LeaderboardPolicy.ComputeLuck(events, _serverPriorMean);
+                local = new
+                {
+                    collection = CollectionPayload(snapshot),
+                    luck = new
+                    {
+                        score = Math.Round(luck.Smoothed, 2),
+                        raw = Math.Round(luck.Raw, 2),
+                        chestCount = luck.Count,
+                        sampleTarget = LeaderboardPolicy.MinChests,
+                        enough = luck.Count >= LeaderboardPolicy.MinChests,
+                        season,
+                    },
+                };
+            }
+            catch (Exception ex)
+            {
+                localError = ex.Message;
+                Log.Write("排行榜本地统计失败：" + ex.Message);
+            }
+        }
+
+        var cache = LeaderboardStore.LoadBoard(BoardKey(identity.Region, NormalizeBoard(board), season));
+        return new
+        {
+            consent = EffectiveConsent ?? "",
+            consentVersion = LeaderboardPolicy.ConsentVersion,
+            configured = Configured,
+            paused = EffectivePaused,
+            canParticipate = identity.CanParticipate,
+            region = identity.Region,
+            nickname = identity.DisplayName,
+            maskedUid = identity.MaskedGameUid,
+            season,
+            risk = account.Risk ?? "",
+            board = ParsePayload(cache.Payload),
+            boardFetchedAt = cache.FetchedAtMs,
+            local,
+            localError,
+            rateLimited = IsSyncRateLimited(account, CurrentSeasonTime().ToUnixTimeMilliseconds(), force: false),
+        };
+    }
+
+    /// <summary>拉取榜单；未配置服务端时直接返回本地状态。</summary>
+    internal async Task<object> RefreshBoardAsync(
+        string board, bool force, CancellationToken cancellationToken = default)
+    {
+        board = NormalizeBoard(board);
+        var identity = Identity;
+        if (!Configured || !LeaderboardPolicy.IsAccepted(EffectiveConsent) || !identity.CanParticipate)
+            return await StatusAsync(board, includeLocal: true, cancellationToken);
+        await EnsureServerConfigAsync(identity, cancellationToken);
+        var (season, _) = CurrentSeason(identity);
+        var now = CurrentSeasonTime();
+        var cache = LeaderboardStore.LoadBoard(BoardKey(identity.Region, board, season));
+        long nowMs = now.ToUnixTimeMilliseconds();
+        long minGap = force ? LeaderboardPolicy.ManualRefreshMs : LeaderboardPolicy.BoardRefreshMs;
+        if (!force && cache.FetchedAtMs > 0 && nowMs - cache.FetchedAtMs < minGap)
+            return await StatusAsync(board, includeLocal: true, cancellationToken);
+        if (force && cache.FetchedAtMs > 0 && nowMs - cache.FetchedAtMs < LeaderboardPolicy.ManualRefreshMs)
+            return await StatusAsync(board, includeLocal: true, cancellationToken);
+
+        try
+        {
+            string url = "v1/boards?board=" + Uri.EscapeDataString(board)
+                + "&region=" + Uri.EscapeDataString(identity.Region)
+                + "&seasonId=" + Uri.EscapeDataString(season)
+                + "&limit=100";
+            using var request = new HttpRequestMessage(HttpMethod.Get, Resolve(url));
+            if (!string.IsNullOrEmpty(cache.Etag)) request.Headers.TryAddWithoutValidation("If-None-Match", cache.Etag);
+            using var response = await _http.SendAsync(request, cancellationToken);
+            if (response.StatusCode == HttpStatusCode.NotModified && cache.Payload.Length > 0)
+            {
+                cache.FetchedAtMs = nowMs;
+                LeaderboardStore.SaveBoard(cache);
+            }
+            else if (response.IsSuccessStatusCode)
+            {
+                string body = await response.Content.ReadAsStringAsync(cancellationToken);
+                if (JsonNode.Parse(body) is JsonObject obj && ReadLong(obj["schema"]) == 1)
+                {
+                    cache.Board = board;
+                    cache.Region = identity.Region;
+                    cache.Season = season;
+                    cache.Etag = response.Headers.ETag?.Tag ?? "";
+                    cache.FetchedAtMs = nowMs;
+                    cache.Payload = body;
+                    LeaderboardStore.SaveBoard(cache);
+                }
+            }
+            else
+            {
+                Log.Warn("排行榜刷新失败 status=" + (int)response.StatusCode, "leaderboard");
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("排行榜刷新异常 " + ex.GetType().Name + ": " + ex.Message, "leaderboard");
+        }
+        return await StatusAsync(board, includeLocal: true, cancellationToken);
+    }
+
+    /// <summary>上传当前收集快照与当月开箱事件。返回最新状态；失败不抛给 UI。</summary>
+    internal async Task<object> SyncAsync(
+        bool force, string board = "luck", bool includeLocalInResult = true,
+        CancellationToken cancellationToken = default)
+    {
+        var identity = Identity;
+        if (!LeaderboardPolicy.IsAccepted(EffectiveConsent))
+            return await StatusAsync(NormalizeBoard(board), includeLocal: false, cancellationToken);
+        if (!identity.CanParticipate)
+            return await StatusAsync(NormalizeBoard(board), includeLocal: false, cancellationToken);
+        if (EffectivePaused)
+            return await StatusAsync(NormalizeBoard(board), includeLocal: includeLocalInResult, cancellationToken);
+        if (!Configured)
+            return await StatusAsync(NormalizeBoard(board), includeLocal: includeLocalInResult, cancellationToken);
+
+        var now = CurrentSeasonTime();
+        long nowMs = now.ToUnixTimeMilliseconds();
+
+        LeaderboardAccountState account = null;
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            // 账号状态必须在拿到单飞锁后再读：手动同步和自动同步并发时，避免旧 token/旧时间戳覆盖新状态。
+            account = LeaderboardStore.LoadAccount(identity.Key);
+            if (IsSyncRateLimited(account, nowMs, force))
+            {
+                account.Pending = true;
+                LeaderboardStore.SaveAccount(account);
+                return await StatusAsync(NormalizeBoard(board), includeLocal: includeLocalInResult, cancellationToken);
+            }
+            // 只有确定要真正上传时才拉服务端赛季配置，避免自动同步 tick 反复请求。
+            await EnsureServerConfigAsync(identity, cancellationToken);
+            var (season, resetMs) = CurrentSeason(identity);
+            if (!EffectivePaused)
+            {
+                var snapshot = await LoadCollectionAsync(identity, force: true, cancellationToken);
+                var events = AcquisitionLedgerStore.Events(identity, season, resetMs);
+                var payload = BuildSyncPayload(identity, season, snapshot, events);
+                string payloadJson = payload.ToJsonString();
+                HttpResponseMessage response = null;
+                JsonObject obj = null;
+                HttpStatusCode responseStatus = 0;
+                try
+                {
+                    // 服务端 token 被轮换/本地丢失时，允许一次无 token 重试；
+                    // 服务端会按双 UID + 冷却/IP 限制决定是否恢复，客户端不会无限循环。
+                    for (int attempt = 0; attempt < 2; attempt++)
+                    {
+                        using var request = new HttpRequestMessage(HttpMethod.Post, Resolve("v1/sync"))
+                        {
+                            Content = new StringContent(payloadJson, Encoding.UTF8, "application/json"),
+                        };
+                        if (!string.IsNullOrEmpty(account.Token))
+                            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", account.Token);
+                        response?.Dispose();
+                        response = await _http.SendAsync(request, cancellationToken);
+                        responseStatus = response.StatusCode;
+                        string body = await response.Content.ReadAsStringAsync(cancellationToken);
+                        obj = JsonNode.Parse(body) as JsonObject;
+                        if (response.StatusCode == HttpStatusCode.Unauthorized
+                            && attempt == 0 && !string.IsNullOrEmpty(account.Token))
+                        {
+                            account.Token = "";
+                            LeaderboardStore.SaveAccount(account);
+                            continue;
+                        }
+                        break;
+                    }
+                }
+                finally { response?.Dispose(); }
+                account.LastAttemptMs = nowMs;
+                if (response != null && (int)responseStatus >= 200 && (int)responseStatus <= 299
+                    && obj != null && ReadLong(obj["schema"]) == 1)
+                {
+                    string token = ReadString(obj["token"]);
+                    if (!string.IsNullOrEmpty(token)) account.Token = token;
+                    account.LastSyncMs = nowMs;
+                    account.Failures = 0;
+                    account.Pending = false;
+                    account.Risk = ReadString(obj["risk"]);
+                    if (account.AcceptedDay != now.ToString("yyyy-MM-dd"))
+                    {
+                        account.AcceptedDay = now.ToString("yyyy-MM-dd");
+                        account.AcceptedCount = 0;
+                    }
+                    account.AcceptedCount++;
+                    SaveBoardFromSync(obj, identity, season);
+                    Log.Info(
+                        "排行榜同步完成 season=" + ReadString(obj["seasonId"])
+                        + " accepted=" + ReadLong(obj["acceptedEvents"])
+                        + " ignored=" + ReadLong(obj["ignoredEvents"])
+                        + " dropped=" + ReadLong(obj["droppedEvents"])
+                        + " risk=" + account.Risk,
+                        "leaderboard");
+                }
+                else
+                {
+                    account.Failures++;
+                    if (responseStatus == HttpStatusCode.Conflict)
+                        account.Risk = "identity_conflict";
+                    else if (responseStatus == (HttpStatusCode)429)
+                        account.Risk = "risk_pending";
+                    else
+                        account.Risk = "sync_failed";
+                    account.Pending = true;
+                    Log.Warn("排行榜同步失败 status=" + (int)responseStatus, "leaderboard");
+                }
+                LeaderboardStore.SaveAccount(account);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (account != null)
+            {
+                account.Failures++;
+                account.LastAttemptMs = nowMs;
+                account.Pending = true;
+                account.Risk = "sync_failed";
+                LeaderboardStore.SaveAccount(account);
+            }
+            Log.Warn("排行榜同步异常 " + ex.GetType().Name + ": " + ex.Message, "leaderboard");
+        }
+        finally
+        {
+            _gate.Release();
+        }
+        return await StatusAsync(NormalizeBoard(board), includeLocal: includeLocalInResult, cancellationToken);
+    }
+
+    internal async Task<object> WithdrawAsync(CancellationToken cancellationToken = default)
+    {
+        var identity = Identity;
+        var account = LeaderboardStore.LoadAccount(identity.Key);
+        if (Configured && !string.IsNullOrEmpty(account.Token))
+        {
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Post, Resolve("v1/withdraw"));
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", account.Token);
+                using var response = await _http.SendAsync(request, cancellationToken);
+                _ = response.StatusCode;
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("排行榜退出请求失败 " + ex.GetType().Name + ": " + ex.Message, "leaderboard");
+            }
+        }
+        LeaderboardStore.ClearAccount(identity.Key);
+        LeaderboardStore.ClearBoards(identity.Region);
+        AcquisitionLedgerStore.Clear(identity);
+        _collectionCache = null;
+        _collectionCacheKey = "";
+        return new { ok = true };
+    }
+
+    /// <summary>开箱成功后记账；未同意/暂停/无游戏角色时不写。</summary>
+    internal void RecordChest(string source, long assetId, string type, string rarity, long clickConsume, long nowMs)
+    {
+        if (!LeaderboardPolicy.IsAccepted(EffectiveConsent)) return;
+        var identity = Identity;
+        if (!identity.CanParticipate) return;
+        AcquisitionLedgerStore.Record(identity, source, assetId, type, rarity, clickConsume, nowMs);
+    }
+
+    /// <summary>测试/诊断：构造提交 JSON，断言不包含官方 token/Cuid 等字段。</summary>
+    internal JsonObject BuildSyncPayload(
+        LeaderboardIdentity identity, string season, LeaderboardCollectionSnapshot snapshot,
+        IReadOnlyList<AcquisitionEvent> events)
+    {
+        var ids = new JsonArray();
+        foreach (long id in snapshot.AssetIds) ids.Add(id);
+        var eventArray = new JsonArray();
+        foreach (var item in events)
+        {
+            eventArray.Add(new JsonObject
+            {
+                ["id"] = item.Id,
+                ["tsMs"] = item.TsMs,
+                ["source"] = item.Source,
+                ["assetId"] = item.AssetId,
+                ["type"] = item.Type,
+                ["rarity"] = LeaderboardPolicy.NormalizeRarity(item.Rarity),
+                ["clickConsume"] = item.ClickConsume,
+            });
+        }
+        return new JsonObject
+        {
+            ["schema"] = 1,
+            ["seasonId"] = season,
+            ["tappoUserId"] = identity.TappoUserId,
+            ["gameUid"] = identity.GameUid,
+            ["region"] = identity.Region,
+            ["nickname"] = LeaderboardPolicy.NormalizeDisplayName(identity.DisplayName),
+            ["totalClickConsume"] = _totalConsume(),
+            ["clientVersion"] = ClientVersion(),
+            ["nonce"] = Guid.NewGuid().ToString("N"),
+            ["collection"] = new JsonObject
+            {
+                ["assetIds"] = ids,
+                ["catalogVersion"] = snapshot.CatalogVersion,
+            },
+            ["luck"] = new JsonObject
+            {
+                ["chestCount"] = events.Count,
+                ["events"] = eventArray,
+            },
+        };
+    }
+
+    static object CollectionPayload(LeaderboardCollectionSnapshot snapshot)
+    {
+        var stats = snapshot.Stats;
+        return new
+        {
+            percent = Math.Round(stats.Percent, 2),
+            ownedCount = stats.OwnedCount,
+            totalCount = stats.TotalCount,
+            ownedWeight = Math.Round(stats.OwnedWeight, 2),
+            totalWeight = Math.Round(stats.TotalWeight, 2),
+            types = stats.Types.ToDictionary(
+                pair => pair.Key,
+                pair => new
+                {
+                    percent = Math.Round(pair.Value.Percent, 2),
+                    ownedCount = pair.Value.OwnedCount,
+                    totalCount = pair.Value.TotalCount,
+                }),
+            rarities = stats.Rarities.ToDictionary(
+                pair => pair.Key,
+                pair => new
+                {
+                    ownedCount = pair.Value.OwnedCount,
+                    totalCount = pair.Value.TotalCount,
+                }),
+        };
+    }
+
+    bool IsSyncRateLimited(LeaderboardAccountState state, long nowMs, bool force)
+    {
+        if (state == null) return false;
+        if (state.AcceptedDay == DateTimeOffset.FromUnixTimeMilliseconds(nowMs).ToLocalTime().ToString("yyyy-MM-dd")
+            && state.AcceptedCount >= LeaderboardPolicy.MaxAcceptedPerDay)
+            return true;
+        long gap = force ? LeaderboardPolicy.ManualRefreshMs : LeaderboardPolicy.SyncIntervalMs;
+        return state.LastAttemptMs > 0 && nowMs - state.LastAttemptMs < gap;
+    }
+
+    void SaveBoardFromSync(JsonObject response, LeaderboardIdentity identity, string season)
+    {
+        if (response["boards"] is not JsonObject boards) return;
+        foreach (var pair in boards)
+        {
+            if (pair.Value is not JsonObject board) continue;
+            string name = NormalizeBoard(pair.Key);
+            var cache = new LeaderboardBoardCache
+            {
+                Key = BoardKey(identity.Region, name, season),
+                Board = name,
+                Region = identity.Region,
+                Season = season,
+                Etag = ReadString(board["etag"]),
+                FetchedAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                Payload = board.ToJsonString(),
+            };
+            LeaderboardStore.SaveBoard(cache);
+        }
+    }
+
+    Uri Resolve(string relative)
+    {
+        string baseUrl = _cfg.LeaderboardApiUrl.TrimEnd('/') + "/";
+        return new Uri(new Uri(baseUrl, UriKind.Absolute), relative);
+    }
+
+    static JsonNode ParsePayload(string payload)
+    {
+        if (string.IsNullOrWhiteSpace(payload)) return null;
+        try { return JsonNode.Parse(payload); } catch { return null; }
+    }
+
+    static string BoardKey(string region, string board, string season) => region + ":" + board + ":" + season;
+
+    static string NormalizeBoard(string board) => string.Equals(board, "collection", StringComparison.OrdinalIgnoreCase)
+        ? "collection" : "luck";
+
+    static DateTimeOffset CurrentSeasonTime() => DateTimeOffset.Now;
+
+    static string ClientVersion()
+    {
+        var assembly = typeof(LeaderboardService).Assembly;
+        string info = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        return string.IsNullOrWhiteSpace(info)
+            ? assembly.GetName().Version?.ToString() ?? "0" : info;
+    }
+
+    static string ClientUserAgent() => "WuwatappoNative/" + ClientVersion();
+
+    static long ReadLong(JsonNode node)
+    {
+        try
+        {
+            if (node is JsonValue value)
+            {
+                if (value.TryGetValue<long>(out long l)) return l;
+                if (value.TryGetValue<int>(out int i)) return i;
+                if (value.TryGetValue<string>(out string s) && long.TryParse(s, out long parsed)) return parsed;
+            }
+        }
+        catch { }
+        return 0;
+    }
+
+    static string ReadString(JsonNode node)
+    {
+        try { return node is JsonValue value && value.TryGetValue<string>(out string s) ? s ?? "" : ""; }
+        catch { return ""; }
+    }
+
+    static double ReadDouble(JsonNode node)
+    {
+        try
+        {
+            if (node is JsonValue value)
+            {
+                if (value.TryGetValue<double>(out double d)) return d;
+                if (value.TryGetValue<long>(out long l)) return l;
+                if (value.TryGetValue<string>(out string s)
+                    && double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed))
+                    return parsed;
+            }
+        }
+        catch { }
+        return 0;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _gate.Dispose();
+        _http.Dispose();
+    }
+}

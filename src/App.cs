@@ -37,6 +37,8 @@ public sealed class App : ApplicationContext
 
     /// <summary>只读公告服务；只在设置页渲染，不打扰其他页面。</summary>
     public AnnouncementService Announcements { get; }
+    /// <summary>社区排行榜客户端；未配置服务端时只提供本地统计。</summary>
+    internal LeaderboardService Leaderboard { get; }
     System.Threading.Timer _autoChestTimer;
     System.Threading.Timer _autoBoostTimer;
     System.Threading.Timer _clickRefreshTimer;
@@ -47,6 +49,7 @@ public sealed class App : ApplicationContext
     System.Threading.Timer _gameModeRuleTimer;
     System.Threading.Timer _compatibilityTimer;
     System.Threading.Timer _announcementTimer;
+    System.Threading.Timer _leaderboardSyncTimer;
     readonly object _gameModeRuleGate = new();
     bool _gameModeRuleMatched;
     volatile bool _gameModeRuleAuto;
@@ -92,6 +95,8 @@ public sealed class App : ApplicationContext
         Cfg.LaunchAtLogin = AutoStart.Sync(Cfg.LaunchAtLogin, Cfg.RunAsAdmin);
         AnimationTimer.FrameRate = Cfg.AnimationFps;
         Auth = new AuthService(Cfg);
+        Leaderboard = new LeaderboardService(
+            Cfg, Catalog, LoadBagArrayAsync, () => Auth.TotalClickConsume);
         _clickUserId = Auth.UserId;
         Room = new RoomManager(Auth, Cfg, () => OnlineBlockedReason);
         // 辅助功能：可用点击低于 1000 时自动补 10000；定时检查而不是依赖某个点击事件。
@@ -234,6 +239,8 @@ public sealed class App : ApplicationContext
         _compatibilityTimer = new System.Threading.Timer(_ => _ = RefreshCompatibilityAsync(), null, 2500, 30 * 60 * 1000);
         // 公告独立拉取；只在设置页显示，失败静默忽略。
         _announcementTimer = new System.Threading.Timer(_ => _ = RefreshAnnouncementsAsync(), null, 3500, 30 * 60 * 1000);
+        // 排行榜自动同步：启动 20 秒后检查，之后每 5 分钟检查；服务端 30 分钟内最多接受一次。
+        _leaderboardSyncTimer = new System.Threading.Timer(_ => _ = SyncLeaderboardAsync(), null, 20_000, 5 * 60 * 1000);
         // 进程内存/GDI 观测：启动 1 分钟后首次采样，之后每 5 分钟一次；只读计数器，不做 GC。
         _memoryTimer = new System.Threading.Timer(_ => LogMemorySnapshot(), null, 60_000, 300_000);
         ApplyAutoClickTimer();
@@ -450,6 +457,15 @@ public sealed class App : ApplicationContext
             Panel?.Push("announcementHistory", Announcements.All);
         }
         catch { }
+    }
+
+    /// <summary>周期上传本月开箱事件；未同意、暂停、未登录或无游戏角色时由服务层直接跳过。</summary>
+    async Task SyncLeaderboardAsync()
+    {
+        // 自动同步会读取背包；未登录/不在线/被兼容性门禁拦截时不要反复打官方接口，等下次定时器再试。
+        if (!Auth.HasToken || !Auth.CanUseOnline || !string.IsNullOrEmpty(OnlineBlockedReason)) return;
+        try { await Leaderboard.SyncAsync(false, "luck", includeLocalInResult: false); }
+        catch (Exception ex) { Log.Warn("排行榜自动同步失败 " + ex.GetType().Name + ": " + ex.Message, "leaderboard"); }
     }
 
     /// <summary>
@@ -919,6 +935,16 @@ public sealed class App : ApplicationContext
                 // 面板关闭时 chest 事件会被丢弃；先由原生层记录，面板下次启动再补进「最近获得」。
                 RecentChestStore.Add(id, (Cfg.ServerRegion == "global" ? "global" : "cn") + ":" + (Auth.Cuid ?? ""));
                 if (string.IsNullOrEmpty(type)) type = GuessAssetType(id);
+                // 排行榜欧气账本只记录真正的开箱；同意/暂停状态由服务内部判断。
+                string chestRarity = ApiClient.ReadString(resp?["rarity"]);
+                if (string.IsNullOrEmpty(chestRarity))
+                    chestRarity = ApiClient.ReadString(resp?["data"]?["rarity"]);
+                if (string.IsNullOrEmpty(chestRarity)
+                    && Catalog.Rarities.TryGetValue(id, out string catalogRarity))
+                    chestRarity = catalogRarity;
+                Leaderboard.RecordChest(
+                    place == "right" ? "chest_right" : "chest_left",
+                    id, type, chestRarity, consume, Auth.ServerNowMs);
                 Pet.BeginInvoke(new Action(() => Pet.ShowPrize(type, id)));
             }
             Panel?.Push("chest", resp);
@@ -1243,6 +1269,12 @@ public sealed class App : ApplicationContext
         if (outcome.Success) return outcome.Items;
         if (outcome.Cancelled) throw new OperationCanceledException(cancellationToken);
         throw new ApiException(outcome.Code != 0 ? outcome.Code : -1, outcome.Error, outcome.RequestId, outcome.HttpStatus);
+    }
+
+    async Task<JsonArray> LoadBagArrayAsync(CancellationToken cancellationToken)
+    {
+        JsonNode items = await LoadBagAsync(cancellationToken);
+        return items as JsonArray ?? new JsonArray();
     }
 
     /// <summary>
@@ -1961,7 +1993,10 @@ public sealed class App : ApplicationContext
             try { _autoClickTimer?.Dispose(); } catch { }
             try { _gameModeRuleTimer?.Dispose(); } catch { }
             try { _clicksPushTimer?.Dispose(); } catch { }
+            try { _announcementTimer?.Dispose(); } catch { }
+            try { _leaderboardSyncTimer?.Dispose(); } catch { }
             try { _memoryTimer?.Dispose(); } catch { }
+            try { Leaderboard.Dispose(); } catch { }
             try { Room.Dispose(); } catch { }
             try { Store.Dispose(); } catch { }
             try { Auth.Api.Dispose(); } catch { }

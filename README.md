@@ -23,6 +23,8 @@ Wuwatappo Native 是 WuwaTappo 1.0.2 的 Windows 原生实现，使用 C# / .NET
 - ✅ 支持自定义伙伴：本地装饰伙伴、随机批量添加、多选删除、独立位置和临时隐藏
 - ✅ 支持角色与配件外观轮换，可按间隔自动切换
 - ✅ 支持宝箱通知按稀有度和类别筛选
+- ✅ 支持社区第三方排行榜：欧气榜/收集榜、开箱自动同步与颜色刻度（首次使用需同意）
+- ✅ 支持联机角色与自定义伙伴眨眼，可在设置中关闭
 - ✅ 支持从托盘菜单快速隐藏其他角色桌宠
 - ✅ 支持主题色自动生成整套配色、平滑取色器和图片自动取色
 - ✅ 支持操作台背景图上传、透明度/模糊调节、主题预设保存与自动轮换
@@ -253,14 +255,14 @@ dotnet run --project tests/SqliteChecks/SqliteChecks.csproj -c Release
 需要 PowerShell 7 和 Inno Setup 6.7 或更高版本。
 
 ```powershell
-pwsh -File .\installer\build.ps1 -Version 0.3.7
+pwsh -File .\installer\build.ps1 -Version 0.4.0
 ```
 
 输出：
 
 ```text
-dist/WuwatappoNative-0.3.7-Setup.exe
-dist/WuwatappoNative-0.3.7-portable.zip
+dist/WuwatappoNative-0.4.0-Setup.exe
+dist/WuwatappoNative-0.4.0-portable.zip
 dist/WuwatappoTokenExtractor-1.1.2-x64.zip
 ```
 

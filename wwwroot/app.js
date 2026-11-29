@@ -8,6 +8,7 @@
     preset: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.5 9.7l5.9-.9L12 3.5Z"/></svg>',
     room: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 20a5.5 5.5 0 0 1 11 0"/><circle cx="17.5" cy="9.5" r="2.4"/><path d="M15 20a4.5 4.5 0 0 1 6 0"/></svg>',
     companion: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20s-7-4.4-7-9.2A3.8 3.8 0 0 1 12 8a3.8 3.8 0 0 1 7 2.8C19 15.6 12 20 12 20Z"/><path d="M9.5 12.5h5M12 10v5"/></svg>',
+    leaderboard: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20V10h4v10M10 20V4h4v16M15 20v-7h4v7"/><path d="M3 20h18"/></svg>',
     settings: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6h.09A1.7 1.7 0 0 0 10.1 3.05V3a2 2 0 1 1 4 0v.09A1.7 1.7 0 0 0 15 4.6a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9v.09A1.7 1.7 0 0 0 20.95 10.1H21a2 2 0 1 1 0 4h-.09A1.7 1.7 0 0 0 19.4 15Z"/></svg>'
   };
   // 轮换按钮：两枚加粗的循环箭头，沿用 currentColor，无文字。
@@ -20,6 +21,7 @@
     { key: 'preset', title: '我的预设', titleKey: 'nav.preset', icon: 'preset' },
     { key: 'room', title: '联机', titleKey: 'nav.room', icon: 'room' },
     { key: 'companion', title: '自定义伙伴', titleKey: 'nav.companion', icon: 'companion' },
+    { key: 'leaderboard', title: '排行榜', titleKey: 'nav.leaderboard', icon: 'leaderboard' },
     { key: 'settings', title: '设置', titleKey: 'nav.settings', icon: 'settings' }
   ];
 
@@ -36,6 +38,12 @@
   }
   function pageTitleOf(page) {
     return page ? tr(page.titleKey, page.title) : '';
+  }
+  function leaderboardDeclined() {
+    return state.boot?.leaderboard?.consent === 'declined';
+  }
+  function leaderboardAccepted() {
+    return state.boot?.leaderboard?.consent === 'accepted:1';
   }
 
   const RARITY_TEXT = { epic: '史诗', rare: '稀有', uncommon: '优良', common: '普通' };
@@ -113,6 +121,12 @@
     bagNewIds: [],
     bagRecentIds: [],
     bagActionUntil: 0,
+    leaderboard: null,
+    leaderboardBoard: 'luck',
+    leaderboardLoading: false,
+    leaderboardError: '',
+    leaderboardConsentOpen: false,
+    leaderboardRefreshedAt: 0,
     disclaimerOpen: false,
     uacPromptOpen: false,
     update: null,
@@ -1535,6 +1549,10 @@
         if (prevRoomSig !== roomSignature(data.room)) renderRoom();
       } else if (state.page === 'companion') {
         renderCompanion();
+      } else if (state.page === 'leaderboard') {
+        if (leaderboardDeclined()) navigate('settings');
+        else if (state.leaderboard) renderLeaderboardPage(state.leaderboard);
+        else renderLeaderboard();
       }
       maybeShowDisclaimer();
       maybeShowUacPrompt();
@@ -1704,6 +1722,9 @@
       const label = btn.querySelector('span');
       if (pageInfo && label) label.textContent = pageTitleOf(pageInfo);
     });
+    document.querySelectorAll('.tab').forEach(btn => {
+      if (btn.dataset.page === 'leaderboard') btn.classList.toggle('hidden', leaderboardDeclined());
+    });
     const page = PAGES.find(p => p.key === state.page);
     document.getElementById('pageTitle').textContent = pageTitleOf(page);
     updateSynthBadge();
@@ -1720,6 +1741,7 @@
   }
 
   function navigate(key) {
+    if (key === 'leaderboard' && leaderboardDeclined()) key = 'settings';
     state.page = key;
     resetDocumentScroll();
     renderChrome();
@@ -1728,6 +1750,7 @@
 
   function renderPage() {
     resetDocumentScroll();
+    if (state.page === 'leaderboard' && leaderboardDeclined()) state.page = 'settings';
     const host = document.getElementById('pageHost');
     // 自定义伙伴是纯本地装饰，不依赖登录/联机；未登录或暂停时也可管理。
     if (!isLogged() && state.page !== 'settings' && state.page !== 'companion') {
@@ -1747,6 +1770,7 @@
     else if (state.page === 'preset') renderPreset();
     else if (state.page === 'room') renderRoom();
     else if (state.page === 'companion') renderCompanion();
+    else if (state.page === 'leaderboard') renderLeaderboard();
     else renderSettings();
   }
 
@@ -2183,6 +2207,10 @@
   /** 登录/切换账号或区服后清空内存里的账号数据，防止新账号看到旧账号的背包/收藏。 */
   function resetAccountScopedState(regionChanged = false) {
     state.bag = null;
+    state.leaderboard = null;
+    state.leaderboardBoard = 'luck';
+    state.leaderboardError = '';
+    state.leaderboardRefreshedAt = 0;
     state.bagNewReady = false;
     state.bagRecentIds = [];
     state.bagNewIds = [];
@@ -5917,12 +5945,351 @@
     </table>`;
   }
 
+  /* ---------------- 社区排行榜 ---------------- */
+
+  function maybeShowLeaderboardConsent(force = false) {
+    const lb = state.boot?.leaderboard;
+    if (!lb || state.leaderboardConsentOpen) return;
+    if (!force && (lb.consent === 'accepted:1' || lb.consent === 'declined')) return;
+    if (state.disclaimerOpen || state.uacPromptOpen) {
+      setTimeout(() => maybeShowLeaderboardConsent(force), 400);
+      return;
+    }
+    state.leaderboardConsentOpen = true;
+    modal(`<div class="about">
+      <div class="about-title">${tr('leaderboard.consent.title', '参与社区第三方排行榜')}</div>
+      <div class="about-note">
+        <p>${tr('leaderboard.consent.collect', '为了统计排行榜，我们会收集：')}</p>
+        <ul>
+          <li>${tr('leaderboard.consent.itemUid', '你的 Tappo 数据 ID 与游戏 UID')}</li>
+          <li>${tr('leaderboard.consent.itemRegion', '你所在的 Tappo 区服')}</li>
+          <li>${tr('leaderboard.consent.itemName', '你的游戏昵称（仅用于榜单显示）')}</li>
+          <li>${tr('leaderboard.consent.itemAtlas', '你的图鉴拥有数据')}</li>
+          <li>${tr('leaderboard.consent.itemChest', '你本月开箱获得的物品、稀有度与开箱次数/消耗校验')}</li>
+        </ul>
+        <p>${tr('leaderboard.consent.notCollect', '不会上传：登录 token、Cuid、设备标识、Cookie、密码。')}</p>
+      </div>
+      <div class="about-note about-note--warn"><p>${tr('leaderboard.consent.disclaimer', '数据来自社区第三方收集，不代表库洛官方数据。数据仅用于排行榜，可随时在设置中退出。')}</p></div>
+      <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:12px">
+        <button class="btn ghost" id="lbConsentDecline">${tr('leaderboard.consent.decline', '暂不参与')}</button>
+        <button class="btn" id="lbConsentAccept">${tr('leaderboard.consent.accept', '同意并参与')}</button>
+      </div>
+    </div>`, host => {
+      document.getElementById('modalHost').onclick = null;
+      host.querySelector('#lbConsentDecline').onclick = async () => {
+        try {
+          await tryCall('leaderboard.consent', { value: 'declined' });
+          await syncBoot();
+          closeModal();
+          state.leaderboardConsentOpen = false;
+          toast(tr('leaderboard.consent.declinedToast', '好的，此按钮将在菜单中隐藏。未来您可以在设置中重新启用。'));
+          navigate('settings');
+        } catch { state.leaderboardConsentOpen = false; }
+      };
+      host.querySelector('#lbConsentAccept').onclick = async () => {
+        const button = host.querySelector('#lbConsentAccept');
+        button.disabled = true;
+        button.textContent = tr('leaderboard.consent.joining', '正在开启…');
+        try {
+          state.leaderboard = await tryCall('leaderboard.consent', { value: 'accepted' });
+          await syncBoot();
+          closeModal();
+          state.leaderboardConsentOpen = false;
+          renderChrome();
+          if (state.page === 'leaderboard') renderLeaderboard();
+          else navigate('leaderboard');
+        } catch {
+          state.leaderboardConsentOpen = false;
+          button.disabled = false;
+          button.textContent = tr('leaderboard.consent.accept', '同意并参与');
+        }
+      };
+    });
+  }
+
+  async function renderLeaderboard() {
+    if (pageAuthBlocked('leaderboard')) return;
+    const lb = state.boot?.leaderboard;
+    if (!lb) {
+      setPage(`<div class="empty-state">${tr('leaderboard.loadFailed', '排行榜暂时不可用')}</div>`);
+      return;
+    }
+    if (lb.consent === 'declined') { navigate('settings'); return; }
+    if (lb.consent !== 'accepted:1') {
+      setPage(`<div class="leaderboard-page">
+        <div class="leaderboard-disclaimer">${tr('leaderboard.disclaimer', '数据来自社区第三方收集，不代表库洛官方数据')}</div>
+        <div class="empty-state">${tr('leaderboard.consentRequired', '开启排行榜后才能查看社区数据。')}
+          <br><button class="btn" id="lbConsentStart" style="margin-top:12px">${tr('leaderboard.consent.open', '开启排行榜')}</button>
+        </div>
+      </div>`);
+      document.getElementById('lbConsentStart').onclick = () => maybeShowLeaderboardConsent(true);
+      maybeShowLeaderboardConsent();
+      return;
+    }
+    if (!lb.canParticipate) {
+      setPage(`<div class="leaderboard-page">
+        <div class="leaderboard-disclaimer">${tr('leaderboard.disclaimer', '数据来自社区第三方收集，不代表库洛官方数据')}</div>
+        <div class="empty-state">${tr('leaderboard.noGameRole', '当前账号未绑定游戏角色，暂不能参与排行榜。')}</div>
+      </div>`);
+      return;
+    }
+    if (state.leaderboardLoading) {
+      setPage(`<div class="loading">${tr('leaderboard.loading', '正在读取排行榜…')}</div>`);
+      return;
+    }
+    // 打开榜单时刷新一次；5 分钟内反复切菜单不再请求，避免打爆服务端。
+    const requestBoard = state.leaderboardBoard;
+    const refreshDue = Date.now() - (state.leaderboardRefreshedAt || 0) >= 5 * 60 * 1000;
+    if (!state.leaderboard || refreshDue) {
+      state.leaderboardLoading = true;
+      if (!state.leaderboard) setPage(`<div class="loading">${tr('leaderboard.loading', '正在读取排行榜…')}</div>`);
+      try {
+        if (refreshDue) {
+          try {
+            const next = await tryCall('leaderboard.refresh', { board: requestBoard, force: true });
+            if (state.page !== 'leaderboard' || state.leaderboardBoard !== requestBoard) return;
+            state.leaderboard = next;
+            state.leaderboardRefreshedAt = Date.now();
+          } catch (e) {
+            // 刷新失败时退回本地缓存/状态，页面不至于空白。
+            state.leaderboardError = e.message || String(e);
+            if (!state.leaderboard) {
+              const fallback = await tryCall('leaderboard.status', { board: requestBoard, local: true });
+              if (state.page !== 'leaderboard' || state.leaderboardBoard !== requestBoard) return;
+              state.leaderboard = fallback;
+            }
+          }
+        } else {
+          const next = await tryCall('leaderboard.status', { board: requestBoard, local: true });
+          if (state.page !== 'leaderboard' || state.leaderboardBoard !== requestBoard) return;
+          state.leaderboard = next;
+        }
+        if (state.leaderboard) state.leaderboardError = '';
+      } catch (e) {
+        state.leaderboardError = e.message || String(e);
+      } finally {
+        state.leaderboardLoading = false;
+      }
+      if (state.page !== 'leaderboard') return;
+    }
+    if (!state.leaderboard) {
+      setPage(`<div class="empty-state">${esc(state.leaderboardError || tr('leaderboard.loadFailed', '排行榜暂时不可用'))}
+        <br><button class="btn ghost" id="lbRetry" style="margin-top:12px">${tr('common.retry', '重试')}</button></div>`);
+      document.getElementById('lbRetry').onclick = () => { state.leaderboard = null; renderLeaderboard(); };
+      return;
+    }
+    renderLeaderboardPage(state.leaderboard);
+  }
+
+  function renderLeaderboardPage(status) {
+    const lb = status || {};
+    const local = lb.local || {};
+    const collection = local.collection || {};
+    const luck = local.luck || {};
+    const board = lb.board || null;
+    const isLuck = state.leaderboardBoard !== 'collection';
+    const season = lb.season || '—';
+    const percent = Number(collection.percent || 0);
+    const chestCount = Number(luck.chestCount || 0);
+    const target = Number(luck.sampleTarget || 20);
+    const luckScore = Number(luck.score || 0);
+    const luckRaw = Number(luck.raw || 0);
+    const hasLuck = chestCount > 0 && luckScore > 0;
+    // 1.0（全普通）到 6.0（很欧）的固定刻度，超出范围贴边显示。
+    const luckPct = hasLuck ? Math.max(0, Math.min(100, ((luckScore - 1) / 5) * 100)) : 0;
+    const luckBlocks = Array.from({ length: 8 }, () => '<span class="leaderboard-luck-block"></span>').join('');
+    const luckMeter = `<div class="leaderboard-luck-meter" role="img"
+        aria-label="${esc(tr('leaderboard.luckMeterAria', '欧气刻度：从左到右表示从非酋到欧皇，标记指向你的位置'))}">
+        <div class="leaderboard-luck-track">
+          ${luckBlocks}
+          ${hasLuck ? `<span class="leaderboard-luck-marker" style="left:${luckPct.toFixed(1)}%">
+            <span class="leaderboard-luck-you">${tr('leaderboard.luckPosition', '你')}</span>
+            <span class="leaderboard-luck-stem"></span>
+          </span>` : ''}
+        </div>
+        <div class="leaderboard-luck-axis">
+          <span>${tr('leaderboard.luckMeterLow', '非酋')}</span>
+          <span>${tr('leaderboard.luckMeterMid', '普通')}</span>
+          <span>${tr('leaderboard.luckMeterHigh', '欧皇')}</span>
+        </div>
+      </div>`;
+    const typeText = (collection.types && Object.keys(collection.types).length)
+      ? Object.entries(collection.types).map(([type, item]) =>
+          `${typeTextOf(type)} ${Number(item.ownedCount || 0)}/${Number(item.totalCount || 0)}`).join(' · ')
+      : '';
+    const riskText = lb.risk === 'identity_conflict'
+      ? tr('leaderboard.risk.identity', '双 UID 校验不一致，数据已进入待复核；请联系维护者。')
+      : lb.risk === 'risk_pending'
+        ? tr('leaderboard.risk.pending', '该账号/IP 的提交频率异常，数据待复核；正常游戏不受影响。')
+        : lb.risk === 'sync_failed'
+          ? tr('leaderboard.risk.syncFailed', '同步失败，稍后会自动重试；本地统计仍保留。')
+          : '';
+    const localError = lb.localError
+      ? `<div class="setting-sub" style="color:var(--danger,#b53b3b)">${esc(lb.localError)}</div>` : '';
+    let rows = '';
+    if (!lb.configured) {
+      rows = `<div class="empty-state">${tr('leaderboard.notConfigured', '排行榜服务尚未开放；当前显示本地统计。')}</div>`;
+    } else if (!board || !Array.isArray(board.entries) || !board.entries.length) {
+      rows = `<div class="empty-state">${tr('leaderboard.empty', '暂无榜单数据')}</div>`;
+    } else {
+      rows = board.entries.map((entry, index) => {
+        const rank = Number(entry.rank || index + 1);
+        const score = Number(entry.score || 0);
+        const metric = isLuck
+          ? `${score.toFixed(2)}${tr('leaderboard.perChestShort', '/箱')}`
+          : `${score.toFixed(1)}%`;
+        const sub = isLuck
+          ? tr('leaderboard.sampleShort', '样本 {n} 箱', { n: Number(entry.chestCount || entry.sample || 0) })
+          : tr('leaderboard.ownedShort', '拥有 {n}', { n: Number(entry.ownedCount || 0) });
+        return `<div class="leaderboard-row ${entry.isSelf ? 'self' : ''}">
+          <span class="leaderboard-rank">#${rank}</span>
+          <span class="leaderboard-name">${esc(entry.nickname || entry.name || tr('common.defaultNickname', '漂泊者'))}
+            <span class="leaderboard-uid">${esc(entry.maskedUid || '')}</span></span>
+          <span class="leaderboard-metric">${metric}<span class="leaderboard-sub">${sub}</span></span>
+        </div>`;
+      }).join('');
+      if (board.self && !board.entries.some(entry => entry.isSelf)) {
+        const self = board.self;
+        rows += `<div class="leaderboard-row self">
+          <span class="leaderboard-rank">#${Number(self.rank || 0)}</span>
+          <span class="leaderboard-name">${esc(self.nickname || lb.nickname || '')}<span class="leaderboard-uid">${esc(self.maskedUid || lb.maskedUid || '')}</span></span>
+          <span class="leaderboard-metric">${isLuck ? Number(self.score || 0).toFixed(2) : Number(self.score || 0).toFixed(1)}${isLuck ? tr('leaderboard.perChestShort', '/箱') : '%'}</span>
+        </div>`;
+      }
+    }
+    const updated = board?.updatedAt
+      ? `<span class="muted" style="font-size:12px">${esc(tr('leaderboard.updatedAt', '更新于 {time}', { time: String(board.updatedAt) }))}</span>` : '';
+    setPage(`<div class="leaderboard-page">
+      <div class="leaderboard-disclaimer">${tr('leaderboard.disclaimer', '数据来自社区第三方收集，不代表库洛官方数据')}</div>
+      <div class="leaderboard-head">
+        <div>
+          <div class="setting-title">${tr('leaderboard.title', '社区排行榜')}</div>
+          <div class="setting-sub">${tr('leaderboard.season', '赛季 {season}', { season: esc(season) })} · ${esc(lb.region || '')} · ${esc(lb.nickname || '')} ${esc(lb.maskedUid || '')}</div>
+        </div>
+        <div class="setting-content">
+          ${updated}
+          <button class="btn ghost" id="lbRefresh">${tr('leaderboard.refresh', '刷新榜单')}</button>
+          <button class="btn" id="lbSync" ${lb.configured && !lb.paused ? '' : 'disabled'}>${tr('leaderboard.sync', '同步我的数据')}</button>
+        </div>
+      </div>
+      <div class="seg-tabs">
+        <button class="seg-tab ${isLuck ? 'active' : ''}" data-lb-board="luck">${tr('leaderboard.tab.luck', '欧气榜')}</button>
+        <button class="seg-tab ${!isLuck ? 'active' : ''}" data-lb-board="collection">${tr('leaderboard.tab.collection', '收集榜')}</button>
+      </div>
+      <div class="leaderboard-local">
+        <div class="panel-box">
+          <div class="setting-title">${tr('leaderboard.collectionTitle', '我的收集度')}</div>
+          <div class="leaderboard-big">${percent.toFixed(1)}%</div>
+          <div class="setting-sub">${tr('leaderboard.collectionSub', '已拥有 {owned}/{total} 件', { owned: Number(collection.ownedCount || 0), total: Number(collection.totalCount || 0) })}</div>
+          ${typeText ? `<div class="setting-sub">${esc(typeText)}</div>` : ''}
+          ${localError}
+        </div>
+        <div class="panel-box">
+          <div class="leaderboard-box-head">
+            <div class="setting-title">${tr('leaderboard.luckTitle', '本月欧气')}</div>
+            <button class="leaderboard-help" id="lbLuckHelp" type="button"
+              aria-label="${esc(tr('leaderboard.luckHelpAria', '查看欧气值说明'))}"
+              title="${esc(tr('leaderboard.luckHelpAria', '查看欧气值说明'))}">?</button>
+          </div>
+          <div class="leaderboard-big">${hasLuck ? luckScore.toFixed(2) : '—'}${hasLuck
+            ? `<span class="leaderboard-unit">${tr('leaderboard.perChestShort', '/箱')}</span>` : ''}</div>
+          ${luckMeter}
+          <div class="setting-sub">${tr('leaderboard.luckScale', '榜单平滑值，每箱平均稀有度权重')}</div>
+          ${hasLuck && luckRaw > 0 ? `<div class="setting-sub">${tr('leaderboard.luckRaw', '原始平均 {raw}/箱 · 样本 {n} 箱', { raw: luckRaw.toFixed(2), n: chestCount })}</div>` : ''}
+          <div class="setting-sub">${hasLuck ? (luck.enough
+            ? tr('leaderboard.luckEnough', '样本 {n} 箱，已参与本月排名', { n: chestCount })
+            : tr('leaderboard.luckNeed', '样本 {n}/{target} 箱，样本不足暂不上榜', { n: chestCount, target }))
+            : tr('leaderboard.luckNoChests', '本月还没有开箱记录；开箱后这里会显示你的位置。')}</div>
+          ${lkSeasonHint(luck)}
+        </div>
+      </div>
+      ${riskText ? `<div class="about-note about-note--warn" style="margin:10px 0"><p>${esc(riskText)}</p></div>` : ''}
+      <div class="bag-groups leaderboard-list" id="leaderboardList">${rows}</div>
+    </div>`);
+    document.querySelectorAll('[data-lb-board]').forEach(button => {
+      button.onclick = () => {
+        const boardKey = button.dataset.lbBoard === 'collection' ? 'collection' : 'luck';
+        if (state.leaderboardBoard === boardKey) return;
+        state.leaderboardBoard = boardKey;
+        state.leaderboard = null;
+        renderLeaderboard();
+      };
+    });
+    document.getElementById('lbRefresh').onclick = async () => {
+      const button = document.getElementById('lbRefresh');
+      button.disabled = true;
+      try {
+        state.leaderboard = await tryCall('leaderboard.refresh', { board: state.leaderboardBoard, force: true });
+        state.leaderboardRefreshedAt = Date.now();
+        if (state.page === 'leaderboard') renderLeaderboardPage(state.leaderboard);
+      } catch { button.disabled = false; }
+    };
+    const luckHelpButton = document.getElementById('lbLuckHelp');
+    if (luckHelpButton) luckHelpButton.onclick = showLuckHelp;
+    const syncButton = document.getElementById('lbSync');
+    if (syncButton) syncButton.onclick = async () => {
+      syncButton.disabled = true;
+      syncButton.textContent = tr('leaderboard.syncing', '正在同步…');
+      try {
+        state.leaderboard = await tryCall('leaderboard.sync', { force: true, board: state.leaderboardBoard });
+        state.leaderboardRefreshedAt = Date.now();
+        if (state.page === 'leaderboard') renderLeaderboardPage(state.leaderboard);
+        toast(state.leaderboard?.risk
+          ? tr('leaderboard.syncPending', '同步未完成，稍后重试；本地统计仍保留')
+          : tr('leaderboard.synced', '排行榜数据已同步'));
+      } catch { syncButton.disabled = false; syncButton.textContent = tr('leaderboard.sync', '同步我的数据'); }
+    };
+  }
+
+  function lkSeasonHint(luck) {
+    if (!luck || luck.chestCount == null) return '';
+    return `<div class="setting-sub">${tr('leaderboard.monthHint', '自然月统计，月初重置；重复开箱只按次数计入。')}</div>
+      <div class="setting-sub">${tr('leaderboard.localEstimate', '此处为本地估算，最终榜单以服务端计算为准。')}</div>`;
+  }
+
+  // 欧气值对普通玩家不直观，点问号展示权重、示例和平滑规则。
+  function showLuckHelp() {
+    const weights = [
+      ['common', 'rarity.common', '普通', 1],
+      ['uncommon', 'rarity.uncommon', '优良', 3],
+      ['rare', 'rarity.rare', '稀有', 10],
+      ['epic', 'rarity.epic', '史诗', 30],
+    ].map(([rarity, key, fallback, value]) =>
+      `<span class="leaderboard-weight rarity-${rarity}">${esc(tr(key, fallback))} ×${value}</span>`).join('');
+    modal(`<div class="about leaderboard-help-dialog">
+      <div class="about-title">${tr('leaderboard.luckHelp.title', '欧气值怎么算？')}</div>
+      <div class="leaderboard-help-body">
+        <p>${tr('leaderboard.luckHelp.intro', '欧气值是本月开箱的平均稀有度权重，数值越高代表开箱越幸运。')}</p>
+        <p>${tr('leaderboard.luckHelp.meter', '色块刻度从左到右依次表示非酋、普通、欧皇；“你”标记指向当前欧气值的位置，超过 6.0 会贴在最右侧。')}</p>
+        <div class="leaderboard-help-weights">
+          <span class="muted">${tr('leaderboard.luckHelp.weights', '稀有度权重')}</span>${weights}
+        </div>
+        <p>${tr('leaderboard.luckHelp.example', '例如 3.00/箱，表示平均每开 1 箱约等于拿到 3 个普通物品的权重。10 箱里出 1 个史诗时，原始平均为 (9×1 + 30) ÷ 10 = 3.90/箱。')}</p>
+        <p>${tr('leaderboard.luckHelp.smooth', '榜单使用平滑值排序：（总权重 + 3.0 × 20）÷（箱数 + 20）。样本少时会更接近 3.0，避免“一箱出史诗”直接霸榜；开得越多，越接近你的真实平均。')}</p>
+        <p>${tr('leaderboard.luckHelp.raw', '卡片上的“原始平均”是你本月实际开箱的平均权重；用于榜单排名的则是平滑后的数值。')}</p>
+        <p>${tr('leaderboard.luckHelp.min', '本月至少开 20 箱才会进入排行榜；不足 20 箱只显示样本进度。')}</p>
+        <p>${tr('leaderboard.luckHelp.rules', '只统计左右两侧开箱，合成、兑换等方式不计入；按自然月重置，时区以服务端赛季为准。')}</p>
+        <p class="muted">${tr('leaderboard.luckHelp.local', '本地数字为估算值，最终榜单由服务端按相同规则重新计算。')}</p>
+      </div>
+      <div style="display:flex;justify-content:flex-end">
+        <button class="btn" id="lbLuckHelpClose">${tr('leaderboard.luckHelp.close', '知道了')}</button>
+      </div>
+    </div>`, host => {
+      host.querySelector('#lbLuckHelpClose').onclick = closeModal;
+    });
+  }
+
+  function typeTextOf(type) {
+    return tr('type.' + type, TYPE_TEXT[type] || type);
+  }
+
   function renderSettings() {
     const viewState = captureSettingsViewState();
     const s = state.boot?.settings || {};
     const currentLocale = (window.I18N?.locale) || s.locale || 'zh';
     applyTheme(s);
     const auth = state.boot?.auth || {};
+    const lb = state.boot?.leaderboard || {};
     const currentAuthState = auth.state || (auth.loggedIn ? 'valid' : 'loggedOut');
     const authStatus = authStatusText(auth);
     const acc = state.boot?.appearance || {};
@@ -6679,6 +7046,23 @@
             </div>
           </div>
           <div class="setting-item">
+            <div><div class="setting-title">${tr('settings.leaderboard.title', '社区排行榜')}</div><div class="setting-sub">${tr('settings.leaderboard.sub', '数据来自社区第三方收集，不代表库洛官方数据；可随时暂停或退出')}${lb.consent === 'accepted:1' && !lb.canParticipate ? tr('settings.leaderboard.noRole', '；当前账号未绑定游戏角色，暂不能参与') : ''}</div></div>
+            <div class="setting-content">
+              <span class="muted" style="font-size:12px">${lb.consent === 'declined'
+                ? tr('settings.leaderboard.stateDeclined', '已隐藏')
+                : lb.consent === 'accepted:1'
+                  ? (lb.paused ? tr('settings.leaderboard.statePaused', '已参与（暂停上传）') : tr('settings.leaderboard.stateAccepted', '已参与'))
+                  : tr('settings.leaderboard.stateEmpty', '未开启')}</span>
+              <button class="btn ghost" id="leaderboardOpenBtn">${lb.consent === 'accepted:1'
+                ? tr('settings.leaderboard.open', '查看排行榜')
+                : lb.consent === 'declined'
+                  ? tr('settings.leaderboard.reenable', '重新启用排行榜')
+                  : tr('settings.leaderboard.enable', '开启排行榜')}</button>
+              ${lb.consent === 'accepted:1' ? `<button class="btn ghost" id="leaderboardPauseBtn">${lb.paused ? tr('settings.leaderboard.resume', '恢复上传') : tr('settings.leaderboard.pause', '暂停上传')}</button>` : ''}
+              ${lb.consent === 'accepted:1' ? `<button class="btn danger" id="leaderboardWithdrawBtn">${tr('settings.leaderboard.withdraw', '退出排行榜')}</button>` : ''}
+            </div>
+          </div>
+          <div class="setting-item">
             <div><div class="setting-title">${tr('settings.other.logs.title', '日志与数据')}</div><div class="setting-sub">%LOCALAPPDATA%\\WuwatappoNative</div></div>
             <div class="setting-content"><button class="btn ghost" id="openLog">${tr('settings.other.logs.open', '打开日志目录')}</button></div>
           </div>
@@ -6734,6 +7118,37 @@
     document.getElementById('forcedOnlineSettingBtn')?.addEventListener('click', () => {
       if (forcedOnlineAccepted()) confirmRestoreForcedOnline();
       else openForcedOnlineConfirm(forcedCheck);
+    });
+    document.getElementById('leaderboardOpenBtn')?.addEventListener('click', () => {
+      if (leaderboardAccepted()) navigate('leaderboard');
+      else maybeShowLeaderboardConsent(true);
+    });
+    document.getElementById('leaderboardPauseBtn')?.addEventListener('click', async () => {
+      const paused = !(state.boot?.leaderboard?.paused);
+      try {
+        await tryCall('leaderboard.pause', { paused });
+        state.leaderboard = null;
+        await syncBoot();
+        if (state.page === 'settings') renderSettings();
+        toast(paused
+          ? tr('leaderboard.pausedToast', '已暂停上传；本地统计继续保留')
+          : tr('leaderboard.resumedToast', '已恢复排行榜上传'));
+      } catch { }
+    });
+    document.getElementById('leaderboardWithdrawBtn')?.addEventListener('click', () => {
+      confirmRoomAction(
+        tr('leaderboard.withdrawTitle', '退出排行榜'),
+        tr('leaderboard.withdrawBody', '将停止上传并隐藏排行榜入口；本地统计会清除，之后可在设置中重新启用。'),
+        tr('leaderboard.withdrawConfirm', '退出并清除'),
+        async () => {
+          try {
+            await tryCall('leaderboard.withdraw');
+            state.leaderboard = null;
+            await syncBoot();
+            toast(tr('leaderboard.withdrawnToast', '已退出排行榜'));
+            navigate('settings');
+          } catch { }
+        });
     });
     bindSettings();
     bindColorTriggers(document);
@@ -8191,6 +8606,18 @@
         clickTotal: 120000,
         clickConsume: 5486,
       },
+      leaderboard: {
+        consent: mode === 'leaderboard-consent' ? '' : 'accepted:1',
+        consentVersion: 1,
+        configured: mode !== 'leaderboard-offline',
+        paused: false,
+        canParticipate: true,
+        region: 'cn',
+        nickname: 'Daniel兔兔',
+        maskedUid: '103****55',
+        season: '2026-11',
+        risk: '',
+      },
       room: mode === 'room'
         ? {
             state: 'joined',
@@ -8472,10 +8899,47 @@
         { id: 1606, name: '测试配件C', series: '配件系列', rarity: 'common', thumb: '', previewUrl: '' },
       ];
     }
+    if (PREVIEW === 'leaderboard' || PREVIEW === 'leaderboard-consent' || PREVIEW === 'leaderboard-offline') {
+      state.leaderboard = {
+        consent: PREVIEW === 'leaderboard-consent' ? '' : 'accepted:1',
+        consentVersion: 1,
+        configured: PREVIEW !== 'leaderboard-offline',
+        paused: false,
+        canParticipate: true,
+        region: 'cn',
+        nickname: 'Daniel兔兔',
+        maskedUid: '103****55',
+        season: '2026-11',
+        risk: '',
+        local: {
+          collection: {
+            percent: 64.2, ownedCount: 52, totalCount: 81,
+            types: {
+              character_skin: { ownedCount: 20, totalCount: 30 },
+              accessory: { ownedCount: 18, totalCount: 27 },
+              emote: { ownedCount: 14, totalCount: 24 },
+            },
+          },
+          luck: { score: 4.35, raw: 4.1, chestCount: 42, sampleTarget: 20, enough: true, season: '2026-11' },
+        },
+        board: PREVIEW === 'leaderboard-offline' ? null : {
+          updatedAt: '2026-11-28 10:00',
+          entries: [
+            { rank: 1, nickname: '欧皇A', maskedUid: '100****01', score: 8.42, chestCount: 66 },
+            { rank: 2, nickname: '欧皇B', maskedUid: '100****02', score: 7.18, chestCount: 51 },
+            { rank: 3, nickname: 'Daniel兔兔', maskedUid: '103****55', score: 4.35, chestCount: 42, isSelf: true },
+            { rank: 4, nickname: '普通玩家', maskedUid: '100****04', score: 3.12, chestCount: 38 },
+            { rank: 5, nickname: '<img src=x onerror=window.__lbXss=1>恶意昵称', maskedUid: '100****05', score: 2.1, chestCount: 24 },
+          ],
+          self: { rank: 3, nickname: 'Daniel兔兔', maskedUid: '103****55', score: 4.35 },
+        },
+      };
+    }
     state.page = PREVIEW === 'room' ? 'room'
       : PREVIEW === 'synth' ? 'synth'
       : PREVIEW === 'preset' ? 'preset'
       : PREVIEW === 'bag-emote' || PREVIEW === 'bag-rotation' ? 'bag'
+      : PREVIEW === 'leaderboard' || PREVIEW === 'leaderboard-consent' || PREVIEW === 'leaderboard-offline' ? 'leaderboard'
       : 'settings';
     init();
     renderChrome();

@@ -283,6 +283,16 @@ public sealed class Settings
     public bool DisclaimerShown { get; set; }
     /// <summary>首次启动的 UAC 管理员权限询问是否已经回答过。</summary>
     public bool UacPromptShown { get; set; }
+    /// <summary>社区排行榜同意状态：空=未决定，declined=已拒绝，accepted:1=已同意当前版本。</summary>
+    public string LeaderboardConsent { get; set; } = "";
+    /// <summary>同意状态所属身份键（region:tappoUserId:gameUid）；换账号后必须重新征询。</summary>
+    public string LeaderboardConsentScope { get; set; } = "";
+    /// <summary>社区排行榜服务地址；默认指向 tappoHang 自建服务。</summary>
+    public string LeaderboardApiUrl { get; set; } = LeaderboardService.DefaultApiUrl;
+    /// <summary>已同意参与但暂时停止上传；不影响本地查看。</summary>
+    public bool LeaderboardPaused { get; set; }
+    /// <summary>暂停状态所属身份键；同机换账号不能继承上一个账号的暂停状态。</summary>
+    public string LeaderboardPausedScope { get; set; } = "";
     /// <summary>
     /// 当前头饰的本地微调（key = 配件 asset id）。value = [x,y,scalePercent,rotationDegrees]；
     /// 旧版本的 [x,y] 仍然兼容，缺失的缩放/旋转按 100 / 0 处理。
@@ -415,6 +425,16 @@ public static class ConfigStore
                     cfg.UpdateHttpProxy = (cfg.UpdateHttpProxy ?? "").Trim();
                     if (string.IsNullOrWhiteSpace(cfg.AnnouncementApiUrl))
                         cfg.AnnouncementApiUrl = AnnouncementService.DefaultApiUrl;
+                    cfg.LeaderboardConsent = cfg.LeaderboardConsent switch
+                    {
+                        "accepted:1" => "accepted:1",
+                        "declined" => "declined",
+                        _ => "",
+                    };
+                    cfg.LeaderboardApiUrl = (cfg.LeaderboardApiUrl ?? "").Trim();
+                    if (!cfg.LeaderboardApiUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                        && !cfg.LeaderboardApiUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+                        cfg.LeaderboardApiUrl = LeaderboardService.DefaultApiUrl;
                     cfg.CatLayout = string.Equals(cfg.CatLayout, "vertical", StringComparison.OrdinalIgnoreCase) ? "vertical" : "horizontal";
                     cfg.CaptureColor = NormalizeCaptureColor(cfg.CaptureColor);
                     cfg.SynthCheckMode = cfg.SynthCheckMode switch

@@ -25,6 +25,8 @@ Wuwatappo Native is the Windows-native implementation of WuwaTappo 1.0.2, writte
 - ✅ Supports custom companions: local decorative pets, random batch creation, multi-select deletion, independent positions, and temporary hiding
 - ✅ Supports character and accessory appearance rotation at a configurable interval
 - ✅ Supports chest notification filters by rarity and category
+- ✅ Supports the community third-party leaderboard: Luck / Collection boards, automatic chest sync, and a color scale (consent required on first use)
+- ✅ Supports blinking for multiplayer characters and custom companions, with a settings toggle
 - ✅ Supports quickly hiding other players' pets from the tray menu
 - ✅ Supports automatically generating a full color scheme from a theme color, a smooth color picker, and automatic color extraction from images
 - ✅ Supports control panel background image upload, opacity/blur adjustment, and theme preset saving with automatic rotation
@@ -257,14 +259,14 @@ The check scripts use only an in-memory database and do not read any real cookie
 Requires PowerShell 7 and Inno Setup 6.7 or later.
 
 ```powershell
-pwsh -File .\installer\build.ps1 -Version 0.3.7
+pwsh -File .\installer\build.ps1 -Version 0.4.0
 ```
 
 Output:
 
 ```text
-dist/WuwatappoNative-0.3.7-Setup.exe
-dist/WuwatappoNative-0.3.7-portable.zip
+dist/WuwatappoNative-0.4.0-Setup.exe
+dist/WuwatappoNative-0.4.0-portable.zip
 dist/WuwatappoTokenExtractor-1.1.2-x64.zip
 ```
 

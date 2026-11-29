@@ -657,6 +657,7 @@ public sealed class PanelWindow : Form
         room = _app.RoomState(),
         disclaimerShown = _app.Cfg.DisclaimerShown,
         uacPromptShown = _app.Cfg.UacPromptShown,
+        leaderboard = _app.Leaderboard.BootPayload(),
         update = _updateInfo,
         compatibility = _app.Compatibility,
         announcements = _app.Announcements.Visible,
@@ -2265,6 +2266,55 @@ public sealed class PanelWindow : Form
             case "announcements.check":
                 await _app.RefreshAnnouncementsAsync(true);
                 return _app.Announcements.Visible;
+
+            case "leaderboard.status":
+            {
+                string board = ApiClient.ReadString(data["board"]);
+                bool includeLocal = !data.ContainsKey("local") || ApiClient.ReadBool(data["local"]);
+                return await _app.Leaderboard.StatusAsync(board, includeLocal);
+            }
+
+            case "leaderboard.refresh":
+                return await _app.Leaderboard.RefreshBoardAsync(
+                    ApiClient.ReadString(data["board"]), ApiClient.ReadBool(data["force"]));
+
+            case "leaderboard.sync":
+                return await _app.Leaderboard.SyncAsync(
+                    ApiClient.ReadBool(data["force"]), ApiClient.ReadString(data["board"]));
+
+            case "leaderboard.consent":
+            {
+                string value = (ApiClient.ReadString(data["value"]) ?? "").Trim().ToLowerInvariant();
+                cfg.LeaderboardConsent = value switch
+                {
+                    "accepted" or "accepted:1" => LeaderboardPolicy.AcceptedConsent,
+                    "declined" => LeaderboardPolicy.DeclinedConsent,
+                    _ => "",
+                };
+                cfg.LeaderboardConsentScope = LeaderboardIdentity.From(cfg).Key;
+                cfg.LeaderboardPaused = false;
+                cfg.LeaderboardPausedScope = cfg.LeaderboardConsentScope;
+                ConfigStore.Save(cfg);
+                return await _app.Leaderboard.StatusAsync(
+                    "luck", LeaderboardPolicy.IsAccepted(cfg.LeaderboardConsent));
+            }
+
+            case "leaderboard.pause":
+                cfg.LeaderboardPaused = ApiClient.ReadBool(data["paused"]);
+                cfg.LeaderboardPausedScope = LeaderboardIdentity.From(cfg).Key;
+                ConfigStore.Save(cfg);
+                return await _app.Leaderboard.StatusAsync("luck", includeLocal: true);
+
+            case "leaderboard.withdraw":
+            {
+                object result = await _app.Leaderboard.WithdrawAsync();
+                cfg.LeaderboardConsent = LeaderboardPolicy.DeclinedConsent;
+                cfg.LeaderboardConsentScope = LeaderboardIdentity.From(cfg).Key;
+                cfg.LeaderboardPaused = false;
+                cfg.LeaderboardPausedScope = cfg.LeaderboardConsentScope;
+                ConfigStore.Save(cfg);
+                return result;
+            }
 
             case "announcement.read":
             {
