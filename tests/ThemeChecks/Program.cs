@@ -3262,9 +3262,9 @@ internal static class Program
         Assert(snapshot.AssetIds.SequenceEqual(new long[] { 1, 4 })
                 && snapshot.Stats.OwnedCount == 2
                 && snapshot.Stats.TotalCount == 4
-                && Math.Abs(snapshot.Stats.Percent - (31.0 / 44.0 * 100)) < 0.01
+                && Math.Abs(snapshot.Stats.Percent - (2.0 / 4.0 * 100)) < 0.01
                 && snapshot.Stats.Types["character_skin"].OwnedCount == 2,
-            "Collection snapshot must compute weighted rarity completion from the official bag shape.");
+            "Collection snapshot must compute unweighted count completion from the official bag shape.");
 
         using var service = new LeaderboardService(
             cfg, catalog, _ => Task.FromResult(bag), () => 1234);
@@ -3279,9 +3279,13 @@ internal static class Program
         string payloadJson = payload.ToJsonString();
         Assert(payloadJson.Contains("tappoUserId") && payloadJson.Contains("gameUid")
                 && payloadJson.Contains("assetIds") && payloadJson.Contains("chestCount")
+                && payloadJson.Contains("\"rejoin\":true")
                 && !payloadJson.Contains("Token") && !payloadJson.Contains("Cuid")
                 && !payloadJson.Contains("SdkDeviceNum"),
             "Leaderboard payload must contain the dual UID whitelist and never the official credentials.");
+        var emptyPayload = service.BuildSyncPayload(identity, "2026-11", new LeaderboardCollectionSnapshot(), Array.Empty<AcquisitionEvent>());
+        Assert(emptyPayload["collection"] == null,
+            "Empty bag snapshot must omit collection instead of sending an empty assetIds array.");
 
         var declinedCfg = new Settings
         {

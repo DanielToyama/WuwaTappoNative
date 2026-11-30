@@ -106,12 +106,12 @@ internal static class CollectionSnapshotBuilder
                 string rarity = CatalogRarity(catalog, id, ownedRarity.TryGetValue(id, out var r) ? r : "common");
                 typeStats.OwnedWeight += LeaderboardPolicy.WeightOf(rarity);
             }
-            typeStats.Percent = typeStats.TotalWeight > 0
-                ? Math.Clamp(typeStats.OwnedWeight / typeStats.TotalWeight * 100, 0, 100) : 0;
+            typeStats.Percent = typeStats.TotalCount > 0
+                ? Math.Clamp((double)typeStats.OwnedCount / typeStats.TotalCount * 100, 0, 100) : 0;
             stats.Types[type] = typeStats;
         }
-        stats.Percent = stats.TotalWeight > 0
-            ? Math.Clamp(stats.OwnedWeight / stats.TotalWeight * 100, 0, 100) : 0;
+        stats.Percent = stats.TotalCount > 0
+            ? Math.Clamp((double)stats.OwnedCount / stats.TotalCount * 100, 0, 100) : 0;
         return snapshot;
     }
 
