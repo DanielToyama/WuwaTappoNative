@@ -3279,10 +3279,13 @@ internal static class Program
         string payloadJson = payload.ToJsonString();
         Assert(payloadJson.Contains("tappoUserId") && payloadJson.Contains("gameUid")
                 && payloadJson.Contains("assetIds") && payloadJson.Contains("chestCount")
-                && payloadJson.Contains("\"rejoin\":true")
+                && payload["rejoin"] == null
                 && !payloadJson.Contains("Token") && !payloadJson.Contains("Cuid")
                 && !payloadJson.Contains("SdkDeviceNum"),
-            "Leaderboard payload must contain the dual UID whitelist and never the official credentials.");
+            "Leaderboard auto-sync payload must contain the dual UID whitelist, omit rejoin, and never include official credentials.");
+        var manualPayload = service.BuildSyncPayload(identity, "2026-11", snapshot, Array.Empty<AcquisitionEvent>(), rejoin: true);
+        Assert(manualPayload["rejoin"] != null && manualPayload["rejoin"].GetValue<bool>(),
+            "Manual sync payload must set rejoin=true.");
         var emptyPayload = service.BuildSyncPayload(identity, "2026-11", new LeaderboardCollectionSnapshot(), Array.Empty<AcquisitionEvent>());
         Assert(emptyPayload["collection"] == null,
             "Empty bag snapshot must omit collection instead of sending an empty assetIds array.");
