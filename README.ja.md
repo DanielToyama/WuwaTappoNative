@@ -259,14 +259,14 @@ dotnet run --project tests/SqliteChecks/SqliteChecks.csproj -c Release
 PowerShell 7 と Inno Setup 6.7 以上が必要です。
 
 ```powershell
-pwsh -File .\installer\build.ps1 -Version 0.4.0
+pwsh -File .\installer\build.ps1 -Version 0.4.1
 ```
 
 出力：
 
 ```text
-dist/WuwatappoNative-0.4.0-Setup.exe
-dist/WuwatappoNative-0.4.0-portable.zip
+dist/WuwatappoNative-0.4.1-Setup.exe
+dist/WuwatappoNative-0.4.1-portable.zip
 dist/WuwatappoTokenExtractor-1.1.2-x64.zip
 ```
 

@@ -259,14 +259,14 @@ The check scripts use only an in-memory database and do not read any real cookie
 Requires PowerShell 7 and Inno Setup 6.7 or later.
 
 ```powershell
-pwsh -File .\installer\build.ps1 -Version 0.4.0
+pwsh -File .\installer\build.ps1 -Version 0.4.1
 ```
 
 Output:
 
 ```text
-dist/WuwatappoNative-0.4.0-Setup.exe
-dist/WuwatappoNative-0.4.0-portable.zip
+dist/WuwatappoNative-0.4.1-Setup.exe
+dist/WuwatappoNative-0.4.1-portable.zip
 dist/WuwatappoTokenExtractor-1.1.2-x64.zip
 ```
 

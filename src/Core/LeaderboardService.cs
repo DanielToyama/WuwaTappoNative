@@ -55,7 +55,8 @@ internal sealed class LeaderboardService : IDisposable
         {
             Timeout = TimeSpan.FromSeconds(10),
         };
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd(ClientUserAgent());
+        // 服务端协议要求 Daniel_Lin/WuwatappoNative/... 作为前缀；.NET 的 UA 校验不接受两个斜杠和 + 元数据，原样写入。
+        _http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", ClientUserAgent());
     }
 
     internal LeaderboardIdentity Identity => LeaderboardIdentity.From(_cfg);
