@@ -241,7 +241,7 @@ internal sealed class LeaderboardService : IDisposable
                     cache.Board = board;
                     cache.Region = identity.Region;
                     cache.Season = season;
-                    cache.Etag = response.Headers.ETag?.Tag ?? "";
+                    cache.Etag = response.Headers.ETag?.ToString() ?? "";
                     cache.FetchedAtMs = nowMs;
                     cache.Payload = body;
                     LeaderboardStore.SaveBoard(cache);
@@ -296,7 +296,7 @@ internal sealed class LeaderboardService : IDisposable
             {
                 var snapshot = await LoadCollectionAsync(identity, force: true, cancellationToken);
                 var events = AcquisitionLedgerStore.Events(identity, season, resetMs);
-                var payload = BuildSyncPayload(identity, season, snapshot, events);
+                var payload = BuildSyncPayload(identity, season, snapshot, events, rejoin: force);
                 string payloadJson = payload.ToJsonString();
                 HttpResponseMessage response = null;
                 JsonObject obj = null;
@@ -357,14 +357,20 @@ internal sealed class LeaderboardService : IDisposable
                 else
                 {
                     account.Failures++;
+                    string errReason = obj != null ? ReadString(obj["reason"]) : "";
                     if (responseStatus == HttpStatusCode.Conflict)
                         account.Risk = "identity_conflict";
                     else if (responseStatus == (HttpStatusCode)429)
-                        account.Risk = "risk_pending";
+                    {
+                        if (string.Equals(errReason, "risk_pending", StringComparison.OrdinalIgnoreCase))
+                            account.Risk = "risk_pending";
+                        else if (string.Equals(account.Risk, "risk_pending", StringComparison.OrdinalIgnoreCase))
+                            account.Risk = "";
+                    }
                     else
                         account.Risk = "sync_failed";
                     account.Pending = true;
-                    Log.Warn("排行榜同步失败 status=" + (int)responseStatus, "leaderboard");
+                    Log.Warn("排行榜同步失败 status=" + (int)responseStatus + (string.IsNullOrEmpty(errReason) ? "" : " reason=" + errReason), "leaderboard");
                 }
                 LeaderboardStore.SaveAccount(account);
             }
@@ -426,7 +432,7 @@ internal sealed class LeaderboardService : IDisposable
     /// <summary>测试/诊断：构造提交 JSON，断言不包含官方 token/Cuid 等字段。</summary>
     internal JsonObject BuildSyncPayload(
         LeaderboardIdentity identity, string season, LeaderboardCollectionSnapshot snapshot,
-        IReadOnlyList<AcquisitionEvent> events)
+        IReadOnlyList<AcquisitionEvent> events, bool rejoin = false)
     {
         var ids = new JsonArray();
         foreach (long id in snapshot.AssetIds) ids.Add(id);
@@ -444,7 +450,7 @@ internal sealed class LeaderboardService : IDisposable
                 ["clickConsume"] = item.ClickConsume,
             });
         }
-        return new JsonObject
+        var payload = new JsonObject
         {
             ["schema"] = 1,
             ["seasonId"] = season,
@@ -455,17 +461,24 @@ internal sealed class LeaderboardService : IDisposable
             ["totalClickConsume"] = _totalConsume(),
             ["clientVersion"] = ClientVersion(),
             ["nonce"] = Guid.NewGuid().ToString("N"),
-            ["collection"] = new JsonObject
-            {
-                ["assetIds"] = ids,
-                ["catalogVersion"] = snapshot.CatalogVersion,
-            },
             ["luck"] = new JsonObject
             {
                 ["chestCount"] = events.Count,
                 ["events"] = eventArray,
             },
         };
+        // 仅手动同步或明确重新参与时附带 rejoin，避免自动同步覆盖管理员的隐藏操作。
+        if (rejoin) payload["rejoin"] = true;
+        // 背包拉取偶发失败或为空时不上报空 collection，避免覆盖服务端已有收集快照或触发 collection_cleared 误报。
+        if (ids.Count > 0)
+        {
+            payload["collection"] = new JsonObject
+            {
+                ["assetIds"] = ids,
+                ["catalogVersion"] = snapshot.CatalogVersion,
+            };
+        }
+        return payload;
     }
 
     static object CollectionPayload(LeaderboardCollectionSnapshot snapshot)
@@ -554,7 +567,7 @@ internal sealed class LeaderboardService : IDisposable
             ? assembly.GetName().Version?.ToString() ?? "0" : info;
     }
 
-    static string ClientUserAgent() => "WuwatappoNative/" + ClientVersion();
+    static string ClientUserAgent() => "Daniel_Lin/WuwatappoNative/" + ClientVersion();
 
     static long ReadLong(JsonNode node)
     {
