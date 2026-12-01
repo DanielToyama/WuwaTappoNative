@@ -81,6 +81,7 @@ internal static class Program
             CheckContextMenuDismissBehavior();
             CheckRemoteBlink();
             CheckLeaderboard();
+            CheckServerChan();
             CheckChestNotificationFilters();
             CheckAdvancedSynthRemoved();
             if (args.Length > 0 && File.Exists(args[0])) CheckExternalPresetFile(args[0]);
@@ -3947,6 +3948,67 @@ internal static class Program
         Console.WriteLine("PASS: tray hide-other-pets toggle is localized and refreshes both real and custom pets.");
     }
 
+    static void CheckServerChan()
+    {
+        string previousRoot = Paths.Root;
+        string root = Path.Combine(Path.GetTempPath(), "wuwa-serverchan-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Paths.Root = root;
+            Directory.CreateDirectory(root);
+            string url = "https://sctapi.ftqq.com/KEY123.send";
+            Assert(Dpapi.Unprotect(Dpapi.Protect(url)) == url,
+                "ServerChan URL must round-trip through DPAPI.");
+            Assert(!ServerChanService.TryValidateTemplate("ftp://example.com/x", out _)
+                    && !ServerChanService.TryValidateTemplate("", out _)
+                    && ServerChanService.TryValidateTemplate("https://api.day.app/key/{title}", out _),
+                "ServerChan URL validation must accept http(s) and reject invalid schemes.");
+
+            var handler = new CapturingHandler();
+            using var service = new ServerChanService(handler);
+            object boot = service.Save(url, true, true, true, "all");
+            string saved = File.ReadAllText(Paths.ServerChanFile);
+            Assert(saved.Contains("urlProtected", StringComparison.Ordinal)
+                    && !saved.Contains("KEY123", StringComparison.Ordinal),
+                "serverchan.json must not contain the plaintext webhook URL.");
+            string bootJson = JsonSerializer.Serialize(boot);
+            Assert(!bootJson.Contains("KEY123", StringComparison.Ordinal)
+                    && bootJson.Contains("****.send", StringComparison.Ordinal),
+                "Boot payload must expose only a masked webhook URL.");
+
+            service.NotifyStartAsync("cn").GetAwaiter().GetResult();
+            Assert(handler.Calls == 1
+                    && handler.LastMethod == HttpMethod.Post
+                    && handler.LastBody.Contains("\"event\":\"start\"", StringComparison.Ordinal)
+                    && handler.LastBody.Contains("\"action\":\"offline\"", StringComparison.Ordinal)
+                    && handler.LastBody.Contains("\"region\":\"cn\"", StringComparison.Ordinal)
+                    && !handler.LastBody.Contains("KEY123", StringComparison.Ordinal),
+                "Start notification must POST the standard lifecycle payload without the secret URL.");
+            service.NotifyExitAsync("cn").GetAwaiter().GetResult();
+            Assert(handler.Calls == 2
+                    && handler.LastBody.Contains("\"event\":\"exit\"", StringComparison.Ordinal)
+                    && handler.LastBody.Contains("\"action\":\"online\"", StringComparison.Ordinal),
+                "Exit notification must POST event=exit/action=online.");
+
+            service.Save(url, true, true, true, "cn");
+            int callsBeforeSkip = handler.Calls;
+            var skipped = service.NotifyStartAsync("global").GetAwaiter().GetResult();
+            Assert(handler.Calls == callsBeforeSkip && JsonSerializer.Serialize(skipped).Contains("region_scope"),
+                "regionScope must skip notifications for another region.");
+
+            service.Save("https://api.day.app/key/{title}", true, true, true, "all");
+            service.TestAsync().GetAwaiter().GetResult();
+            Assert(handler.LastMethod == HttpMethod.Get && handler.LastUri.AbsoluteUri.Contains("key/"),
+                "URL templates containing {title} must use GET substitution.");
+        }
+        finally
+        {
+            Paths.Root = previousRoot;
+            try { Directory.Delete(root, true); } catch { }
+        }
+        Console.WriteLine("PASS: ServerChan webhook stores encrypted URLs, masks them, and sends lifecycle payloads.");
+    }
+
     static void CheckChestNotificationFilters()
     {
         var cfg = new Settings();
@@ -4131,6 +4193,27 @@ internal static class Program
         var field = target.GetType().GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
         if (field == null) throw new InvalidOperationException("Field not found: " + name);
         field.SetValue(target, value);
+    }
+
+    sealed class CapturingHandler : HttpMessageHandler
+    {
+        public int Calls { get; private set; }
+        public HttpMethod LastMethod { get; private set; }
+        public Uri LastUri { get; private set; }
+        public string LastBody { get; private set; } = "";
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            LastMethod = request.Method;
+            LastUri = request.RequestUri;
+            LastBody = request.Content == null ? "" : await request.Content.ReadAsStringAsync(cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{\"code\":0,\"message\":\"ok\"}", Encoding.UTF8, "application/json"),
+            };
+        }
     }
 
     sealed class CountingHandler : HttpMessageHandler

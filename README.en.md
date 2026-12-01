@@ -26,6 +26,7 @@ Wuwatappo Native is the Windows-native implementation of WuwaTappo 1.0.2, writte
 - ✅ Supports character and accessory appearance rotation at a configurable interval
 - ✅ Supports chest notification filters by rarity and category
 - ✅ Supports the community third-party leaderboard: Luck / Collection boards, automatic chest sync, and a color scale (consent required on first use)
+- ✅ Supports ServerChan / Webhook lifecycle push: notify a cloud-hang or push service on start/exit
 - ✅ Supports blinking for multiplayer characters and custom companions, with a settings toggle
 - ✅ Supports quickly hiding other players' pets from the tray menu
 - ✅ Supports automatically generating a full color scheme from a theme color, a smooth color picker, and automatic color extraction from images

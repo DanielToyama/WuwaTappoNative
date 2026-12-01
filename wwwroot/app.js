@@ -6008,6 +6008,114 @@
     });
   }
 
+  // ServerChan/Webhook 配置。URL 含密钥，只通过独立命令读写，不进入 settings.set。
+  function showServerChanModal() {
+    const sc = state.boot?.serverchan || {};
+    const hasUrl = !!sc.hasUrl;
+    modal(`<div class="about serverchan-dialog">
+      <div class="about-title">${tr('settings.serverchan.title', 'ServerChan推送')}</div>
+      <div class="serverchan-scroll">
+        <div class="about-note"><p>${tr('settings.serverchan.modalHint', '启动时发送 start（让云挂机下线），退出时发送 exit（让云挂机接管）。支持 ServerChan、TappoHang 个人 Webhook 或你自己的本地服务。')}</p></div>
+        <div class="sc-field">
+          <div class="setting-title">${tr('settings.serverchan.url', 'Webhook 地址')}</div>
+          <div class="setting-sub">${hasUrl ? tr('settings.serverchan.urlSaved', '已保存；留空保持不变') : tr('settings.serverchan.urlEmpty', '请填写 http:// 或 https:// 地址')}</div>
+          <div class="sc-input-row">
+            <input class="input" id="scUrl" type="password" autocomplete="off" spellcheck="false"
+              placeholder="${hasUrl ? esc(sc.maskedUrl || '') : 'https://sctapi.ftqq.com/xxx.send'}" />
+            <button class="btn ghost" id="scUrlToggle" type="button">${tr('settings.serverchan.show', '显示')}</button>
+          </div>
+        </div>
+        <div class="sc-field sc-field-row">
+          <div><div class="setting-title">${tr('settings.serverchan.enabled', '启用推送')}</div><div class="setting-sub">${tr('settings.serverchan.enabledSub', '关闭后不发送任何生命周期请求')}</div></div>
+          <div class="switch ${sc.enabled ? 'on' : ''}" id="scEnabled"></div>
+        </div>
+        <div class="sc-field sc-field-row">
+          <div><div class="setting-title">${tr('settings.serverchan.onStart', '启动时推送 (start)')}</div><div class="setting-sub">${tr('settings.serverchan.onStartSub', '通知云挂机让位；官方 Socket 连接前发送')}</div></div>
+          <div class="switch ${sc.notifyOnStart !== false ? 'on' : ''}" id="scNotifyStart"></div>
+        </div>
+        <div class="sc-field sc-field-row">
+          <div><div class="setting-title">${tr('settings.serverchan.onExit', '退出时推送 (exit)')}</div><div class="setting-sub">${tr('settings.serverchan.onExitSub', '通知云挂机恢复；重启/更新时跳过')}</div></div>
+          <div class="switch ${sc.notifyOnExit !== false ? 'on' : ''}" id="scNotifyExit"></div>
+        </div>
+        <div class="sc-field">
+          <div class="setting-title">${tr('settings.serverchan.scope', '生效区服')}</div>
+          <div class="setting-sub">${tr('settings.serverchan.scopeSub', '默认全部；挂机服务通常选国服')}</div>
+          <select class="select" id="scRegion">
+            <option value="all" ${(sc.regionScope || 'all') === 'all' ? 'selected' : ''}>${tr('settings.serverchan.scopeAll', '全部')}</option>
+            <option value="cn" ${sc.regionScope === 'cn' ? 'selected' : ''}>${tr('settings.serverchan.scopeCn', '国服')}</option>
+            <option value="global" ${sc.regionScope === 'global' ? 'selected' : ''}>${tr('settings.serverchan.scopeGlobal', '国际服')}</option>
+          </select>
+        </div>
+        <div class="about-note about-note--warn"><p>${tr('settings.serverchan.security', 'Webhook 地址包含你的私人密钥，只保存在本机并用 Windows 凭据加密；不要发给别人或贴到公开聊天。')}</p></div>
+      </div>
+      <div class="serverchan-footer">
+        ${hasUrl ? `<button class="btn ghost" id="scClear">${tr('settings.serverchan.clear', '解绑')}</button>` : ''}
+        <button class="btn ghost" id="scCancel">${tr('common.cancel', '取消')}</button>
+        <button class="btn ghost" id="scSaveTest">${tr('settings.serverchan.saveTest', '保存并测试')}</button>
+        <button class="btn" id="scSave">${tr('settings.serverchan.save', '保存')}</button>
+      </div>
+    </div>`, host => {
+      document.getElementById('modalHost').onclick = null;
+      host.querySelector('#scUrlToggle').onclick = () => {
+        const input = host.querySelector('#scUrl');
+        input.type = input.type === 'password' ? 'text' : 'password';
+        host.querySelector('#scUrlToggle').textContent = input.type === 'password'
+          ? tr('settings.serverchan.show', '显示') : tr('settings.serverchan.hide', '隐藏');
+      };
+      host.querySelector('#scCancel').onclick = closeModal;
+      for (const id of ['scEnabled', 'scNotifyStart', 'scNotifyExit']) {
+        host.querySelector('#' + id)?.addEventListener('click', e => e.currentTarget.classList.toggle('on'));
+      }
+      host.querySelector('#scSave').onclick = () => saveServerChan(host, false);
+      host.querySelector('#scSaveTest').onclick = () => saveServerChan(host, true);
+      host.querySelector('#scClear')?.addEventListener('click', () => {
+        closeModal();
+        confirmRoomAction(
+          tr('settings.serverchan.clearTitle', '解绑 ServerChan推送'),
+          tr('settings.serverchan.clearBody', '将删除本机保存的 Webhook 地址并关闭推送。'),
+          tr('settings.serverchan.clearConfirm', '解绑'),
+          async () => {
+            try {
+              state.boot.serverchan = await tryCall('serverchan.clear');
+              if (state.page === 'settings') renderSettings();
+              toast(tr('settings.serverchan.cleared', '已解绑 ServerChan推送'));
+            } catch { }
+          });
+      });
+    }, 'serverchan-modal');
+  }
+
+  async function saveServerChan(host, testAfter) {
+    const enabled = host.querySelector('#scEnabled')?.classList.contains('on');
+    const start = host.querySelector('#scNotifyStart')?.classList.contains('on');
+    const exit = host.querySelector('#scNotifyExit')?.classList.contains('on');
+    const regionScope = host.querySelector('#scRegion')?.value || 'all';
+    const url = host.querySelector('#scUrl')?.value.trim() || '';
+    const save = host.querySelector('#scSave');
+    const saveTest = host.querySelector('#scSaveTest');
+    save.disabled = true; saveTest.disabled = true;
+    try {
+      state.boot.serverchan = await tryCall('serverchan.save', {
+        url, enabled, notifyOnStart: start, notifyOnExit: exit, regionScope,
+      });
+      if (testAfter) {
+        const result = await tryCall('serverchan.test');
+        state.boot.serverchan = await tryCall('serverchan.status');
+        toast(result?.ok
+          ? tr('settings.serverchan.testOk', '推送测试成功：{v}', { v: result.detail || 'OK' })
+          : tr('settings.serverchan.testFail', '推送测试失败：{v}', { v: result?.detail || result?.error || 'error' }),
+          result?.ok ? 'info' : 'err');
+      } else {
+        toast(tr('settings.serverchan.saved', 'ServerChan 推送配置已保存'));
+      }
+      closeModal();
+      if (state.page === 'settings') renderSettings();
+    } catch (e) {
+      toast(e.message || tr('settings.serverchan.saveFailed', '保存失败'), 'err');
+      save.disabled = false; saveTest.disabled = false;
+    }
+  }
+
   async function renderLeaderboard() {
     if (pageAuthBlocked('leaderboard')) return;
     const lb = state.boot?.leaderboard;
@@ -6291,6 +6399,7 @@
     applyTheme(s);
     const auth = state.boot?.auth || {};
     const lb = state.boot?.leaderboard || {};
+    const sc = state.boot?.serverchan || {};
     const currentAuthState = auth.state || (auth.loggedIn ? 'valid' : 'loggedOut');
     const authStatus = authStatusText(auth);
     const acc = state.boot?.appearance || {};
@@ -7064,6 +7173,17 @@
             </div>
           </div>
           <div class="setting-item">
+            <div><div class="setting-title">${tr('settings.serverchan.title', 'ServerChan推送')}</div><div class="setting-sub">${tr('settings.serverchan.sub', '启动/退出时向你的 Webhook 发送 start/exit；支持 ServerChan、TappoHang 个人链接或本地服务')}</div></div>
+            <div class="setting-content" style="flex-wrap:wrap;justify-content:flex-end">
+              <span class="muted" style="font-size:12px">${sc.enabled
+                ? (sc.hasUrl ? `${tr('settings.serverchan.stateOn', '已启用')} · ${esc(sc.maskedUrl || '')}` : tr('settings.serverchan.stateNoUrl', '已启用但未配置地址'))
+                : (sc.hasUrl ? tr('settings.serverchan.stateOff', '已保存，未启用') : tr('settings.serverchan.stateEmpty', '未配置'))}</span>
+              ${sc.lastStatus ? `<span class="muted" style="font-size:12px">${esc(tr('settings.serverchan.last', '最近：{v}', { v: sc.lastDetail || sc.lastStatus }))}</span>` : ''}
+              <button class="btn ghost" id="serverChanConfigBtn">${tr('settings.serverchan.config', '配置')}</button>
+              <button class="btn ghost" id="serverChanTestBtn" ${sc.hasUrl ? '' : 'disabled'}>${tr('settings.serverchan.test', '发送测试')}</button>
+            </div>
+          </div>
+          <div class="setting-item">
             <div><div class="setting-title">${tr('settings.other.logs.title', '日志与数据')}</div><div class="setting-sub">%LOCALAPPDATA%\\WuwatappoNative</div></div>
             <div class="setting-content"><button class="btn ghost" id="openLog">${tr('settings.other.logs.open', '打开日志目录')}</button></div>
           </div>
@@ -7150,6 +7270,23 @@
             navigate('settings');
           } catch { }
         });
+    });
+    document.getElementById('serverChanConfigBtn')?.addEventListener('click', showServerChanModal);
+    document.getElementById('serverChanTestBtn')?.addEventListener('click', async () => {
+      const button = document.getElementById('serverChanTestBtn');
+      button.disabled = true;
+      try {
+        const result = await tryCall('serverchan.test');
+        state.boot.serverchan = await tryCall('serverchan.status');
+        if (state.page === 'settings') renderSettings();
+        toast(result?.ok
+          ? tr('settings.serverchan.testOk', '推送测试成功：{v}', { v: result.detail || 'OK' })
+          : tr('settings.serverchan.testFail', '推送测试失败：{v}', { v: result?.detail || result?.error || 'error' }),
+          result?.ok ? 'info' : 'err');
+      } catch (e) {
+        toast(e.message || tr('settings.serverchan.testFail', '推送测试失败：{v}', { v: 'error' }), 'err');
+        button.disabled = false;
+      }
     });
     bindSettings();
     bindColorTriggers(document);

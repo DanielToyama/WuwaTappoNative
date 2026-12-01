@@ -18,6 +18,9 @@ public static class SingleInstance
     static bool _first;
     static Action _handler;
 
+    /// <summary>本次退出后是否马上由新进程接管；托盘重启/提权重启时跳过 ServerChan exit。</summary>
+    internal static bool IsRelaunching { get; set; }
+
     /// <summary>返回 true 表示当前进程是唯一实例；false 表示已经有一个实例在运行。</summary>
     public static bool Acquire()
     {
@@ -84,6 +87,7 @@ public static class SingleInstance
     /// <summary>提权重启前释放命名对象，否则新的管理员实例会把自己当成第二个实例。</summary>
     public static void ReleaseForRelaunch()
     {
+        IsRelaunching = true;
         _wait?.Unregister(null);
         _wait = null;
         _handler = null;

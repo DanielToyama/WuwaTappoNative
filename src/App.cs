@@ -8,6 +8,7 @@ using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using Microsoft.Win32;
 using WuwatappoNative.Assets;
 using WuwatappoNative.Core;
 using WuwatappoNative.Net;
@@ -39,6 +40,9 @@ public sealed class App : ApplicationContext
     public AnnouncementService Announcements { get; }
     /// <summary>社区排行榜客户端；未配置服务端时只提供本地统计。</summary>
     internal LeaderboardService Leaderboard { get; }
+    /// <summary>ServerChan / 通用 Webhook 生命周期推送。</summary>
+    internal ServerChanService ServerChan { get; }
+    int _serverChanExitSent;
     System.Threading.Timer _autoChestTimer;
     System.Threading.Timer _autoBoostTimer;
     System.Threading.Timer _clickRefreshTimer;
@@ -97,6 +101,8 @@ public sealed class App : ApplicationContext
         Auth = new AuthService(Cfg);
         Leaderboard = new LeaderboardService(
             Cfg, Catalog, LoadBagArrayAsync, () => Auth.TotalClickConsume);
+        ServerChan = new ServerChanService();
+        SystemEvents.SessionEnding += OnSessionEnding;
         _clickUserId = Auth.UserId;
         Room = new RoomManager(Auth, Cfg, () => OnlineBlockedReason);
         // 辅助功能：可用点击低于 1000 时自动补 10000；定时检查而不是依赖某个点击事件。
@@ -1015,6 +1021,20 @@ public sealed class App : ApplicationContext
 
     async Task BootAsync()
     {
+        // 尽早在官方目录/Socket 连接前通知云挂机让位；超时或失败都不阻塞正常启动。
+        try
+        {
+            Task notify = ServerChan.NotifyStartAsync(Cfg.ServerRegion);
+            if (await Task.WhenAny(notify, Task.Delay(3200)) != notify)
+                Log.Warn("ServerChan 启动推送超时，继续启动", "serverchan");
+            else
+                await notify;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("ServerChan 启动推送失败：" + ex.GetType().Name, "serverchan");
+        }
+
         Catalog.LoadOffline(Cfg.Locale);
         try
         {
@@ -1981,11 +2001,32 @@ public sealed class App : ApplicationContext
 
     public void ReleaseSynthesis() => _synthesisGate.Release();
 
+    protected override void ExitThreadCore()
+    {
+        SendServerChanExit(Cfg.ServerRegion, 3000);
+        base.ExitThreadCore();
+    }
+
+    void OnSessionEnding(object sender, SessionEndingEventArgs e)
+    {
+        // 关机/注销时网络通常已不稳定，给 2 秒快速尝试，不取消系统关机。
+        SendServerChanExit(Cfg.ServerRegion, 2000);
+    }
+
+    void SendServerChanExit(string region, int timeoutMs)
+    {
+        if (Interlocked.Exchange(ref _serverChanExitSent, 1) == 1) return;
+        if (SingleInstance.IsRelaunching) return;
+        try { ServerChan.NotifyExitBlocking(region, timeoutMs); }
+        catch (Exception ex) { Log.Warn("ServerChan 退出推送失败：" + ex.GetType().Name, "serverchan"); }
+    }
+
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
             Interlocked.Exchange(ref _disposed, 1);
+            try { SystemEvents.SessionEnding -= OnSessionEnding; } catch { }
             try { CancelAutoSynth(); } catch { }
             try { _autoChestTimer?.Dispose(); } catch { }
             try { _autoBoostTimer?.Dispose(); } catch { }
@@ -1996,6 +2037,7 @@ public sealed class App : ApplicationContext
             try { _announcementTimer?.Dispose(); } catch { }
             try { _leaderboardSyncTimer?.Dispose(); } catch { }
             try { _memoryTimer?.Dispose(); } catch { }
+            try { ServerChan.Dispose(); } catch { }
             try { Leaderboard.Dispose(); } catch { }
             try { Room.Dispose(); } catch { }
             try { Store.Dispose(); } catch { }

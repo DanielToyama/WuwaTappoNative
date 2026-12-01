@@ -1397,6 +1397,22 @@ internal static class Program
                         || enUi["locale"]!.GetValue<string>() != "en"
                         || !enGroups.Contains("Basic helpers") || !enGroups.Contains("Account & redemption"))
                         throw new InvalidOperationException("English i18n preview did not translate chrome/settings groups: " + enUiJson);
+                    await core.ExecuteScriptAsync("document.getElementById('serverChanConfigBtn')?.click()");
+                    await Task.Delay(250);
+                    string scModalJson = await core.ExecuteScriptAsync(@"
+                      (() => JSON.stringify({
+                        title: document.querySelector('#modalHost .about-title')?.textContent || '',
+                        url: !!document.getElementById('scUrl'),
+                        save: !!document.getElementById('scSave'),
+                        test: !!document.getElementById('scSaveTest')
+                      }))()");
+                    var scModal = JsonNode.Parse(JsonSerializer.Deserialize<string>(scModalJson)!)!.AsObject();
+                    if (!scModal["title"]!.GetValue<string>().Contains("ServerChan", StringComparison.Ordinal)
+                        || !scModal["url"]!.GetValue<bool>() || !scModal["save"]!.GetValue<bool>()
+                        || !scModal["test"]!.GetValue<bool>())
+                        throw new InvalidOperationException("ServerChan settings modal did not render: " + scModalJson);
+                    await core.ExecuteScriptAsync("document.getElementById('scCancel')?.click()");
+                    Console.WriteLine("PASS: ServerChan settings row opens its webhook configuration modal.");
 
                     var jaLoaded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                     core.NavigationCompleted += (_, ev) => jaLoaded.TrySetResult(ev.IsSuccess);

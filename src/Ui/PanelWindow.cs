@@ -658,6 +658,7 @@ public sealed class PanelWindow : Form
         disclaimerShown = _app.Cfg.DisclaimerShown,
         uacPromptShown = _app.Cfg.UacPromptShown,
         leaderboard = _app.Leaderboard.BootPayload(),
+        serverchan = _app.ServerChan.BootPayload(),
         update = _updateInfo,
         compatibility = _app.Compatibility,
         announcements = _app.Announcements.Visible,
@@ -2330,6 +2331,23 @@ public sealed class PanelWindow : Form
                 ConfigStore.Save(cfg);
                 return result;
             }
+
+            case "serverchan.status":
+                return _app.ServerChan.BootPayload();
+
+            case "serverchan.save":
+                return _app.ServerChan.Save(
+                    ApiClient.ReadString(data["url"]),
+                    ApiClient.ReadBool(data["enabled"]),
+                    ApiClient.ReadBool(data["notifyOnStart"]),
+                    ApiClient.ReadBool(data["notifyOnExit"]),
+                    ApiClient.ReadString(data["regionScope"]));
+
+            case "serverchan.test":
+                return await _app.ServerChan.TestAsync();
+
+            case "serverchan.clear":
+                return _app.ServerChan.Clear();
 
             case "announcement.read":
             {

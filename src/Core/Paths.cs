@@ -32,6 +32,8 @@ public static class Paths
     public static string LeaderboardFile => Path.Combine(Root, "leaderboard.json");
     /// <summary>按账号隔离的开箱事件账本，用于欧气榜月度统计。</summary>
     public static string AcquisitionLedgerFile => Path.Combine(Root, "acquisition_ledger.json");
+    /// <summary>ServerChan/Webhook 推送配置；URL 含密钥，使用 DPAPI 加密后单独保存。</summary>
+    public static string ServerChanFile => Path.Combine(Root, "serverchan.json");
     public static string UpdatesDir => Path.Combine(Root, "updates");
     /// <summary>日志根目录；按天滚动的 app/diag 日志和合成 JSONL 都放在这里。</summary>
     public static string LogsDir => Path.Combine(Root, "logs");

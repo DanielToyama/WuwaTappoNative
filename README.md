@@ -24,6 +24,7 @@ Wuwatappo Native 是 WuwaTappo 1.0.2 的 Windows 原生实现，使用 C# / .NET
 - ✅ 支持角色与配件外观轮换，可按间隔自动切换
 - ✅ 支持宝箱通知按稀有度和类别筛选
 - ✅ 支持社区第三方排行榜：欧气榜/收集榜、开箱自动同步与颜色刻度（首次使用需同意）
+- ✅ 支持 ServerChan/Webhook 生命周期推送：启动/退出自动通知云挂机或推送服务
 - ✅ 支持联机角色与自定义伙伴眨眼，可在设置中关闭
 - ✅ 支持从托盘菜单快速隐藏其他角色桌宠
 - ✅ 支持主题色自动生成整套配色、平滑取色器和图片自动取色
@@ -119,13 +120,14 @@ Wuwatappo Native 是 WuwaTappo 1.0.2 的 Windows 原生实现，使用 C# / .NET
 %LOCALAPPDATA%\WuwatappoNative\config.json
 %LOCALAPPDATA%\WuwatappoNative\state.json
 %LOCALAPPDATA%\WuwatappoNative\click_ledger.json
+%LOCALAPPDATA%\WuwatappoNative\serverchan.json
 %LOCALAPPDATA%\WuwatappoNative\logs\app-YYYY-MM-DD.log
 %LOCALAPPDATA%\WuwatappoNative\logs\synth-YYYY-MM-DD.jsonl
 %LOCALAPPDATA%\WuwatappoNative\logs\diag-YYYY-MM-DD.log
 %LOCALAPPDATA%\WuwatappoNative\cache\
 ```
 
-`config.json` 保存登录状态、外观和设置；`state.json` 保存窗口位置、房间状态、成员位置和成员可见性；`click_ledger.json` 按账号/区服保存累计点击和待上报点击；`cache\` 保存外观和图片缓存。
+`config.json` 保存登录状态、外观和设置；`state.json` 保存窗口位置、房间状态、成员位置和成员可见性；`click_ledger.json` 按账号/区服保存累计点击和待上报点击；`serverchan.json` 保存 ServerChan/Webhook 推送配置，URL 使用 Windows 当前用户 DPAPI 加密，不写入日志；`cache\` 保存外观和图片缓存。
 
 日志目录说明：
 
