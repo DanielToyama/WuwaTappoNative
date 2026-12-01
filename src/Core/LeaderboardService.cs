@@ -213,11 +213,16 @@ internal sealed class LeaderboardService : IDisposable
         var (season, _) = CurrentSeason(identity);
         var now = CurrentSeasonTime();
         var cache = LeaderboardStore.LoadBoard(BoardKey(identity.Region, board, season));
+        var account = LeaderboardStore.LoadAccount(identity.Key);
+        bool hasToken = !string.IsNullOrEmpty(account.Token);
+        bool cacheHasSelf = HasSelfPayload(cache.Payload);
         long nowMs = now.ToUnixTimeMilliseconds();
         long minGap = force ? LeaderboardPolicy.ManualRefreshMs : LeaderboardPolicy.BoardRefreshMs;
         if (!force && cache.FetchedAtMs > 0 && nowMs - cache.FetchedAtMs < minGap)
             return await StatusAsync(board, includeLocal: true, cancellationToken);
-        if (force && cache.FetchedAtMs > 0 && nowMs - cache.FetchedAtMs < LeaderboardPolicy.ManualRefreshMs)
+        // 旧缓存是匿名响应，不含 self；有 token 时即使刚刷新过也补一次，避免本地找不到自己的排名。
+        if (force && cache.FetchedAtMs > 0 && nowMs - cache.FetchedAtMs < LeaderboardPolicy.ManualRefreshMs
+            && (!hasToken || cacheHasSelf))
             return await StatusAsync(board, includeLocal: true, cancellationToken);
 
         try
@@ -227,6 +232,7 @@ internal sealed class LeaderboardService : IDisposable
                 + "&seasonId=" + Uri.EscapeDataString(season)
                 + "&limit=100";
             using var request = new HttpRequestMessage(HttpMethod.Get, Resolve(url));
+            if (hasToken) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", account.Token);
             if (!string.IsNullOrEmpty(cache.Etag)) request.Headers.TryAddWithoutValidation("If-None-Match", cache.Etag);
             using var response = await _http.SendAsync(request, cancellationToken);
             if (response.StatusCode == HttpStatusCode.NotModified && cache.Payload.Length > 0)
@@ -552,6 +558,8 @@ internal sealed class LeaderboardService : IDisposable
         if (string.IsNullOrWhiteSpace(payload)) return null;
         try { return JsonNode.Parse(payload); } catch { return null; }
     }
+
+    static bool HasSelfPayload(string payload) => ParsePayload(payload) is JsonObject obj && obj["self"] is JsonObject;
 
     static string BoardKey(string region, string board, string season) => region + ":" + board + ":" + season;
 
