@@ -568,7 +568,7 @@ internal sealed class LeaderboardService : IDisposable
             ? assembly.GetName().Version?.ToString() ?? "0" : info;
     }
 
-    static string ClientUserAgent() => "Daniel_Lin/WuwatappoNative/" + ClientVersion();
+    static string ClientUserAgent() => AppUserAgent.Native;
 
     static long ReadLong(JsonNode node)
     {

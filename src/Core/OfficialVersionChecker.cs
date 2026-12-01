@@ -56,8 +56,8 @@ public static class OfficialVersionChecker
     static HttpClient CreateClient()
     {
         var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd(
-            "WuwatappoNative/" + (typeof(OfficialVersionChecker).Assembly.GetName().Version?.ToString(3) ?? "0"));
+        // 与游戏 API/登录 SDK 使用同一套官方客户端身份，版本清单不再单独暴露 Native UA。
+        client.DefaultRequestHeaders.UserAgent.ParseAdd(KuroClientIdentity.UserAgent);
         client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
         return client;
     }

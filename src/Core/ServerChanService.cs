@@ -33,20 +33,8 @@ internal sealed class ServerChanService : IDisposable
         {
             Timeout = TimeSpan.FromSeconds(10),
         };
-        _http.DefaultRequestHeaders.TryAddWithoutValidation(
-            "User-Agent", "Daniel_Lin/WuwatappoNative/" + ClientVersion());
+        _http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", AppUserAgent.Native);
         _http.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "application/json");
-    }
-
-    internal static string ClientVersion()
-    {
-        var assembly = typeof(ServerChanService).Assembly;
-        var attr = (System.Reflection.AssemblyInformationalVersionAttribute[])assembly
-            .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false);
-        string version = attr.Length > 0 ? attr[0].InformationalVersion : "";
-        if (string.IsNullOrWhiteSpace(version))
-            version = assembly.GetName().Version?.ToString() ?? "0";
-        return version;
     }
 
     internal object BootPayload()

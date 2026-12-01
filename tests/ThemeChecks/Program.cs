@@ -72,6 +72,7 @@ internal static class Program
             CheckFullscreenGameMode();
             CheckMirrorMode();
             CheckPerfOptimizations();
+            CheckKuroClientUserAgent();
             CheckHiddenMemberVisibility();
             CheckForeignSessionCallback();
             CheckI18n();
@@ -3028,6 +3029,24 @@ internal static class Program
         Console.WriteLine("PASS: remote body-frame cache, click refresh backoff and z-order watchdog guards.");
     }
 
+    static void CheckKuroClientUserAgent()
+    {
+        string identity = ReadRepoSource("src", "Net", "KuroClientIdentity.cs");
+        string api = ReadRepoSource("src", "Net", "ApiClient.cs");
+        string sdk = ReadRepoSource("src", "Net", "KuroSdkClient.cs");
+        string official = ReadRepoSource("src", "Core", "OfficialVersionChecker.cs");
+        Assert(identity.Contains("Chrome/130.0.0.0", StringComparison.Ordinal)
+                && identity.Contains("KuroClientIdentity", StringComparison.Ordinal),
+            "Kuro-facing requests must share one official-client user agent.");
+        Assert(api.Contains("KuroClientIdentity.UserAgent", StringComparison.Ordinal)
+                && sdk.Contains("KuroClientIdentity.UserAgent", StringComparison.Ordinal)
+                && official.Contains("KuroClientIdentity.UserAgent", StringComparison.Ordinal),
+            "Game API, login SDK and official version checks must all use the shared UA.");
+        Assert(!official.Contains("WuwatappoNative/", StringComparison.Ordinal),
+            "Official version checks must not advertise the Native client UA.");
+        Console.WriteLine("PASS: Kuro API/SDK/version checks share the official-client UA.");
+    }
+
     static void CheckRemoteBlink()
     {
         // 节奏与主角共用同一组常量：5 秒眨眼、250ms 后睁开。
@@ -3956,6 +3975,10 @@ internal static class Program
         {
             Paths.Root = root;
             Directory.CreateDirectory(root);
+            Assert(AppUserAgent.Native.StartsWith("Daniel_Lin/WuwatappoNative/", StringComparison.Ordinal)
+                    && !AppUserAgent.Native.Contains('+')
+                    && AppUserAgent.Version.Length <= 48,
+                "The shared User-Agent must keep the Daniel_Lin prefix but never include +commit metadata.");
             string url = "https://sctapi.ftqq.com/KEY123.send";
             Assert(Dpapi.Unprotect(Dpapi.Protect(url)) == url,
                 "ServerChan URL must round-trip through DPAPI.");
