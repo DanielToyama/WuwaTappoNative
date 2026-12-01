@@ -1243,6 +1243,8 @@ internal static class Program
                         luckMarker: document.querySelector('.leaderboard-luck-marker')?.getAttribute('style') || '',
                         luckAxis: document.querySelector('.leaderboard-luck-axis')?.textContent || '',
                         luckRaw: [...document.querySelectorAll('.leaderboard-local .setting-sub')].map(x => x.textContent || '').find(t => t.includes('原始平均')) || '',
+                        rankbar: document.querySelector('.leaderboard-rankbar')?.textContent || '',
+                        selfTag: document.querySelector('.leaderboard-row.self .leaderboard-self-tag')?.textContent || '',
                         big: [...document.querySelectorAll('.leaderboard-big')].map(x => x.textContent || '')
                       }))()");
                     var lbUi = JsonNode.Parse(JsonSerializer.Deserialize<string>(lbUiJson)!)!.AsObject();
@@ -1264,6 +1266,9 @@ internal static class Program
                         || !lbUi["luckAxis"]!.GetValue<string>().Contains("欧皇", StringComparison.Ordinal)
                         || !lbUi["luckRaw"]!.GetValue<string>().Contains("4.10", StringComparison.Ordinal)
                         || !lbUi["luckRaw"]!.GetValue<string>().Contains("42", StringComparison.Ordinal)
+                        || !lbUi["rankbar"]!.GetValue<string>().Contains("当前排名", StringComparison.Ordinal)
+                        || !lbUi["rankbar"]!.GetValue<string>().Contains("#3", StringComparison.Ordinal)
+                        || lbUi["selfTag"]!.GetValue<string>() != "你"
                         || !lbUi["big"]!.AsArray().Any(x => x!.GetValue<string>().Contains('%')))
                         throw new InvalidOperationException("Leaderboard page did not render tabs/disclaimer/rows/self: " + lbUiJson);
                     await core.ExecuteScriptAsync("document.getElementById('lbLuckHelp')?.click()");
@@ -1404,12 +1409,14 @@ internal static class Program
                         title: document.querySelector('#modalHost .about-title')?.textContent || '',
                         url: !!document.getElementById('scUrl'),
                         save: !!document.getElementById('scSave'),
-                        test: !!document.getElementById('scSaveTest')
+                        test: !!document.getElementById('scSaveTest'),
+                        help: document.getElementById('scHelp')?.getAttribute('href') || ''
                       }))()");
                     var scModal = JsonNode.Parse(JsonSerializer.Deserialize<string>(scModalJson)!)!.AsObject();
                     if (!scModal["title"]!.GetValue<string>().Contains("ServerChan", StringComparison.Ordinal)
                         || !scModal["url"]!.GetValue<bool>() || !scModal["save"]!.GetValue<bool>()
-                        || !scModal["test"]!.GetValue<bool>())
+                        || !scModal["test"]!.GetValue<bool>()
+                        || !scModal["help"]!.GetValue<string>().Contains("serverchan-push-ai-prompt.md", StringComparison.Ordinal))
                         throw new InvalidOperationException("ServerChan settings modal did not render: " + scModalJson);
                     await core.ExecuteScriptAsync("document.getElementById('scCancel')?.click()");
                     Console.WriteLine("PASS: ServerChan settings row opens its webhook configuration modal.");

@@ -562,6 +562,15 @@ body.panel-maximized #maxBtn .icon-restore { display: block; }
 .modal.preset-edit-modal { width: 560px; }
 .modal.serverchan-modal { width: 620px; overflow: hidden; padding: 0; }
 .about.serverchan-dialog { max-height: calc(100vh - 32px); overflow: hidden; padding: 22px; gap: 12px; }
+.serverchan-title-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.serverchan-help {
+  width: 24px; height: 24px; flex: none; display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 50%; text-decoration: none; line-height: 1;
+  border: 1px solid color-mix(in srgb, var(--theme-accent) 38%, transparent);
+  background: color-mix(in srgb, var(--theme-accent) 10%, transparent);
+  color: var(--theme-accent-strong); font-size: 14px; font-weight: 900;
+}
+.serverchan-help:hover { background: color-mix(in srgb, var(--theme-accent) 22%, transparent); }
 .serverchan-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding-right: 4px; scrollbar-gutter: stable; }
 .serverchan-footer { flex: none; display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; padding-top: 12px; border-top: 1px solid var(--theme-line-soft); }
 .sc-field { display: flex; flex-direction: column; gap: 6px; }
@@ -1124,9 +1133,30 @@ body.panel-maximized #maxBtn .icon-restore { display: block; }
   border: 1px solid color-mix(in srgb, var(--theme-accent) 16%, transparent);
   border-radius: 10px; background: color-mix(in srgb, var(--cream-1) 86%, transparent);
 }
-.leaderboard-row.self { border-color: color-mix(in srgb, var(--theme-accent) 60%, transparent); background: color-mix(in srgb, var(--theme-accent) 12%, var(--cream-1)); }
+.leaderboard-row.self {
+  border-color: color-mix(in srgb, var(--theme-accent-strong) 78%, transparent);
+  background: color-mix(in srgb, var(--theme-accent) 22%, var(--cream-1));
+  box-shadow: inset 3px 0 0 var(--theme-accent-strong);
+}
+.leaderboard-self-tag {
+  display: inline-flex; align-items: center; justify-content: center;
+  margin-right: 6px; padding: 0 6px; height: 18px; border-radius: 999px;
+  background: var(--theme-accent-strong); color: #fff; font-size: 10px; font-weight: 800;
+  vertical-align: 1px;
+}
 .leaderboard-rank { width: 42px; flex: none; font-size: 13px; font-weight: 800; color: var(--theme-accent-strong); }
 .leaderboard-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; color: var(--ink-strong); }
 .leaderboard-uid { margin-left: 6px; font-size: 11px; font-weight: 500; color: var(--ink-dim); }
 .leaderboard-metric { text-align: right; font-size: 14px; font-weight: 800; color: var(--ink-strong); white-space: nowrap; }
 .leaderboard-sub { display: block; margin-top: 1px; font-size: 11px; font-weight: 500; color: var(--ink-dim); }
+.leaderboard-rankbar {
+  position: sticky; bottom: 0; z-index: 6; flex: none;
+  display: flex; align-items: center; gap: 10px; margin-top: 2px;
+  padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--theme-accent) 30%, transparent);
+  border-radius: 12px; background: color-mix(in srgb, var(--cream-1) 94%, transparent);
+  box-shadow: 0 -6px 18px rgba(40, 26, 18, .10); backdrop-filter: blur(6px);
+}
+.leaderboard-rankbar-label { font-size: 12px; font-weight: 700; color: var(--ink-dim); }
+.leaderboard-rankbar-board { padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--theme-accent) 14%, transparent); font-size: 11px; font-weight: 800; color: var(--theme-accent-strong); }
+.leaderboard-rankbar-value { font-size: 20px; font-weight: 900; color: var(--ink-strong); }
+.leaderboard-rankbar-self { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--ink-dim); }

@@ -6013,7 +6013,11 @@
     const sc = state.boot?.serverchan || {};
     const hasUrl = !!sc.hasUrl;
     modal(`<div class="about serverchan-dialog">
-      <div class="about-title">${tr('settings.serverchan.title', 'ServerChan推送')}</div>
+      <div class="serverchan-title-row">
+        <div class="about-title">${tr('settings.serverchan.title', 'ServerChan推送')}</div>
+        <a class="serverchan-help" id="scHelp" href="https://github.com/DanielToyama/WuwaTappoNative/blob/main/docs/serverchan-push-ai-prompt.md"
+          target="_blank" rel="noreferrer" title="${esc(tr('settings.serverchan.help', '查看 AI 提示词与接入说明'))}">?</a>
+      </div>
       <div class="serverchan-scroll">
         <div class="about-note"><p>${tr('settings.serverchan.modalHint', '启动时发送 start（让云挂机下线），退出时发送 exit（让云挂机接管）。支持 ServerChan、TappoHang 个人 Webhook 或你自己的本地服务。')}</p></div>
         <div class="sc-field">
@@ -6235,6 +6239,22 @@
           : '';
     const localError = lb.localError
       ? `<div class="setting-sub" style="color:var(--danger,#b53b3b)">${esc(lb.localError)}</div>` : '';
+    const selfEntry = board?.self || (Array.isArray(board?.entries) ? board.entries.find(entry => entry.isSelf) : null);
+    const selfRank = Number(selfEntry?.rank || 0);
+    const boardTotal = Number(board?.total || 0);
+    const rankValue = !lb.configured
+      ? tr('leaderboard.rankbar.offline', '服务未开放')
+      : selfRank > 0
+        ? `#${selfRank}${boardTotal > 0 ? ' / ' + boardTotal : ''}`
+        : isLuck && chestCount < target
+          ? tr('leaderboard.rankbar.sample', '样本不足 {n}/{target}', { n: chestCount, target })
+          : tr('leaderboard.rankbar.unranked', '未上榜');
+    const rankbar = `<div class="leaderboard-rankbar">
+      <span class="leaderboard-rankbar-label">${tr('leaderboard.rankbar.current', '当前排名')}</span>
+      <span class="leaderboard-rankbar-board">${isLuck ? tr('leaderboard.tab.luck', '欧气榜') : tr('leaderboard.tab.collection', '收集榜')}</span>
+      <span class="leaderboard-rankbar-value">${esc(rankValue)}</span>
+      <span class="leaderboard-rankbar-self">${esc(lb.nickname || tr('common.defaultNickname', '漂泊者'))} ${esc(lb.maskedUid || '')}</span>
+    </div>`;
     let rows = '';
     if (!lb.configured) {
       rows = `<div class="empty-state">${tr('leaderboard.notConfigured', '排行榜服务尚未开放；当前显示本地统计。')}</div>`;
@@ -6252,7 +6272,7 @@
           : tr('leaderboard.ownedShort', '拥有 {n}', { n: Number(entry.ownedCount || 0) });
         return `<div class="leaderboard-row ${entry.isSelf ? 'self' : ''}">
           <span class="leaderboard-rank">#${rank}</span>
-          <span class="leaderboard-name">${esc(entry.nickname || entry.name || tr('common.defaultNickname', '漂泊者'))}
+          <span class="leaderboard-name">${entry.isSelf ? `<span class="leaderboard-self-tag">${tr('leaderboard.you', '你')}</span>` : ''}${esc(entry.nickname || entry.name || tr('common.defaultNickname', '漂泊者'))}
             <span class="leaderboard-uid">${esc(entry.maskedUid || '')}</span></span>
           <span class="leaderboard-metric">${metric}<span class="leaderboard-sub">${sub}</span></span>
         </div>`;
@@ -6261,7 +6281,7 @@
         const self = board.self;
         rows += `<div class="leaderboard-row self">
           <span class="leaderboard-rank">#${Number(self.rank || 0)}</span>
-          <span class="leaderboard-name">${esc(self.nickname || lb.nickname || '')}<span class="leaderboard-uid">${esc(self.maskedUid || lb.maskedUid || '')}</span></span>
+          <span class="leaderboard-name"><span class="leaderboard-self-tag">${tr('leaderboard.you', '你')}</span>${esc(self.nickname || lb.nickname || '')}<span class="leaderboard-uid">${esc(self.maskedUid || lb.maskedUid || '')}</span></span>
           <span class="leaderboard-metric">${isLuck ? Number(self.score || 0).toFixed(2) : Number(self.score || 0).toFixed(1)}${isLuck ? tr('leaderboard.perChestShort', '/箱') : '%'}</span>
         </div>`;
       }
@@ -6314,6 +6334,7 @@
       </div>
       ${riskText ? `<div class="about-note about-note--warn" style="margin:10px 0"><p>${esc(riskText)}</p></div>` : ''}
       <div class="bag-groups leaderboard-list" id="leaderboardList">${rows}</div>
+      ${rankbar}
     </div>`);
     document.querySelectorAll('[data-lb-board]').forEach(button => {
       button.onclick = () => {
