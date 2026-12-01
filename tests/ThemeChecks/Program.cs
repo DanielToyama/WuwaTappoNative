@@ -1518,6 +1518,14 @@ internal static class Program
             restarted.SetRotation(false, 1);
             Assert(!restarted.RotationTimerRunning, "Disabling rotation must stop the timer.");
         }
+
+        string panelSource = ReadRepoSource("src", "Ui", "PanelWindow.cs");
+        string appSource = ReadRepoSource("wwwroot", "app.js");
+        Assert(panelSource.Contains("case \"presets.update\"", StringComparison.Ordinal)
+                && panelSource.Contains("PutAsync(\"api/frontend/presets\"", StringComparison.Ordinal)
+                && appSource.Contains("tryCall('presets.update'", StringComparison.Ordinal)
+                && !appSource.Contains("presets.delete', { id: oldId }", StringComparison.Ordinal),
+            "Editing a cloud preset must use the official PUT api/frontend/presets instead of delete + recreate.");
         Console.WriteLine("PASS: presets save/apply/rename/delete, independent images, rotation order and restart persistence.");
     }
 

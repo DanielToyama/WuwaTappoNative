@@ -828,7 +828,7 @@ public sealed class PanelWindow : Form
     {
         return cmd switch
         {
-            "synthesize" or "synth.auto" or "redeem" or "appearance.sync" or "presets.create" or "presets.delete"
+            "synthesize" or "synth.auto" or "redeem" or "appearance.sync" or "presets.create" or "presets.update" or "presets.delete"
                 or "favorite" or "emote.send" => true,
             // 只有显式上传云端的表情槽位会改服务器；仅本地槽位在安全模式下仍可用。
             "appearance.setSlot" => ApiClient.ReadBool(data?["upload"]),
@@ -1990,6 +1990,21 @@ public sealed class PanelWindow : Form
                 var cloud = await BuildCloudPresetAsync(data, includeEmotes);
                 return await auth.Api.PostAsync("api/frontend/presets", new
                 {
+                    character_asset_id = cloud.character,
+                    accessory_asset_id = cloud.accessory,
+                    emote_asset_ids = cloud.emotes,
+                });
+            }
+
+            case "presets.update":
+            {
+                long presetId = ApiClient.ReadLong(data["id"]);
+                if (presetId <= 0) throw new InvalidOperationException("只有云端预设可以更新");
+                bool includeEmotes = data.ContainsKey("includeEmotes") && ApiClient.ReadBool(data["includeEmotes"]);
+                var cloud = await BuildCloudPresetAsync(data, includeEmotes);
+                return await auth.Api.PutAsync("api/frontend/presets", new
+                {
+                    preset_id = presetId,
                     character_asset_id = cloud.character,
                     accessory_asset_id = cloud.accessory,
                     emote_asset_ids = cloud.emotes,

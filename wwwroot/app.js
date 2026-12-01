@@ -4233,14 +4233,15 @@
             closeModal();
             await ensureLocalPresets(true);
           } else {
-            await tryCall('presets.create', {
+            const oldId = Number(p.preset_id ?? p.id ?? 0);
+            const cloudData = {
               characterAssetId: temp.characterAssetId,
               accessoryAssetId: temp.accessoryAssetId,
               emoteAssetIds,
               includeEmotes: true,
-            });
-            const oldId = p.preset_id ?? p.id;
-            if (oldId) await tryCall('presets.delete', { id: oldId });
+            };
+            if (oldId > 0) await tryCall('presets.update', { id: oldId, ...cloudData });
+            else await tryCall('presets.create', cloudData);
             closeModal();
             await ensurePresets(true);
           }
