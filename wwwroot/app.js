@@ -147,6 +147,8 @@
     atlasRarity: '',
     atlasSearch: '',
     atlasLimit: 0,
+    atlasGroupLimits: {},
+    atlasAllLoaded: false,
     atlasHidden: new Set(),
     atlasAllCount: 0,
     atlasOwnedOnly: false,
@@ -2120,6 +2122,7 @@
   function assetMeta(item) {
     if (!item) return { role: '0', series: '' };
     if (Number(item.gameRoleId) > 0) return { role: String(item.gameRoleId), series: item.series || '' };
+    if (Number(item.roleId) > 0) return { role: String(item.roleId), series: item.series || '' };
     const name = String(item.assetName || '').replace(/\.png$/i, '');
     let m;
     if ((item.type === 'character_skin' || !item.type) && (m = name.match(/^role_(\d+)(?:_(\d+))?/i))) {
@@ -2218,6 +2221,8 @@
     state.favors = new Set();
     state.atlas = {};
     state.atlasAllCount = 0;
+    state.atlasAllLoaded = false;
+    state.atlasGroupLimits = {};
     state.atlasSnapshot = null;
     state.atlasLimit = ATLAS_PAGE_SIZE;
     state.presets = null;
@@ -2628,12 +2633,27 @@
     if (state.bagRole) items = items.filter(x => assetMeta(x).role === state.bagRole);
     if (state.bagRarity) items = items.filter(x => effRarity(x.rarity) === state.bagRarity);
     if (q) items = items.filter(x => (x.name || '').toLowerCase().includes(q) || (x.series || '').toLowerCase().includes(q));
-    // 角色/配件/表情分类：收藏物品优先；其余排序键保持不变，同组内原有相对顺序不变。
+    // 角色/配件/表情分类：收藏物品优先；角色和表情在同稀有度内按角色聚合，同一角色的形态保持相邻。
     const favRank = x => state.favors.has(Number(x.id)) ? 0 : 1;
-    return items.sort((a, b) => favRank(a) - favRank(b)
-      || (RARITY_ORDER[effRarity(b.rarity)] || 0) - (RARITY_ORDER[effRarity(a.rarity)] || 0)
-      || String(a.series).localeCompare(String(b.series), 'zh')
-      || String(a.name).localeCompare(String(b.name), 'zh'));
+    return items.sort((a, b) => {
+      const favDiff = favRank(a) - favRank(b);
+      if (favDiff) return favDiff;
+      const rarityDiff = (RARITY_ORDER[effRarity(b.rarity)] || 0) - (RARITY_ORDER[effRarity(a.rarity)] || 0);
+      if (rarityDiff) return rarityDiff;
+      if (state.bagTab === 'character_skin' || state.bagTab === 'emote') {
+        const aRole = assetMeta(a).role || '0';
+        const bRole = assetMeta(b).role || '0';
+        const aGeneric = aRole === '0', bGeneric = bRole === '0';
+        if (aGeneric !== bGeneric) return aGeneric ? 1 : -1;
+        if (aRole !== bRole) {
+          const byLabel = String(roleLabelOf(a)).localeCompare(String(roleLabelOf(b)), 'zh');
+          if (byLabel) return byLabel;
+          return aRole.localeCompare(bRole, 'zh');
+        }
+      }
+      return String(a.name || '').localeCompare(String(b.name || ''), 'zh')
+        || String(a.series || '').localeCompare(String(b.series || ''), 'zh');
+    });
   }
 
   function renderBagList() {
@@ -2981,14 +3001,21 @@
   }
 
   async function ensureAtlas(type) {
-    if (type === 'all') {
-      const lists = await Promise.all(['character_skin', 'accessory', 'emote'].map(t => ensureAtlasOne(t).catch(() => [])));
-      const all = lists.flat();
-      if (!all.length) throw new Error('目录为空');
-      state.atlasAllCount = all.length;
-      return all;
+    if (!state.atlasAllLoaded || !state.atlasAllCount) {
+      // 一次取回全部类型，先得到三个分类的数量，再按分类渲染列表。
+      const r = await tryCall('atlas.list', {});
+      const items = r.items || [];
+      if (!items.length) throw new Error('目录为空');
+      state.atlas = {
+        character_skin: items.filter(x => x.type === 'character_skin'),
+        accessory: items.filter(x => x.type === 'accessory'),
+        emote: items.filter(x => x.type === 'emote'),
+      };
+      state.atlasAllCount = items.length;
+      state.atlasAllLoaded = true;
     }
-    return ensureAtlasOne(type);
+    if (type === 'all') return ['character_skin', 'accessory', 'emote'].flatMap(t => state.atlas[t] || []);
+    return state.atlas[type] || [];
   }
 
   async function ensureAtlasOne(type, retry = true) {
@@ -3012,12 +3039,25 @@
     ['emote', () => tr('atlas.tab.emote', '表情')]
   ];
   const ATLAS_PAGE_SIZE = 120;
+  const ATLAS_GROUP_PAGE_SIZE = 60;
+
+  function atlasSkeleton(type) {
+    return `<div class="seg-tabs">
+      ${ATLAS_TABS.map(([k, label]) => {
+        const count = k === 'all' ? (state.atlasAllCount || '…') : (state.atlas[k]?.length ?? '…');
+        return `<button class="seg-tab ${type === k ? 'active' : ''}">${label()} ${count}</button>`;
+      }).join('')}
+    </div>
+    <div class="bag-groups" id="atlasGroups">
+      <div class="loading">${tr('atlas.loadingMeta', '正在读取图鉴分类与数量…')}</div>
+    </div>`;
+  }
 
   async function renderAtlas(preserveScroll = false) {
     if (pageAuthBlocked('atlas')) return;
     const prevScroll = preserveScroll ? (document.getElementById('atlasGroups')?.scrollTop || 0) : 0;
     const type = state.atlasType;
-    setPage(`<div class="loading">${tr('atlas.loading', '正在读取图鉴…')}</div>`);
+    if (!state.atlasAllLoaded) setPage(atlasSkeleton(type));
     let items;
     try { items = await ensureAtlas(type); }
     catch {
@@ -3025,10 +3065,8 @@
       document.getElementById('atlasRetry').onclick = renderAtlas;
       return;
     }
-    // 图鉴的“已拥有”状态来自背包；必须先等背包加载完，否则首屏会把全部条目判成未拥有。
-    await ensureBag().catch(() => { });
-    const ownedNames = new Set((state.bag || []).map(x => x.assetName));
     ensureEmotes().catch(() => { });
+    let ownedNames = new Set();
     const showSeries = type === 'character_skin';
     const showRole = type !== 'accessory';
 
@@ -3069,15 +3107,16 @@
         <span class="muted" id="atlasCount" style="font-size:13px">${tr('atlas.count', '共 {count} 件 · 已拥有会显示标记', { count: items.length })}</span>
         ${type === 'emote' ? `<button class="pill ${state.atlasEmoteSendMode ? 'active' : ''}" id="atlasEmoteSendMode" title="${tr('atlas.sendModeTitle', '开启后点击表情直接发送，不再弹出详情确认')}">${tr('atlas.sendMode', '发送模式')}</button>` : ''}
       </div>
-      <div class="bag-groups" id="atlasGroups"></div>`);
+      <div class="bag-groups" id="atlasGroups"><div class="loading">${tr('atlas.loadingOwned', '正在读取拥有状态…')}</div></div>`);
 
     document.querySelectorAll('[data-atab]').forEach(b => b.onclick = () => {
       state.atlasType = b.dataset.atab;
       state.atlasSeries = ''; state.atlasRole = ''; state.atlasRarity = ''; state.atlasSearch = ''; state.atlasHidden = new Set();
       state.atlasLimit = ATLAS_PAGE_SIZE;
+    state.atlasGroupLimits = {};
       renderAtlas();
     });
-    const resetAtlasLimit = () => { state.atlasLimit = ATLAS_PAGE_SIZE; };
+    const resetAtlasLimit = () => { state.atlasLimit = ATLAS_PAGE_SIZE; state.atlasGroupLimits = {}; };
     document.getElementById('atlasSeries')?.addEventListener('change', e => { state.atlasSeries = e.target.value; resetAtlasLimit(); renderAtlasList(items, ownedNames); });
     document.getElementById('atlasRole')?.addEventListener('change', e => { state.atlasRole = e.target.value; resetAtlasLimit(); renderAtlasList(items, ownedNames); });
     document.getElementById('atlasRarity').addEventListener('change', e => { state.atlasRarity = e.target.value; resetAtlasLimit(); renderAtlasList(items, ownedNames); });
@@ -3103,6 +3142,8 @@
       e.currentTarget.classList.toggle('active', state.atlasEmoteSendMode);
       toast(state.atlasEmoteSendMode ? tr('atlas.sendModeOn', '发送模式已开启：点击表情直接发送') : tr('atlas.sendModeOff', '发送模式已关闭'));
     });
+    await ensureBag().catch(() => { });
+    ownedNames = new Set((state.bag || []).map(x => x.assetName));
     if (!state.atlasLimit) state.atlasLimit = ATLAS_PAGE_SIZE;
     state.atlasSnapshot = { items, ownedNames };
     renderAtlasList(items, ownedNames);
@@ -3123,9 +3164,23 @@
       String(x.name || '').toLowerCase().includes(q)
       || String(x.series || '').toLowerCase().includes(q)
       || String(x.assetName || '').toLowerCase().includes(q));
-    return list.sort((a, b) => (RARITY_ORDER[effRarity(b.rarity)] || 0) - (RARITY_ORDER[effRarity(a.rarity)] || 0)
-      || String(a.series).localeCompare(String(b.series), 'zh')
-      || String(a.name).localeCompare(String(b.name), 'zh'));
+    return list.sort((a, b) => {
+      const ar = effRarity(a.rarity), br = effRarity(b.rarity);
+      const rarityDiff = (RARITY_ORDER[br] || 0) - (RARITY_ORDER[ar] || 0);
+      if (rarityDiff) return rarityDiff;
+      // 同一稀有度按角色分组：同一角色的多种形态保持相邻，而不是按系列打散。
+      const aRole = assetMeta(a).role || '0';
+      const bRole = assetMeta(b).role || '0';
+      const aGeneric = aRole === '0', bGeneric = bRole === '0';
+      if (aGeneric !== bGeneric) return aGeneric ? 1 : -1;
+      if (aRole !== bRole) {
+        const byLabel = String(roleLabelOf(a)).localeCompare(String(roleLabelOf(b)), 'zh');
+        if (byLabel) return byLabel;
+        return aRole.localeCompare(bRole, 'zh');
+      }
+      return String(a.name || '').localeCompare(String(b.name || ''), 'zh')
+        || String(a.series || '').localeCompare(String(b.series || ''), 'zh');
+    });
   }
 
   function atlasCard(x, owned) {
@@ -3144,50 +3199,49 @@
     const host = document.getElementById('atlasGroups');
     if (!host) return;
     const full = atlasFilteredItems(items, ownedNames);
-    const paged = state.atlasType === 'all';
-    if (!state.atlasLimit) state.atlasLimit = ATLAS_PAGE_SIZE;
-    const list = paged ? full.slice(0, Math.max(ATLAS_PAGE_SIZE, state.atlasLimit)) : full;
     const count = document.getElementById('atlasCount');
     if (count) {
-      if (state.atlasOwnedOnly) count.textContent = tr('atlas.countOwned', '仅拥有 {count} 件', { count: full.length }) + (paged ? ' · ' + tr('atlas.shown', '已显示 {count}', { count: list.length }) : '');
-      else count.textContent = tr('atlas.countAll', '共 {count} 件', { count: full.length }) + (paged ? ' · ' + tr('atlas.shown', '已显示 {count}', { count: list.length }) : '') + tr('atlas.marked', ' · 已拥有会显示标记');
+      count.textContent = state.atlasOwnedOnly
+        ? tr('atlas.countOwned', '仅拥有 {count} 件', { count: full.length })
+        : tr('atlas.countAll', '共 {count} 件', { count: full.length }) + tr('atlas.marked', ' · 已拥有会显示标记');
     }
     if (!full.length) { host.innerHTML = `<div class="empty-state">${tr('atlas.empty', '没有符合条件的图鉴条目')}</div>`; return; }
-    const byKey = new Map(list.map(x => [x.type + ':' + x.mainId, x]));
-    if (state.atlasType !== 'all') {
-      host.innerHTML = `<div class="bag-grid">${list.map(x => atlasCard(x, ownedNames.has(x.assetName))).join('')}</div>`;
-    } else {
-      const groups = new Map();
-      for (const it of list) {
-        const r = effRarity(it.rarity);
-        if (!groups.has(r)) groups.set(r, []);
-        groups.get(r).push(it);
-      }
-      const order = ['epic', 'rare', 'uncommon', 'common'];
-      host.innerHTML = order.filter(r => groups.has(r)).map(r => {
-        const arr = groups.get(r);
-        const owned = arr.filter(x => ownedNames.has(x.assetName)).length;
-        const hidden = state.atlasHidden.has(r);
-        return `<section class="bag-group">
-          <div class="bag-group-head" data-agroup="${r}"><span>${rarityText(r)}</span><span class="count">（${owned}/${arr.length}）</span><span class="chev">${hidden ? '▸' : '▾'}</span></div>
-          ${hidden ? '' : `<div class="bag-grid">${arr.map(x => atlasCard(x, ownedNames.has(x.assetName))).join('')}</div>`}
-        </section>`;
-      }).join('');
-      host.querySelectorAll('[data-agroup]').forEach(el => el.onclick = () => {
-        const r = el.dataset.agroup;
-        if (state.atlasHidden.has(r)) state.atlasHidden.delete(r); else state.atlasHidden.add(r);
-        renderAtlasList(items, ownedNames);
-      });
+
+    const groups = new Map();
+    for (const it of full) {
+      const r = effRarity(it.rarity);
+      if (!groups.has(r)) groups.set(r, []);
+      groups.get(r).push(it);
     }
-    if (paged && list.length < full.length) {
-      host.insertAdjacentHTML('beforeend', `<div class="atlas-more"><button class="btn ghost" id="atlasMore">${tr('atlas.more', '加载更多（已显示 {shown} / {total}）', { shown: list.length, total: full.length })}</button></div>`);
-      document.getElementById('atlasMore').onclick = () => {
-        const scroll = host.scrollTop;
-        state.atlasLimit = Math.max(ATLAS_PAGE_SIZE, state.atlasLimit) + ATLAS_PAGE_SIZE;
-        renderAtlasList(items, ownedNames);
-        host.scrollTop = scroll;
-      };
-    }
+    const order = ['epic', 'rare', 'uncommon', 'common'];
+    host.innerHTML = order.filter(r => groups.has(r)).map(r => {
+      const arr = groups.get(r);
+      const owned = arr.filter(x => ownedNames.has(x.assetName)).length;
+      const hidden = state.atlasHidden.has(r);
+      const limit = Math.max(ATLAS_GROUP_PAGE_SIZE, Number(state.atlasGroupLimits[r]) || ATLAS_GROUP_PAGE_SIZE);
+      const shown = arr.slice(0, limit);
+      const more = !hidden && arr.length > shown.length;
+      return `<section class="bag-group">
+        <div class="bag-group-head" data-agroup="${r}"><span>${rarityText(r)}</span><span class="count">（${owned}/${arr.length}）</span><span class="chev">${hidden ? '▸' : '▾'}</span></div>
+        ${hidden ? '' : `<div class="bag-grid">${shown.map(x => atlasCard(x, ownedNames.has(x.assetName))).join('')}</div>
+          ${more ? `<div class="atlas-more"><button class="btn ghost" data-agmore="${r}">${tr('atlas.more', '加载更多（已显示 {shown} / {total}）', { shown: shown.length, total: arr.length })}</button></div>` : ''}`}
+      </section>`;
+    }).join('');
+
+    host.querySelectorAll('[data-agroup]').forEach(el => el.onclick = () => {
+      const r = el.dataset.agroup;
+      if (state.atlasHidden.has(r)) state.atlasHidden.delete(r); else state.atlasHidden.add(r);
+      renderAtlasList(items, ownedNames);
+    });
+    host.querySelectorAll('[data-agmore]').forEach(el => el.onclick = () => {
+      const r = el.dataset.agmore;
+      const scroll = host.scrollTop;
+      state.atlasGroupLimits[r] = (Number(state.atlasGroupLimits[r]) || ATLAS_GROUP_PAGE_SIZE) + ATLAS_GROUP_PAGE_SIZE;
+      renderAtlasList(items, ownedNames);
+      host.scrollTop = scroll;
+    });
+    const byKey = new Map(full.map(x => [x.type + ':' + x.mainId, x]));
+
     bindRotationButtons(host);
     host.querySelectorAll('.card').forEach(el => {
       el.onclick = async () => {
@@ -6242,18 +6296,22 @@
     const selfEntry = board?.self || (Array.isArray(board?.entries) ? board.entries.find(entry => entry.isSelf) : null);
     const selfRank = Number(selfEntry?.rank || 0);
     const boardTotal = Number(board?.total || 0);
-    const rankValue = !lb.configured
-      ? tr('leaderboard.rankbar.offline', '服务未开放')
-      : selfRank > 0
-        ? `#${selfRank}${boardTotal > 0 ? ' / ' + boardTotal : ''}`
-        : isLuck && chestCount < target
-          ? tr('leaderboard.rankbar.sample', '样本不足 {n}/{target}', { n: chestCount, target })
-          : tr('leaderboard.rankbar.unranked', '未上榜');
+    const selfScore = selfEntry ? Number(selfEntry.score || 0) : (isLuck ? (hasLuck ? luckScore : 0) : percent);
+    const selfCount = isLuck
+      ? Number(selfEntry?.chestCount ?? chestCount)
+      : Number(selfEntry?.ownedCount ?? collection.ownedCount ?? 0);
+    const selfMetric = isLuck
+      ? (selfScore > 0 ? selfScore.toFixed(2) + tr('leaderboard.perChestShort', '/箱') : '—')
+      : selfScore.toFixed(1) + '%';
+    const selfSub = isLuck
+      ? tr('leaderboard.sampleShort', '样本 {n} 箱', { n: selfCount })
+      : tr('leaderboard.ownedShort', '拥有 {n}', { n: selfCount });
     const rankbar = `<div class="leaderboard-rankbar">
-      <span class="leaderboard-rankbar-label">${tr('leaderboard.rankbar.current', '当前排名')}</span>
-      <span class="leaderboard-rankbar-board">${isLuck ? tr('leaderboard.tab.luck', '欧气榜') : tr('leaderboard.tab.collection', '收集榜')}</span>
-      <span class="leaderboard-rankbar-value">${esc(rankValue)}</span>
-      <span class="leaderboard-rankbar-self">${esc(lb.nickname || tr('common.defaultNickname', '漂泊者'))} ${esc(lb.maskedUid || '')}</span>
+      <div class="leaderboard-row self leaderboard-rankbar-row">
+        <span class="leaderboard-rank">${lb.configured && selfRank > 0 ? '#' + selfRank : '—'}</span>
+        <span class="leaderboard-name">${esc(lb.nickname || tr('common.defaultNickname', '漂泊者'))}${tr('leaderboard.meSuffix', '（我）')}<span class="leaderboard-uid">${esc(lb.maskedUid || '')}</span></span>
+        <span class="leaderboard-metric">${selfMetric}<span class="leaderboard-sub">${selfSub}</span></span>
+      </div>
     </div>`;
     let rows = '';
     if (!lb.configured) {
@@ -6305,31 +6363,35 @@
         <button class="seg-tab ${isLuck ? 'active' : ''}" data-lb-board="luck">${tr('leaderboard.tab.luck', '欧气榜')}</button>
         <button class="seg-tab ${!isLuck ? 'active' : ''}" data-lb-board="collection">${tr('leaderboard.tab.collection', '收集榜')}</button>
       </div>
-      <div class="leaderboard-local">
-        <div class="panel-box">
-          <div class="setting-title">${tr('leaderboard.collectionTitle', '我的收集度')}</div>
-          <div class="leaderboard-big">${percent.toFixed(1)}%</div>
-          <div class="setting-sub">${tr('leaderboard.collectionSub', '已拥有 {owned}/{total} 件', { owned: Number(collection.ownedCount || 0), total: Number(collection.totalCount || 0) })}</div>
-          ${typeText ? `<div class="setting-sub">${esc(typeText)}</div>` : ''}
+      <div class="leaderboard-summary">
+        <div class="leaderboard-summary-item">
+          <div class="leaderboard-summary-label">
+            <span>${tr('leaderboard.collectionTitle', '我的收集度')}</span>
+            <button class="leaderboard-help" id="lbCollectionHelp" type="button"
+              aria-label="${esc(tr('leaderboard.collectionHelpAria', '查看收集度说明'))}"
+              title="${esc(tr('leaderboard.collectionHelpAria', '查看收集度说明'))}">?</button>
+          </div>
+          <div class="leaderboard-summary-value">${percent.toFixed(1)}<span class="leaderboard-summary-unit">%</span></div>
+          <div class="leaderboard-summary-sub">${tr('leaderboard.collectionSub', '已拥有 {owned}/{total} 件', { owned: Number(collection.ownedCount || 0), total: Number(collection.totalCount || 0) })}</div>
+          ${typeText ? `<div class="leaderboard-summary-sub">${esc(typeText)}</div>` : ''}
           ${localError}
         </div>
-        <div class="panel-box">
-          <div class="leaderboard-box-head">
-            <div class="setting-title">${tr('leaderboard.luckTitle', '本月欧气')}</div>
+        <div class="leaderboard-summary-item leaderboard-summary-luck">
+          <div class="leaderboard-summary-label">
+            <span>${tr('leaderboard.luckTitle', '本月欧气')}</span>
             <button class="leaderboard-help" id="lbLuckHelp" type="button"
               aria-label="${esc(tr('leaderboard.luckHelpAria', '查看欧气值说明'))}"
               title="${esc(tr('leaderboard.luckHelpAria', '查看欧气值说明'))}">?</button>
           </div>
-          <div class="leaderboard-big">${hasLuck ? luckScore.toFixed(2) : '—'}${hasLuck
-            ? `<span class="leaderboard-unit">${tr('leaderboard.perChestShort', '/箱')}</span>` : ''}</div>
+          <div class="leaderboard-summary-value">${hasLuck ? luckScore.toFixed(2) : '—'}${hasLuck
+            ? `<span class="leaderboard-summary-unit">${tr('leaderboard.perChestShort', '/箱')}</span>` : ''}</div>
+          <div class="setting-sub leaderboard-summary-sub">${tr('leaderboard.luckScale', '榜单平滑值，每箱平均稀有度权重')}</div>
           ${luckMeter}
-          <div class="setting-sub">${tr('leaderboard.luckScale', '榜单平滑值，每箱平均稀有度权重')}</div>
-          ${hasLuck && luckRaw > 0 ? `<div class="setting-sub">${tr('leaderboard.luckRaw', '原始平均 {raw}/箱 · 样本 {n} 箱', { raw: luckRaw.toFixed(2), n: chestCount })}</div>` : ''}
-          <div class="setting-sub">${hasLuck ? (luck.enough
+          ${hasLuck && luckRaw > 0 ? `<div class="setting-sub leaderboard-summary-sub">${tr('leaderboard.luckRaw', '原始平均 {raw}/箱 · 样本 {n} 箱', { raw: luckRaw.toFixed(2), n: chestCount })}</div>` : ''}
+          <div class="setting-sub leaderboard-summary-sub">${hasLuck ? (luck.enough
             ? tr('leaderboard.luckEnough', '样本 {n} 箱，已参与本月排名', { n: chestCount })
             : tr('leaderboard.luckNeed', '样本 {n}/{target} 箱，样本不足暂不上榜', { n: chestCount, target }))
             : tr('leaderboard.luckNoChests', '本月还没有开箱记录；开箱后这里会显示你的位置。')}</div>
-          ${lkSeasonHint(luck)}
         </div>
       </div>
       ${riskText ? `<div class="about-note about-note--warn" style="margin:10px 0"><p>${esc(riskText)}</p></div>` : ''}
@@ -6356,6 +6418,8 @@
     };
     const luckHelpButton = document.getElementById('lbLuckHelp');
     if (luckHelpButton) luckHelpButton.onclick = showLuckHelp;
+    const collectionHelpButton = document.getElementById('lbCollectionHelp');
+    if (collectionHelpButton) collectionHelpButton.onclick = showCollectionHelp;
     const syncButton = document.getElementById('lbSync');
     if (syncButton) syncButton.onclick = async () => {
       syncButton.disabled = true;
@@ -6409,8 +6473,25 @@
     });
   }
 
-  function typeTextOf(type) {
-    return tr('type.' + type, TYPE_TEXT[type] || type);
+  function showCollectionHelp() {
+    modal(`<div class="about leaderboard-help-dialog">
+      <div class="about-title">${tr('leaderboard.collectionHelp.title', '收集度怎么算？')}</div>
+      <div class="leaderboard-help-body">
+        <p>${tr('leaderboard.collectionHelp.formula', '收集度 = 已拥有的图鉴数量 ÷ 图鉴总数 × 100%，按数量计算，不按稀有度加权。')}</p>
+        <p>${tr('leaderboard.collectionHelp.unique', '每种图鉴只计算一次；重复获得、合成或兑换不会重复增加收集度。')}</p>
+        <p>${tr('leaderboard.collectionHelp.parts', '角色、配件、表情会分别显示拥有数量；分项只用于查看，不会额外加权。')}</p>
+        <p>${tr('leaderboard.collectionHelp.total', '图鉴总数会随游戏版本新增内容而变化，因此收集度可能在新版本后略有下降。')}</p>
+        <p class="muted">${tr('leaderboard.collectionHelp.local', '本地数字为估算值，最终榜单由服务端按相同规则重新计算。')}</p>
+      </div>
+      <div style="display:flex;justify-content:flex-end">
+        <button class="btn" id="lbCollectionHelpClose">${tr('leaderboard.collectionHelp.close', '知道了')}</button>
+      </div>
+    </div>`, host => {
+      host.querySelector('#lbCollectionHelpClose').onclick = closeModal;
+    });
+  }
+
+  function typeTextOf(type) {    return tr('type.' + type, TYPE_TEXT[type] || type);
   }
 
   function renderSettings() {

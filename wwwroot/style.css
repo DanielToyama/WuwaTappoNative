@@ -1149,14 +1149,21 @@ body.panel-maximized #maxBtn .icon-restore { display: block; }
 .leaderboard-uid { margin-left: 6px; font-size: 11px; font-weight: 500; color: var(--ink-dim); }
 .leaderboard-metric { text-align: right; font-size: 14px; font-weight: 800; color: var(--ink-strong); white-space: nowrap; }
 .leaderboard-sub { display: block; margin-top: 1px; font-size: 11px; font-weight: 500; color: var(--ink-dim); }
+.leaderboard-summary {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px;
+  padding: 10px 14px; border: 1px solid color-mix(in srgb, var(--theme-accent) 28%, var(--border));
+  border-radius: 14px; background: var(--cream-2);
+  box-shadow: 0 4px 14px rgba(40, 26, 18, .10);
+}
+.leaderboard-summary-item { min-width: 0; }
+.leaderboard-summary-luck { border-left: 1px solid color-mix(in srgb, var(--theme-accent) 24%, var(--border)); padding-left: 14px; }
+.leaderboard-summary-label { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 800; color: var(--ink); }
+.leaderboard-summary-value { margin-top: 2px; font-size: 24px; font-weight: 900; line-height: 1.2; color: var(--ink-strong); }
+.leaderboard-summary-unit { margin-left: 3px; font-size: 12px; font-weight: 700; color: var(--ink); }
+.leaderboard-summary-sub { margin-top: 2px; font-size: 11px; line-height: 1.5; color: var(--ink); opacity: .82; }
 .leaderboard-rankbar {
   position: sticky; bottom: 0; z-index: 6; flex: none;
-  display: flex; align-items: center; gap: 10px; margin-top: 2px;
-  padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--theme-accent) 30%, transparent);
-  border-radius: 12px; background: color-mix(in srgb, var(--cream-1) 94%, transparent);
-  box-shadow: 0 -6px 18px rgba(40, 26, 18, .10); backdrop-filter: blur(6px);
+  margin-top: 2px; padding: 4px 0 0;
+  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--cream-4) 92%, transparent) 40%);
 }
-.leaderboard-rankbar-label { font-size: 12px; font-weight: 700; color: var(--ink-dim); }
-.leaderboard-rankbar-board { padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--theme-accent) 14%, transparent); font-size: 11px; font-weight: 800; color: var(--theme-accent-strong); }
-.leaderboard-rankbar-value { font-size: 20px; font-weight: 900; color: var(--ink-strong); }
-.leaderboard-rankbar-self { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--ink-dim); }
+.leaderboard-rankbar-row { margin: 0; box-shadow: 0 -6px 18px rgba(40, 26, 18, .10); }

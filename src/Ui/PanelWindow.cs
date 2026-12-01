@@ -2435,6 +2435,7 @@ public sealed class PanelWindow : Form
                 if (string.IsNullOrEmpty(display)) display = StripExt(assetName);
                 string series = _app.Catalog.SeriesName(type, assetName);
                 string thumb = _app.Catalog.ThumbUrl(type, assetName);
+                var catalogEntry = _app.Catalog.Find(type, id) ?? _app.Catalog.Find(type + "_atlas", id);
                 list.Add(new
                 {
                     id,
@@ -2443,6 +2444,7 @@ public sealed class PanelWindow : Form
                     name = display,
                     series,
                     rarity,
+                    gameRoleId = catalogEntry?.GameRoleId ?? 0,
                     roleId = ApiClient.ReadString(o["role_id"]),
                     quantity = ApiClient.ReadLong(o["quantity"]),
                     isCollect = ApiClient.ReadBool(o["is_collect"]),
@@ -2799,15 +2801,18 @@ public sealed class PanelWindow : Form
                 string assetName = ApiClient.ReadString(o["asset_name"]);
                 string name = _app.Catalog.DisplayName(baseType, assetName);
                 if (string.IsNullOrEmpty(name)) name = StripExt(assetName);
+                long mainId = _app.Catalog.ResolveId(baseType, assetName);
+                var detail = _app.Catalog.Find(baseType, mainId) ?? _app.Catalog.Find(baseType + "_atlas", ApiClient.ReadLong(o["asset_id"]));
                 items.Add(new
                 {
                     id = ApiClient.ReadLong(o["asset_id"]),
-                    mainId = _app.Catalog.ResolveId(baseType, assetName),
+                    mainId,
                     type = baseType,
                     assetName,
                     name,
                     rarity = ApiClient.ReadString(o["rarity"]).ToLowerInvariant(),
                     series = _app.Catalog.SeriesName(baseType, assetName),
+                    gameRoleId = detail?.GameRoleId ?? 0,
                     thumb = _app.Catalog.AtlasThumb(atlasType, ApiClient.ReadLong(o["asset_id"])),
                 });
             }

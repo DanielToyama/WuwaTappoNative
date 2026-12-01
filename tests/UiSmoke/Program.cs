@@ -1213,6 +1213,33 @@ internal static class Program
                         throw new InvalidOperationException("Atlas rotation button must stop propagation and update state: " + atlasToggled);
                     Console.WriteLine("PASS: atlas cards expose rotation toggles for owned/unowned character/accessory entries, not emotes.");
 
+                    string atlasMetaJson = await core.ExecuteScriptAsync(@"
+                      (() => JSON.stringify({
+                        tabs: [...document.querySelectorAll('.seg-tab')].map(x => (x.textContent || '').replace(/\s+/g, ' ').trim()).filter(x => x.includes('全部') || x.includes('角色') || x.includes('配件') || x.includes('表情')),
+                        groups: document.querySelectorAll('#atlasGroups .bag-group').length
+                      }))()");
+                    var atlasMeta = JsonNode.Parse(JsonSerializer.Deserialize<string>(atlasMetaJson)!)!.AsObject();
+                    var atlasTabs = atlasMeta["tabs"]!.AsArray().Select(x => x!.GetValue<string>()).ToArray();
+                    if (!atlasTabs.Any(x => x.Contains("全部", StringComparison.Ordinal) && x.Contains("11", StringComparison.Ordinal))
+                        || !atlasTabs.Any(x => x.Contains("角色", StringComparison.Ordinal) && x.Contains("4", StringComparison.Ordinal))
+                        || !atlasTabs.Any(x => x.Contains("配件", StringComparison.Ordinal) && x.Contains("3", StringComparison.Ordinal))
+                        || atlasMeta["groups"]!.GetValue<int>() < 3)
+                        throw new InvalidOperationException("Atlas must show all category counts and rarity groups before the list: " + atlasMetaJson);
+                    await core.ExecuteScriptAsync("[...document.querySelectorAll('[data-atab]')].find(x => x.dataset.atab === 'character_skin')?.click()");
+                    await Task.Delay(700);
+                    string atlasCharacterJson = await core.ExecuteScriptAsync(@"
+                      (() => JSON.stringify({
+                        groups: [...document.querySelectorAll('#atlasGroups .bag-group-head')].map(x => (x.textContent || '').replace(/\s+/g, ' ').trim()),
+                        cards: document.querySelectorAll('#atlasGroups .card').length
+                      }))()");
+                    var atlasCharacter = JsonNode.Parse(JsonSerializer.Deserialize<string>(atlasCharacterJson)!)!.AsObject();
+                    var charGroups = atlasCharacter["groups"]!.AsArray().Select(x => x!.GetValue<string>()).ToArray();
+                    if (charGroups.Length < 3 || atlasCharacter["cards"]!.GetValue<int>() != 4
+                        || !charGroups.Any(x => x.Contains("史诗", StringComparison.Ordinal))
+                        || !charGroups.Any(x => x.Contains("稀有", StringComparison.Ordinal)))
+                        throw new InvalidOperationException("Character atlas must be grouped by rarity: " + atlasCharacterJson);
+                    Console.WriteLine("PASS: atlas loads category counts first and groups every type by rarity.");
+
                     // 社区排行榜：导航顺序、免责声明、双榜、自己的高亮。
                     var lbLoaded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                     core.NavigationCompleted += (_, ev) => lbLoaded.TrySetResult(ev.IsSuccess);
@@ -1233,19 +1260,20 @@ internal static class Program
                         title: document.getElementById('pageTitle')?.textContent || '',
                         disclaimer: document.querySelector('.leaderboard-disclaimer')?.textContent || '',
                         activeTab: document.querySelector('[data-lb-board=""luck""]')?.classList.contains('active'),
-                        rows: [...document.querySelectorAll('.leaderboard-row')].map(x => (x.textContent || '').replace(/\s+/g, ' ').trim()),
-                        self: !!document.querySelector('.leaderboard-row.self'),
+                        rows: [...document.querySelectorAll('#leaderboardList .leaderboard-row')].map(x => (x.textContent || '').replace(/\s+/g, ' ').trim()),
+                        self: !!document.querySelector('#leaderboardList .leaderboard-row.self'),
                         xss: !!document.querySelector('#leaderboardList img'),
-                        literal: [...document.querySelectorAll('.leaderboard-row')].some(x => (x.textContent || '').includes('<img')),
+                        literal: [...document.querySelectorAll('#leaderboardList .leaderboard-row')].some(x => (x.textContent || '').includes('<img')),
                         help: document.getElementById('lbLuckHelp')?.textContent.trim() || '',
-                        helpScale: [...document.querySelectorAll('.leaderboard-local .setting-sub')].some(x => (x.textContent || '').includes('每箱平均')),
+                        helpScale: [...document.querySelectorAll('.leaderboard-summary .setting-sub')].some(x => (x.textContent || '').includes('每箱平均')),
                         luckBlocks: document.querySelectorAll('.leaderboard-luck-block').length,
                         luckMarker: document.querySelector('.leaderboard-luck-marker')?.getAttribute('style') || '',
                         luckAxis: document.querySelector('.leaderboard-luck-axis')?.textContent || '',
-                        luckRaw: [...document.querySelectorAll('.leaderboard-local .setting-sub')].map(x => x.textContent || '').find(t => t.includes('原始平均')) || '',
+                        luckRaw: [...document.querySelectorAll('.leaderboard-summary .setting-sub')].map(x => x.textContent || '').find(t => t.includes('原始平均')) || '',
+                        collectionHelp: !!document.getElementById('lbCollectionHelp'),
                         rankbar: document.querySelector('.leaderboard-rankbar')?.textContent || '',
-                        selfTag: document.querySelector('.leaderboard-row.self .leaderboard-self-tag')?.textContent || '',
-                        big: [...document.querySelectorAll('.leaderboard-big')].map(x => x.textContent || '')
+                        selfTag: document.querySelector('#leaderboardList .leaderboard-row.self .leaderboard-self-tag')?.textContent || '',
+                        big: [...document.querySelectorAll('.leaderboard-summary-value')].map(x => x.textContent || '')
                       }))()");
                     var lbUi = JsonNode.Parse(JsonSerializer.Deserialize<string>(lbUiJson)!)!.AsObject();
                     var lbTabs = lbUi["tabs"]!.AsArray().Select(x => x!.GetValue<string>()).ToArray();
@@ -1266,8 +1294,10 @@ internal static class Program
                         || !lbUi["luckAxis"]!.GetValue<string>().Contains("欧皇", StringComparison.Ordinal)
                         || !lbUi["luckRaw"]!.GetValue<string>().Contains("4.10", StringComparison.Ordinal)
                         || !lbUi["luckRaw"]!.GetValue<string>().Contains("42", StringComparison.Ordinal)
-                        || !lbUi["rankbar"]!.GetValue<string>().Contains("当前排名", StringComparison.Ordinal)
                         || !lbUi["rankbar"]!.GetValue<string>().Contains("#3", StringComparison.Ordinal)
+                        || !lbUi["rankbar"]!.GetValue<string>().Contains("（我）", StringComparison.Ordinal)
+                        || !lbUi["rankbar"]!.GetValue<string>().Contains("4.35", StringComparison.Ordinal)
+                        || !lbUi["collectionHelp"]!.GetValue<bool>()
                         || lbUi["selfTag"]!.GetValue<string>() != "你"
                         || !lbUi["big"]!.AsArray().Any(x => x!.GetValue<string>().Contains('%')))
                         throw new InvalidOperationException("Leaderboard page did not render tabs/disclaimer/rows/self: " + lbUiJson);
@@ -1619,12 +1649,26 @@ internal static class Program
                     list.Add(AtlasItem(1605, "acc_1605", "accessory", "测试配件B", "uncommon"));
                     list.Add(AtlasItem(1606, "acc_1606", "accessory", "测试配件C", "common"));
                 }
-                else
+                else if (type == "emote")
                 {
                     list.Add(AtlasItem(201, "emote_2000_happy", "emote", "收藏测试·普通", "common"));
                     list.Add(AtlasItem(202, "emote_2001_epic", "emote", "收藏测试·史诗", "epic"));
                     list.Add(AtlasItem(203, "emote_2002_rare", "emote", "收藏测试·稀有", "rare"));
                     // 多一件未拥有的普通表情，用来验证标题分母来自图鉴总数而不是背包数量。
+                    list.Add(AtlasItem(204, "emote_2003_unowned", "emote", "未拥有表情", "common"));
+                }
+                else
+                {
+                    list.Add(AtlasItem(3060, "role_1407", "character_skin", "测试角色A", "epic"));
+                    list.Add(AtlasItem(3061, "role_1408", "character_skin", "测试角色B", "rare"));
+                    list.Add(AtlasItem(3062, "role_1409", "character_skin", "测试角色C", "rare"));
+                    list.Add(AtlasItem(3063, "role_1410", "character_skin", "测试角色D", "uncommon"));
+                    list.Add(AtlasItem(1604, "acc_1604", "accessory", "测试配件A", "rare"));
+                    list.Add(AtlasItem(1605, "acc_1605", "accessory", "测试配件B", "uncommon"));
+                    list.Add(AtlasItem(1606, "acc_1606", "accessory", "测试配件C", "common"));
+                    list.Add(AtlasItem(201, "emote_2000_happy", "emote", "收藏测试·普通", "common"));
+                    list.Add(AtlasItem(202, "emote_2001_epic", "emote", "收藏测试·史诗", "epic"));
+                    list.Add(AtlasItem(203, "emote_2002_rare", "emote", "收藏测试·稀有", "rare"));
                     list.Add(AtlasItem(204, "emote_2003_unowned", "emote", "未拥有表情", "common"));
                 }
                 return new JsonObject { ["items"] = list, ["count"] = list.Count };
