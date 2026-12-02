@@ -114,10 +114,11 @@ internal sealed class LeaderboardService : IDisposable
         {
             using var request = new HttpRequestMessage(
                 HttpMethod.Get, Resolve("v1/config?region=" + Uri.EscapeDataString(identity.Region)));
+            MarkClientSchema(request);
             using var response = await _http.SendAsync(request, cancellationToken);
             if (!response.IsSuccessStatusCode) return;
             string body = await response.Content.ReadAsStringAsync(cancellationToken);
-            if (JsonNode.Parse(body) is not JsonObject obj || ReadLong(obj["schema"]) != 1) return;
+            if (JsonNode.Parse(body) is not JsonObject obj || !AcceptsSchema(obj["schema"])) return;
             string season = ReadString(obj["seasonId"]);
             long reset = ReadLong(obj["seasonResetAtMs"]);
             double prior = ReadDouble(obj["luckPriorMean"]);
@@ -164,7 +165,9 @@ internal sealed class LeaderboardService : IDisposable
                     collection = CollectionPayload(snapshot),
                     luck = new
                     {
-                        score = Math.Round(luck.Smoothed, 2),
+                        score = Math.Round(luck.Index, 0),
+                        index = Math.Round(luck.Index, 0),
+                        smoothed = Math.Round(luck.Smoothed, 2),
                         raw = Math.Round(luck.Raw, 2),
                         chestCount = luck.Count,
                         sampleTarget = LeaderboardPolicy.MinChests,
@@ -181,6 +184,10 @@ internal sealed class LeaderboardService : IDisposable
         }
 
         var cache = LeaderboardStore.LoadBoard(BoardKey(identity.Region, NormalizeBoard(board), season));
+        var boardNode = ParsePayload(cache.Payload);
+        // 新版服务端直接下发 luckIndex；旧服务端用旧平滑分反推，避免升级期间页面空白。
+        bool legacyLuck = AnnotateLuckIndex(boardNode, NormalizeBoard(board));
+        if (legacyLuck) SortLuckEntries(boardNode);
         return new
         {
             consent = EffectiveConsent ?? "",
@@ -193,7 +200,7 @@ internal sealed class LeaderboardService : IDisposable
             maskedUid = identity.MaskedGameUid,
             season,
             risk = account.Risk ?? "",
-            board = ParsePayload(cache.Payload),
+            board = boardNode,
             boardFetchedAt = cache.FetchedAtMs,
             local,
             localError,
@@ -232,6 +239,7 @@ internal sealed class LeaderboardService : IDisposable
                 + "&seasonId=" + Uri.EscapeDataString(season)
                 + "&limit=100";
             using var request = new HttpRequestMessage(HttpMethod.Get, Resolve(url));
+            MarkClientSchema(request);
             if (hasToken) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", account.Token);
             if (!string.IsNullOrEmpty(cache.Etag)) request.Headers.TryAddWithoutValidation("If-None-Match", cache.Etag);
             using var response = await _http.SendAsync(request, cancellationToken);
@@ -243,7 +251,7 @@ internal sealed class LeaderboardService : IDisposable
             else if (response.IsSuccessStatusCode)
             {
                 string body = await response.Content.ReadAsStringAsync(cancellationToken);
-                if (JsonNode.Parse(body) is JsonObject obj && ReadLong(obj["schema"]) == 1)
+                if (JsonNode.Parse(body) is JsonObject obj && AcceptsSchema(obj["schema"]))
                 {
                     cache.Board = board;
                     cache.Region = identity.Region;
@@ -318,6 +326,7 @@ internal sealed class LeaderboardService : IDisposable
                         {
                             Content = new StringContent(payloadJson, Encoding.UTF8, "application/json"),
                         };
+                        MarkClientSchema(request);
                         if (!string.IsNullOrEmpty(account.Token))
                             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", account.Token);
                         response?.Dispose();
@@ -338,7 +347,7 @@ internal sealed class LeaderboardService : IDisposable
                 finally { response?.Dispose(); }
                 account.LastAttemptMs = nowMs;
                 if (response != null && (int)responseStatus >= 200 && (int)responseStatus <= 299
-                    && obj != null && ReadLong(obj["schema"]) == 1)
+                    && obj != null && AcceptsSchema(obj["schema"]))
                 {
                     string token = ReadString(obj["token"]);
                     if (!string.IsNullOrEmpty(token)) account.Token = token;
@@ -410,6 +419,7 @@ internal sealed class LeaderboardService : IDisposable
             try
             {
                 using var request = new HttpRequestMessage(HttpMethod.Post, Resolve("v1/withdraw"));
+                MarkClientSchema(request);
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", account.Token);
                 using var response = await _http.SendAsync(request, cancellationToken);
                 _ = response.StatusCode;
@@ -467,6 +477,7 @@ internal sealed class LeaderboardService : IDisposable
             ["nickname"] = LeaderboardPolicy.NormalizeDisplayName(identity.DisplayName),
             ["totalClickConsume"] = _totalConsume(),
             ["clientVersion"] = ClientVersion(),
+            ["clientSchema"] = LeaderboardPolicy.ClientSchemaVersion,
             ["nonce"] = Guid.NewGuid().ToString("N"),
             ["luck"] = new JsonObject
             {
@@ -568,6 +579,12 @@ internal sealed class LeaderboardService : IDisposable
 
     static DateTimeOffset CurrentSeasonTime() => DateTimeOffset.Now;
 
+    static void MarkClientSchema(HttpRequestMessage request)
+    {
+        request.Headers.TryAddWithoutValidation(
+            "X-Wuwa-Schema", LeaderboardPolicy.ClientSchemaVersion.ToString());
+    }
+
     static string ClientVersion()
     {
         var assembly = typeof(LeaderboardService).Assembly;
@@ -577,6 +594,73 @@ internal sealed class LeaderboardService : IDisposable
     }
 
     static string ClientUserAgent() => AppUserAgent.Native;
+
+    /// <summary>给旧服务端的榜单补 luckIndex；返回 true 表示列表仍是旧排序，需要客户端重排。</summary>
+    static bool AnnotateLuckIndex(JsonNode node, string board)
+    {
+        if (board != "luck" || node is not JsonObject root) return false;
+        double priorMean = ReadDouble(root["priorMean"]);
+        if (priorMean <= 0) priorMean = LeaderboardPolicy.BaselineMean;
+        bool newSchema = ReadLong(root["schema"]) >= 2;
+        bool legacy = false;
+        if (root["entries"] is JsonArray entries)
+        {
+            foreach (var item in entries)
+                legacy |= AnnotateLuckEntry(item as JsonObject, priorMean, newSchema);
+        }
+        legacy |= AnnotateLuckEntry(root["self"] as JsonObject, priorMean, newSchema);
+        return legacy;
+    }
+
+    static bool AnnotateLuckEntry(JsonObject entry, double priorMean, bool newSchema)
+    {
+        if (entry == null) return false;
+        // 新版服务端直接下发 luckIndex。
+        if (entry["luckIndex"] is JsonValue) return false;
+        int n = (int)ReadLong(entry["chestCount"]);
+        double score = ReadDouble(entry["score"]);
+        if (n <= 0 || score <= 0)
+        {
+            entry["luckIndex"] = JsonValue.Create(0);
+            return true;
+        }
+        // 新版 schema 的 score 已经是 0–100 指数；旧版是每箱权重（约 1–6）。
+        if (newSchema || score > 10)
+        {
+            entry["luckIndex"] = JsonValue.Create(Math.Round(Math.Clamp(score, 0, 100), 0));
+            return false;
+        }
+        const int K = 20;
+        double sum = score * (n + K) - priorMean * K;
+        entry["luckIndex"] = JsonValue.Create(Math.Round(LeaderboardPolicy.ComputeLuckIndex(n, sum), 0));
+        entry["rawAverage"] = JsonValue.Create(Math.Round(sum / n, 2));
+        return true;
+    }
+
+    /// <summary>旧服务端按旧平滑分排序；客户端按新指数重排可见列表（可能缺少 100 名之外的玩家）。</summary>
+    static void SortLuckEntries(JsonNode node)
+    {
+        if (node is not JsonObject root || root["entries"] is not JsonArray entries) return;
+        var sorted = entries
+            .Select(item => item as JsonObject)
+            .Where(item => item != null)
+            .OrderByDescending(item => ReadDouble(item["luckIndex"]))
+            .ThenByDescending(item => ReadLong(item["chestCount"]))
+            .ToList();
+        entries.Clear();
+        for (int i = 0; i < sorted.Count; i++)
+        {
+            sorted[i]["rank"] = JsonValue.Create(i + 1);
+            entries.Add(sorted[i]);
+        }
+    }
+
+    /// <summary>同时接受 v1 与 v2 响应；新字段缺失时由本地换算。</summary>
+    static bool AcceptsSchema(JsonNode schemaNode)
+    {
+        long schema = ReadLong(schemaNode);
+        return schema is >= 1 and <= LeaderboardPolicy.ClientSchemaVersion;
+    }
 
     static long ReadLong(JsonNode node)
     {

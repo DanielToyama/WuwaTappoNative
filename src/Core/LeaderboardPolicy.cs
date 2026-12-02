@@ -14,6 +14,7 @@ internal static class LeaderboardPolicy
     internal const string AcceptedConsent = "accepted:1";
     internal const string DeclinedConsent = "declined";
     internal const int MinChests = 20;
+    internal const int ClientSchemaVersion = 2;
     internal const double PriorK = 20.0;
     internal const double DefaultPriorMean = 3.0;
     internal const long SyncIntervalMs = 30 * 60 * 1000L;
@@ -21,6 +22,25 @@ internal static class LeaderboardPolicy
     internal const long BoardRefreshMs = 30 * 60 * 1000L;
     internal const long ManualRefreshMs = 60 * 1000L;
     internal const int MaxLedgerEvents = 10000;
+
+    // 官方开箱概率（2026-12）：绿色 90%、蓝色 9.5%、紫色 0.49%、金色 0.01%。
+    internal const double CommonRate = 0.90;
+    internal const double UncommonRate = 0.095;
+    internal const double RareRate = 0.0049;
+    internal const double EpicRate = 0.0001;
+
+    internal static double BaselineMean =>
+        CommonRate * 1 + UncommonRate * 3 + RareRate * 10 + EpicRate * 30;
+
+    internal static double BaselineStdDev
+    {
+        get
+        {
+            double mean = BaselineMean;
+            double second = CommonRate * 1 + UncommonRate * 9 + RareRate * 100 + EpicRate * 900;
+            return Math.Sqrt(Math.Max(0, second - mean * mean));
+        }
+    }
 
     internal static bool IsAccepted(string consent) =>
         string.Equals((consent ?? "").Trim(), AcceptedConsent, StringComparison.Ordinal);
@@ -64,7 +84,28 @@ internal static class LeaderboardPolicy
         _ => 1,
     };
 
-    /// <summary>欧气值：每箱加权平均，并按 K=20 向全局均值收缩，避免小样本霸榜。</summary>
+    /// <summary>
+    /// 欧气指数：按官方掉率计算“同等箱数下超过多少比例的玩家”，0–100。
+    /// 50 = 平均，80 = 前 20%，90 = 前 10%。
+    /// </summary>
+    internal static double ComputeLuckIndex(int count, double sum)
+    {
+        if (count <= 0) return 0;
+        double z = (sum - count * BaselineMean) / (BaselineStdDev * Math.Sqrt(count));
+        return Math.Clamp(NormalCdf(z) * 100.0, 0, 100);
+    }
+
+    /// <summary>标准正态分布 CDF，Abramowitz & Stegun 7.1.26，误差 &lt; 1e-7。</summary>
+    static double NormalCdf(double z)
+    {
+        double x = Math.Abs(z) / Math.Sqrt(2.0);
+        double t = 1.0 / (1.0 + 0.3275911 * x);
+        double erf = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t
+            - 0.284496736) * t + 0.254829592) * t * Math.Exp(-x * x);
+        return 0.5 * (1.0 + (z >= 0 ? erf : -erf));
+    }
+
+    /// <summary>欧气值：同时保留旧版平滑值，供旧服务端兼容与展示。</summary>
     internal static LuckStats ComputeLuck(IEnumerable<AcquisitionEvent> events, double priorMean = DefaultPriorMean)
     {
         int count = 0;
@@ -81,7 +122,7 @@ internal static class LeaderboardPolicy
         double raw = count > 0 ? sum / count : 0;
         double prior = priorMean > 0 ? priorMean : DefaultPriorMean;
         double smoothed = (sum + prior * PriorK) / (count + PriorK);
-        return new LuckStats(count, sum, raw, smoothed);
+        return new LuckStats(count, sum, raw, smoothed, ComputeLuckIndex(count, sum));
     }
 
     internal static string NormalizeDisplayName(string name)
@@ -93,4 +134,4 @@ internal static class LeaderboardPolicy
     }
 }
 
-internal readonly record struct LuckStats(int Count, double Sum, double Raw, double Smoothed);
+internal readonly record struct LuckStats(int Count, double Sum, double Raw, double Smoothed, double Index);

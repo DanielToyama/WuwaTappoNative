@@ -1265,7 +1265,7 @@ internal static class Program
                         xss: !!document.querySelector('#leaderboardList img'),
                         literal: [...document.querySelectorAll('#leaderboardList .leaderboard-row')].some(x => (x.textContent || '').includes('<img')),
                         help: document.getElementById('lbLuckHelp')?.textContent.trim() || '',
-                        helpScale: [...document.querySelectorAll('.leaderboard-summary .setting-sub')].some(x => (x.textContent || '').includes('每箱平均')),
+                        helpScale: [...document.querySelectorAll('.leaderboard-summary .setting-sub')].some(x => (x.textContent || '').includes('欧气指数')),
                         luckBlocks: document.querySelectorAll('.leaderboard-luck-block').length,
                         luckMarker: document.querySelector('.leaderboard-luck-marker')?.getAttribute('style') || '',
                         luckAxis: document.querySelector('.leaderboard-luck-axis')?.textContent || '',
@@ -1289,14 +1289,14 @@ internal static class Program
                         || lbUi["help"]!.GetValue<string>() != "?"
                         || !lbUi["helpScale"]!.GetValue<bool>()
                         || lbUi["luckBlocks"]!.GetValue<int>() != 8
-                        || !lbUi["luckMarker"]!.GetValue<string>().Contains("67.0%", StringComparison.Ordinal)
+                        || !lbUi["luckMarker"]!.GetValue<string>().Contains("82.0%", StringComparison.Ordinal)
                         || !lbUi["luckAxis"]!.GetValue<string>().Contains("非酋", StringComparison.Ordinal)
                         || !lbUi["luckAxis"]!.GetValue<string>().Contains("欧皇", StringComparison.Ordinal)
-                        || !lbUi["luckRaw"]!.GetValue<string>().Contains("4.10", StringComparison.Ordinal)
+                        || !lbUi["luckRaw"]!.GetValue<string>().Contains("1.32", StringComparison.Ordinal)
                         || !lbUi["luckRaw"]!.GetValue<string>().Contains("42", StringComparison.Ordinal)
                         || !lbUi["rankbar"]!.GetValue<string>().Contains("#3", StringComparison.Ordinal)
                         || !lbUi["rankbar"]!.GetValue<string>().Contains("（我）", StringComparison.Ordinal)
-                        || !lbUi["rankbar"]!.GetValue<string>().Contains("4.35", StringComparison.Ordinal)
+                        || !lbUi["rankbar"]!.GetValue<string>().Contains("82", StringComparison.Ordinal)
                         || !lbUi["collectionHelp"]!.GetValue<bool>()
                         || lbUi["selfTag"]!.GetValue<string>() != "你"
                         || !lbUi["big"]!.AsArray().Any(x => x!.GetValue<string>().Contains('%')))
@@ -1315,7 +1315,8 @@ internal static class Program
                         || !luckHelp["title"]!.GetValue<string>().Contains("欧气值", StringComparison.Ordinal)
                         || !luckHelp["text"]!.GetValue<string>().Contains("史诗", StringComparison.Ordinal)
                         || !luckHelp["text"]!.GetValue<string>().Contains("20", StringComparison.Ordinal)
-                        || !luckHelp["text"]!.GetValue<string>().Contains("平滑", StringComparison.Ordinal)
+                        || !luckHelp["text"]!.GetValue<string>().Contains("概率", StringComparison.Ordinal)
+                        || !luckHelp["text"]!.GetValue<string>().Contains("指数", StringComparison.Ordinal)
                         || luckHelp["chips"]!.GetValue<int>() != 4)
                         throw new InvalidOperationException("Leaderboard luck help did not explain weights/smoothing: " + luckHelpJson);
                     await core.ExecuteScriptAsync("document.getElementById('lbLuckHelpClose')?.click()");
@@ -1324,7 +1325,7 @@ internal static class Program
                         "document.getElementById('modalHost')?.classList.contains('hidden') ? 'hidden' : 'open'");
                     if (JsonSerializer.Deserialize<string>(luckHelpClosed) != "hidden")
                         throw new InvalidOperationException("Leaderboard luck help did not close: " + luckHelpClosed);
-                    Console.WriteLine("PASS: leaderboard luck help explains weights, example, smoothing and sample threshold.");
+                    Console.WriteLine("PASS: leaderboard luck help explains the probability index, weights, example and sample threshold.");
                     if (_lbRefreshCalls < 1)
                         throw new InvalidOperationException("Opening the leaderboard must refresh it once: " + _lbRefreshCalls);
                     int refreshBeforeSwitch = _lbRefreshCalls;
@@ -1920,8 +1921,9 @@ internal static class Program
             },
             ["luck"] = new JsonObject
             {
-                ["score"] = 4.35,
-                ["raw"] = 4.1,
+                ["index"] = 82,
+                ["score"] = 82,
+                ["raw"] = 1.32,
                 ["chestCount"] = 42,
                 ["sampleTarget"] = 20,
                 ["enough"] = true,
@@ -1933,16 +1935,16 @@ internal static class Program
         {
             var entries = new JsonArray
             {
-                new JsonObject { ["rank"] = 1, ["nickname"] = "欧皇A", ["maskedUid"] = "100****01", ["score"] = collection ? 92.5 : 8.42, ["chestCount"] = 66, ["ownedCount"] = 72 },
-                new JsonObject { ["rank"] = 2, ["nickname"] = "欧皇B", ["maskedUid"] = "100****02", ["score"] = collection ? 88.1 : 7.18, ["chestCount"] = 51, ["ownedCount"] = 69 },
-                new JsonObject { ["rank"] = 3, ["nickname"] = "Daniel兔兔", ["maskedUid"] = "103****55", ["score"] = collection ? 64.2 : 4.35, ["chestCount"] = 42, ["ownedCount"] = 52, ["isSelf"] = true },
-                new JsonObject { ["rank"] = 4, ["nickname"] = "<img src=x onerror=window.__lbXss=1>恶意昵称", ["maskedUid"] = "100****04", ["score"] = collection ? 40.0 : 2.0, ["chestCount"] = 21, ["ownedCount"] = 33 },
+                new JsonObject { ["rank"] = 1, ["nickname"] = "欧皇A", ["maskedUid"] = "100****01", ["score"] = collection ? 92.5 : 96, ["luckIndex"] = 96, ["chestCount"] = 66, ["ownedCount"] = 72 },
+                new JsonObject { ["rank"] = 2, ["nickname"] = "欧皇B", ["maskedUid"] = "100****02", ["score"] = collection ? 88.1 : 88, ["luckIndex"] = 88, ["chestCount"] = 51, ["ownedCount"] = 69 },
+                new JsonObject { ["rank"] = 3, ["nickname"] = "Daniel兔兔", ["maskedUid"] = "103****55", ["score"] = collection ? 64.2 : 82, ["luckIndex"] = 82, ["chestCount"] = 42, ["ownedCount"] = 52, ["isSelf"] = true },
+                new JsonObject { ["rank"] = 4, ["nickname"] = "<img src=x onerror=window.__lbXss=1>恶意昵称", ["maskedUid"] = "100****04", ["score"] = collection ? 40.0 : 45, ["luckIndex"] = 45, ["chestCount"] = 21, ["ownedCount"] = 33 },
             };
             board = new JsonObject
             {
                 ["updatedAt"] = "2026-11-28 10:00",
                 ["entries"] = entries,
-                ["self"] = new JsonObject { ["rank"] = 3, ["nickname"] = "Daniel兔兔", ["maskedUid"] = "103****55", ["score"] = collection ? 64.2 : 4.35 },
+                ["self"] = new JsonObject { ["rank"] = 3, ["nickname"] = "Daniel兔兔", ["maskedUid"] = "103****55", ["score"] = collection ? 64.2 : 82, ["luckIndex"] = 82, ["rawAverage"] = 1.32, ["chestCount"] = 42 },
             };
         }
         return new JsonObject

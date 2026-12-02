@@ -3225,6 +3225,14 @@ internal static class Program
                 && Math.Abs(luck.Raw - 15.5) < 0.001
                 && Math.Abs(luck.Smoothed - 91.0 / 22.0) < 0.001,
             "Luck must be the weighted mean smoothed toward the prior with K=20.");
+        Assert(Math.Abs(LeaderboardPolicy.ComputeLuckIndex(100, 123) - 46.89) < 0.05
+                && Math.Abs(LeaderboardPolicy.ComputeLuckIndex(100, 132) - 82.26) < 0.05
+                && Math.Abs(LeaderboardPolicy.ComputeLuckIndex(20, 30) - 90.51) < 0.05
+                && LeaderboardPolicy.ComputeLuckIndex(20, 49) >= 99.9
+                && LeaderboardPolicy.ComputeLuckIndex(0, 0) == 0,
+            "Luck index must follow the documented probability z-score and 0-100 clamp.");
+        Assert(Math.Abs(luck.Index - LeaderboardPolicy.ComputeLuckIndex(2, 31)) < 0.001,
+            "ComputeLuck must expose the probability index alongside the legacy smoothed score.");
         Assert(LeaderboardPolicy.IsAccepted("accepted:1") && LeaderboardPolicy.IsDeclined("declined")
                 && !LeaderboardPolicy.IsAccepted("") && !LeaderboardPolicy.IsDeclined(""),
             "Leaderboard consent must distinguish accepted/declined/undecided.");
@@ -3324,10 +3332,11 @@ internal static class Program
         string payloadJson = payload.ToJsonString();
         Assert(payloadJson.Contains("tappoUserId") && payloadJson.Contains("gameUid")
                 && payloadJson.Contains("assetIds") && payloadJson.Contains("chestCount")
+                && payload["clientSchema"]?.GetValue<int>() == 2
                 && payload["rejoin"] == null
                 && !payloadJson.Contains("Token") && !payloadJson.Contains("Cuid")
                 && !payloadJson.Contains("SdkDeviceNum"),
-            "Leaderboard auto-sync payload must contain the dual UID whitelist, omit rejoin, and never include official credentials.");
+            "Leaderboard auto-sync payload must contain the dual UID whitelist, clientSchema=2, omit rejoin, and never include official credentials.");
         var manualPayload = service.BuildSyncPayload(identity, "2026-11", snapshot, Array.Empty<AcquisitionEvent>(), rejoin: true);
         Assert(manualPayload["rejoin"] != null && manualPayload["rejoin"].GetValue<bool>(),
             "Manual sync payload must set rejoin=true.");
@@ -3375,8 +3384,14 @@ internal static class Program
             "Panel boot/settings must expose leaderboard status, consent and sync commands.");
         Assert(i18n.Contains("'nav.leaderboard'", StringComparison.Ordinal)
                 && i18n.Contains("'leaderboard.consent.title'", StringComparison.Ordinal)
-                && i18n.Contains("'settings.leaderboard.title'", StringComparison.Ordinal),
-            "English/Japanese dictionaries must cover the leaderboard page and consent flow.");
+                && i18n.Contains("'settings.leaderboard.title'", StringComparison.Ordinal)
+                && app.Contains("luckIndex", StringComparison.Ordinal)
+                && app.Contains("leaderboard.pointsShort", StringComparison.Ordinal)
+                && app.Contains("leaderboard.luckHelp.probability", StringComparison.Ordinal)
+                && i18n.Contains("'leaderboard.pointsShort'", StringComparison.Ordinal)
+                && i18n.Contains("'leaderboard.luckHelp.probability'", StringComparison.Ordinal)
+                && i18n.Contains("'leaderboard.luckScale'", StringComparison.Ordinal),
+            "Dictionaries and leaderboard UI must expose the probability-based luck index and help.");
 
         Console.WriteLine("PASS: dual UID identity, monthly luck policy, ledger/cache/payload privacy and leaderboard wiring.");
     }
