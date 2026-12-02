@@ -2864,6 +2864,13 @@ internal static class Program
                 @"bool\s+dragged\s*=\s*_moved;[\s\S]*?if\s*\(dragged\)\s*\{[\s\S]*?SnapToWorkingArea\(Location,\s*Cursor\.Position\);[\s\S]*?if\s*\(dragged\)\s*\{[\s\S]*?_cfg\.PetX\s*=\s*Left;"),
             "Position save must be gated by an actual moved drag, not by stale _moved.");
 
+        Assert(pet.Contains("SnapToScreenEdges", StringComparison.Ordinal)
+                && pet.Contains("contentBottomOffset", StringComparison.Ordinal)
+                && pet.Contains("_cfg.HideMainBar", StringComparison.Ordinal)
+                && pet.Contains("EdgeSnapEnabled", StringComparison.Ordinal)
+                && pet.Contains("BodyVisibleBottomFraction", StringComparison.Ordinal)
+                && pet.Contains("tray.snapEdges", StringComparison.Ordinal),
+            "Edge snapping must respect the disable switch, use the visible alpha bottom when the main bar is hidden, and expose a tray toggle.");
         Console.WriteLine("PASS: bottom-bar clicks cannot inherit stale drag state; only real character drags snap/save/reflow.");
     }
 

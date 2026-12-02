@@ -38,6 +38,8 @@ public sealed class RemoteCatWindow : Form
     int _bodyFrame = 1;
     int _headFrame = 1;
     bool _blinkEnabled = true;
+    /// <summary>拖动松手时是否吸附到屏幕/任务栏边缘；由设置页统一控制。</summary>
+    public bool EdgeSnapEnabled { get; set; } = true;
     bool _headNeedsRepaintOnShow;
     string _lastAction = "";
     long _lastSkin = -1, _lastPart = -1;
@@ -908,6 +910,7 @@ public sealed class RemoteCatWindow : Form
     /// <summary>联机成员桌宠与主角一样，拖到屏幕/任务栏边缘附近时自动贴边。</summary>
     Point SnapToWorkingArea(Point target, Point cursor)
     {
+        if (!EdgeSnapEnabled) return target;
         var wa = Screen.FromPoint(cursor).WorkingArea;
         float dpi = DeviceDpi / 96f;
         int threshold = Math.Max(8, (int)Math.Round(28 * dpi));

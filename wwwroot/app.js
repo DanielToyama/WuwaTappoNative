@@ -6856,6 +6856,10 @@
             <div><div class="setting-title">${tr('settings.window.hideRemoteBars.title', '隐藏远程角色底栏')}</div><div class="setting-sub">${tr('settings.window.hideRemoteBars.sub', '只隐藏联机角色的昵称条和手部压条，角色本体与表情气泡保持显示；隐藏后仍可通过快捷键恢复')}</div></div>
             <div class="switch ${s.hideRemoteBars ? 'on' : ''}" data-switch="hideRemoteBars"></div>
           </div>
+          <div class="setting-item">
+            <div><div class="setting-title">${tr('settings.window.snapToScreenEdges.title', '贴边吸附')}</div><div class="setting-sub">${tr('settings.window.snapToScreenEdges.sub', '拖动桌宠到屏幕或任务栏边缘附近时自动贴边；关闭后完全按拖动落点保存')}</div></div>
+            <div class="switch ${s.snapToScreenEdges !== false ? 'on' : ''}" data-switch="snapToScreenEdges"></div>
+          </div>
         </div>
 
         <div class="section" data-section-id="obs">

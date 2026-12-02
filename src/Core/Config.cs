@@ -88,6 +88,8 @@ public sealed class Settings
     public bool HideMainBar { get; set; }
     /// <summary>隐藏联机角色昵称条与手部压条，角色本体和表情气泡仍显示。</summary>
     public bool HideRemoteBars { get; set; }
+    /// <summary>拖动桌宠到屏幕/任务栏边缘时自动贴边；关闭后完全按拖动落点保存。</summary>
+    public bool SnapToScreenEdges { get; set; } = true;
     /// <summary>底栏快捷键是否分开为主角/远程两个；关闭时共用一个快捷键。</summary>
     public bool SeparateBarHotkeys { get; set; }
     /// <summary>开启后把鸣潮专属指示器替换成四键音游指示器。</summary>

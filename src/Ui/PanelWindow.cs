@@ -693,6 +693,7 @@ public sealed class PanelWindow : Form
             hideOtherPets = _app.Cfg.HideOtherPets,
             hideMainBar = _app.Cfg.HideMainBar,
             hideRemoteBars = _app.Cfg.HideRemoteBars,
+            snapToScreenEdges = _app.Cfg.SnapToScreenEdges,
             separateBarHotkeys = _app.Cfg.SeparateBarHotkeys,
             rhythmMode = _app.Cfg.RhythmMode,
             rhythmKeyCount = _app.Cfg.RhythmKeyCount,
@@ -1601,6 +1602,7 @@ public sealed class PanelWindow : Form
                             break;
                         case "hideMainBar": cfg.HideMainBar = ApiClient.ReadBool(kv.Value); break;
                         case "hideRemoteBars": cfg.HideRemoteBars = ApiClient.ReadBool(kv.Value); break;
+                        case "snapToScreenEdges": cfg.SnapToScreenEdges = ApiClient.ReadBool(kv.Value); break;
                         case "separateBarHotkeys":
                             cfg.SeparateBarHotkeys = ApiClient.ReadBool(kv.Value);
                             barHotkeyModeChanged = true;

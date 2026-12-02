@@ -15,6 +15,7 @@
   "tray.layoutHorizontal": "Horizontal",
   "tray.layoutVertical": "Vertical",
   "tray.alignGrid": "Align pets to grid",
+  "tray.snapEdges": "Snap to screen edges",
   "tray.keyboard": "Desktop keyboard",
   "tray.keyboardHidden": "Hidden",
   "tray.keyboardLetters": "26-key",

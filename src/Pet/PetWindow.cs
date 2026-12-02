@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Imaging;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -53,6 +54,8 @@ public sealed class PetWindow : Form
     bool _multiSelectClickWasSelected;
 
     PetFrames _frames;
+    Image _alphaBottomImage;
+    double _alphaBottomFraction = 1;
     readonly LayeredSurface _surface = new();
     readonly PetComposer.FrameCache _frameCache = new();
     /// <summary>取色器拖动时的临时底栏配色；不写入配置，保存/取消后清除。</summary>
@@ -103,6 +106,7 @@ public sealed class PetWindow : Form
     ToolStripMenuItem _topmostItem, _passthroughItem, _passthroughOffItem, _hoverItem, _scaleMenuItem, _opacityMenuItem, _mirrorItem;
     ToolStripMenuItem _hideOtherPetsItem;
     ToolStripMenuItem _alignGridItem;
+    ToolStripMenuItem _snapEdgesItem;
     ToolStripMenuItem _layoutHorizontalItem, _layoutVerticalItem;
     ToolStripMenuItem _keyboardMenuItem;
     Icon _icon;
@@ -253,6 +257,7 @@ public sealed class PetWindow : Form
 
     void OnFramesChanged() => Safe(() =>
     {
+        _alphaBottomImage = null;
         UpdateLoadingAnimation();
         Compose();
     });
@@ -864,6 +869,7 @@ public sealed class PetWindow : Form
     /// <summary>整组松手贴边：先求所有选中角色可见矩形的并集，再按同一偏移移动。</summary>
     void SnapGroupToWorkingArea(Point cursor)
     {
+        if (!_cfg.SnapToScreenEdges) return;
         var bounds = SelectedGroupVisibleBounds();
         if (bounds.IsEmpty) return;
         var wa = Screen.FromPoint(cursor).WorkingArea;
@@ -1424,14 +1430,65 @@ public sealed class PetWindow : Form
         }
     }
 
+    /// <summary>底栏隐藏时，角色图片底部仍可能有透明留白；按 body1 的实际 alpha 下沿计算贴底位置。</summary>
+    double BodyVisibleBottomFraction()
+    {
+        var image = _frames?.Body1;
+        if (image == null) return 1;
+        if (ReferenceEquals(image, _alphaBottomImage)) return _alphaBottomFraction;
+        _alphaBottomFraction = AlphaBottomFraction(image);
+        _alphaBottomImage = image;
+        return _alphaBottomFraction;
+    }
+
+    static double AlphaBottomFraction(Image image)
+    {
+        Bitmap bmp = image as Bitmap;
+        Bitmap copy = null;
+        try
+        {
+            if (bmp == null || bmp.PixelFormat != PixelFormat.Format32bppArgb)
+            {
+                copy = new Bitmap(image.Width, image.Height, PixelFormat.Format32bppArgb);
+                using (var g = Graphics.FromImage(copy)) g.DrawImage(image, 0, 0, image.Width, image.Height);
+                bmp = copy;
+            }
+            int w = bmp.Width, h = bmp.Height;
+            if (w <= 0 || h <= 0) return 1;
+            var data = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            try
+            {
+                int stride = Math.Abs(data.Stride);
+                var row = new byte[stride];
+                for (int y = h - 1; y >= 0; y--)
+                {
+                    Marshal.Copy(data.Scan0 + y * data.Stride, row, 0, stride);
+                    for (int x = 3; x < w * 4; x += 4)
+                        if (row[x] > 16) return Math.Clamp((y + 1) / (double)h, 0.05, 1.0);
+                }
+            }
+            finally { bmp.UnlockBits(data); }
+        }
+        catch { }
+        finally { copy?.Dispose(); }
+        return 1;
+    }
+
     /// <summary>拖动到屏幕/任务栏边缘附近时自动贴边，松手后位置照常保存。</summary>
     Point SnapToWorkingArea(Point target, Point cursor)
     {
+        if (!_cfg.SnapToScreenEdges) return target;
         var wa = Screen.FromPoint(cursor).WorkingArea;
         int threshold = Math.Max(8, (int)Math.Round(28 * DpiScale));
         float s = Width / (float)PetComposer.WindowW;
         int contentLeftOffset = (int)Math.Round(PetComposer.CatX * s);
         int contentRightOffset = (int)Math.Round(Math.Max(PetComposer.ToolbarX + PetComposer.ToolbarW, PetComposer.ChestRightRect.Right) * s);
+        // 底栏隐藏时窗口底部仍是透明区域，贴底必须按角色/宝箱可见内容的下沿判断。
+        int contentBottomOffset = _cfg.HideMainBar
+            ? (int)Math.Round(Math.Max(
+                PetComposer.CatY + PetComposer.CatSize * BodyVisibleBottomFraction(),
+                Math.Max(PetComposer.ChestLeftRect.Bottom, PetComposer.ChestRightRect.Bottom)) * s)
+            : Height;
         int left = target.X, top = target.Y;
 
         // 左右按角色/HUD 的可见范围判断，避免窗口透明边距导致看起来没有贴住。
@@ -1440,9 +1497,9 @@ public sealed class PetWindow : Form
         else if (Math.Abs(left + contentRightOffset - wa.Right) <= threshold)
             left = wa.Right - contentRightOffset;
 
-        // 下方窗口底边就是计数条底边，正好落在任务栏上沿；上方保留气泡净空。
+        // 下方窗口底边就是计数条底边；隐藏底栏后以角色可见下沿为准。
         if (Math.Abs(top - wa.Top) <= threshold) top = wa.Top;
-        else if (Math.Abs(top + Height - wa.Bottom) <= threshold) top = wa.Bottom - Height;
+        else if (Math.Abs(top + contentBottomOffset - wa.Bottom) <= threshold) top = wa.Bottom - contentBottomOffset;
 
         return new Point(left, top);
     }
@@ -1829,6 +1886,7 @@ public sealed class PetWindow : Form
         {
             cat.SetMirrored(IsMemberMirrored(cat.MemberId));
             cat.SetGridAlignment(_cfg.AlignPetsToGrid);
+            cat.EdgeSnapEnabled = _cfg.SnapToScreenEdges;
             cat.SetBlinkEnabled(_cfg.BlinkOtherPets);
         }
         ApplyCaptureMode();
@@ -3191,6 +3249,20 @@ public sealed class PetWindow : Form
         _alignGridItem.Click += (s, e) => ToggleGridAlignment();
         _menu.Items.Add(_alignGridItem);
 
+        _snapEdgesItem = new ToolStripMenuItem(Localization.T("tray.snapEdges", "贴边吸附"))
+        {
+            Checked = _cfg.SnapToScreenEdges,
+        };
+        _snapEdgesItem.Click += (s, e) =>
+        {
+            _cfg.SnapToScreenEdges = !_cfg.SnapToScreenEdges;
+            _snapEdgesItem.Checked = _cfg.SnapToScreenEdges;
+            foreach (var cat in AllPetWindows()) cat.EdgeSnapEnabled = _cfg.SnapToScreenEdges;
+            Save();
+            NotifySettingsChanged();
+        };
+        _menu.Items.Add(_snapEdgesItem);
+
         _keyboardMenuItem = new ToolStripMenuItem(Localization.T("tray.keyboard", "桌面键盘"));
         foreach (var (key, label) in new[]
                  {
@@ -3265,6 +3337,7 @@ public sealed class PetWindow : Form
         if (_layoutHorizontalItem != null) _layoutHorizontalItem.Checked = !verticalLayout;
         if (_layoutVerticalItem != null) _layoutVerticalItem.Checked = verticalLayout;
         if (_alignGridItem != null) _alignGridItem.Checked = _cfg.AlignPetsToGrid;
+        if (_snapEdgesItem != null) _snapEdgesItem.Checked = _cfg.SnapToScreenEdges;
         if (_keyboardMenuItem != null)
         {
             foreach (ToolStripItem sub in _keyboardMenuItem.DropDownItems)
@@ -3392,6 +3465,7 @@ public sealed class PetWindow : Form
                 existing.SetRemoteStyle(EffectiveRemoteScale, EffectiveRemoteOpacity, _cfg.RemoteNameScale);
                 existing.SetBarVisible(!_cfg.HideRemoteBars);
                 existing.SetGridAlignment(_cfg.AlignPetsToGrid);
+                existing.EdgeSnapEnabled = _cfg.SnapToScreenEdges;
                 var theme = ThemeBarColors();
                 existing.SetTheme(theme.bar, theme.text);
                 existing.RefreshMember();
@@ -3415,6 +3489,7 @@ public sealed class PetWindow : Form
                 cat.MirrorRequested += (id, mirrored) => SetMemberMirrored(id, mirrored);
                 cat.GridAlignmentRequested += ToggleGridAlignment;
                 cat.SetGridAlignment(_cfg.AlignPetsToGrid);
+            cat.EdgeSnapEnabled = _cfg.SnapToScreenEdges;
                 cat.Location = PlaceNewCat(id);
                 cat.DragStarted += OnCatDragStarted;
                 cat.DragMoved += OnCatDragMoved;
@@ -3526,6 +3601,7 @@ public sealed class PetWindow : Form
             existing.SetRemoteStyle(EffectiveRemoteScale, EffectiveRemoteOpacity, _cfg.RemoteNameScale);
             existing.SetBarVisible(CompanionBarVisible(companion));
             existing.SetGridAlignment(_cfg.AlignPetsToGrid);
+            existing.EdgeSnapEnabled = _cfg.SnapToScreenEdges;
             var theme = ThemeBarColors();
             existing.SetTheme(theme.bar, theme.text);
             if (topmostChanged) QueueRestackPetWindows();
@@ -3556,6 +3632,7 @@ public sealed class PetWindow : Form
             cat.LocalHideRequested += OnCompanionHideRequested;
             cat.GridAlignmentRequested += ToggleGridAlignment;
             cat.SetGridAlignment(_cfg.AlignPetsToGrid);
+            cat.EdgeSnapEnabled = _cfg.SnapToScreenEdges;
             cat.Location = PlaceNewCompanion(companion);
             cat.DragStarted += OnCatDragStarted;
             cat.DragMoved += OnCatDragMoved;
@@ -4126,13 +4203,14 @@ public sealed class PetWindow : Form
             Left + (int)Math.Round(PetComposer.CatX * s),
             Top + (int)Math.Round(PetComposer.CatY * s),
             (int)Math.Round(PetComposer.CatSize * s),
-            (int)Math.Round(PetComposer.CatSize * s));
+            (int)Math.Round(PetComposer.CatSize * BodyVisibleBottomFraction() * s));
         var hud = new Rectangle(
             Left + (int)Math.Round(PetComposer.CatX * s),
             Top + (int)Math.Round(PetComposer.InfoY * s),
             (int)Math.Round(PetComposer.CatSize * s),
             (int)Math.Round(PetComposer.CounterH * s));
-        return Rectangle.Union(cat, hud);
+        // 底栏隐藏后不能把不可见的计数条算进可见范围，否则整组贴底仍会按底栏判定。
+        return _cfg.HideMainBar ? cat : Rectangle.Union(cat, hud);
     }
 
     Point? FindFreeCatPoint(RemoteCatWindow cat, List<Rectangle> obstacles)
@@ -4223,7 +4301,11 @@ public sealed class PetWindow : Form
         _cfg.AlignPetsToGrid = enabled;
         if (changed) Save();
         if (_alignGridItem != null) _alignGridItem.Checked = enabled;
-        foreach (var cat in AllPetWindows()) cat.SetGridAlignment(enabled);
+        foreach (var cat in AllPetWindows())
+        {
+            cat.SetGridAlignment(enabled);
+            cat.EdgeSnapEnabled = _cfg.SnapToScreenEdges;
+        }
         if (enabled && snapExisting) SnapPetsToGrid();
         NotifySettingsChanged();
     }
