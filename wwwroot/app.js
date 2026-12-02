@@ -239,7 +239,7 @@
     modal(`<div class="about">
       <div class="about-title">${tr('ownerRoom.title', '房主房间提醒')}</div>
       <div class="about-note about-note--warn"><p>${esc(message)}</p></div>
-      <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:12px">
+      <div class="modal-actions" style="display:flex;gap:10px;justify-content:flex-end;margin-top:12px">
         <button class="btn ghost" id="ownerRoomCancel">${tr('common.cancel', '取消')}</button>
         <button class="btn danger" id="ownerRoomContinue">${tr('ownerRoom.continue', '仍然继续')}</button>
       </div>
@@ -253,7 +253,7 @@
     modal(`<div class="about">
       <div class="about-title">${esc(title)}</div>
       <div class="about-note about-note--warn"><p>${esc(message)}</p></div>
-      <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:12px">
+      <div class="modal-actions" style="display:flex;gap:10px;justify-content:flex-end;margin-top:12px">
         <button class="btn ghost" id="roomActionCancel">${tr('common.cancel', '取消')}</button>
         <button class="btn danger" id="roomActionContinue">${esc(confirmText)}</button>
       </div>
@@ -314,7 +314,9 @@
   function showSynthMemorial() {
     modal(`<div class="about">
       <div class="about-note"><p>${tr('synth.memorialBody', '人生自古谁无死？不幸的，高级合成已经被牢库暗杀，无法再为您服务，让我们一起缅怀它')}</p></div>
-      <button class="btn" id="synthMemorialOk" style="align-self:center;min-width:120px">${tr('synth.memorialConfirm', '确定')}</button>
+      <div class="modal-actions modal-actions--center">
+        <button class="btn" id="synthMemorialOk" style="min-width:120px">${tr('synth.memorialConfirm', '确定')}</button>
+      </div>
     </div>`, host => {
       host.querySelector('#synthMemorialOk').onclick = closeModal;
     });
@@ -483,7 +485,7 @@
         <label class="color-slider-row"><span>G</span><input type="range" id="cpG" min="0" max="255" step="1" /><output id="cpGV"></output></label>
         <label class="color-slider-row"><span>B</span><input type="range" id="cpB" min="0" max="255" step="1" /><output id="cpBV"></output></label>
       </div>
-      <div class="color-picker-actions">
+      <div class="color-picker-actions modal-actions">
         <button class="btn ghost" id="cpCancel">${tr('common.cancel', '取消')}</button>
         <button class="btn" id="cpOk">${tr('common.confirm', '确定')}</button>
       </div>
@@ -1242,7 +1244,9 @@
         <div class="about-note about-note--warn">
           ${disclaimerText().map(t => `<p>${esc(t)}</p>`).join('')}
         </div>
-        <button class="btn" id="mAgree" style="align-self:center;min-width:160px">${tr('disclaimer.agree', '我已知晓')}</button>
+        <div class="modal-actions modal-actions--center">
+          <button class="btn" id="mAgree" style="min-width:160px">${tr('disclaimer.agree', '我已知晓')}</button>
+        </div>
       </div>`, host => {
       // 首次启动的声明必须点按钮确认，点遮罩不关闭。
       host.onclick = null;
@@ -1270,7 +1274,7 @@
           <p>${tr('uac.body1', '标准权限无法监听其他 UAC 程序的输入。本程序只把管理员权限用于触发键位，不会有任何敏感操作、上传键盘内容等行为；可自行使用 AI 等工具审查源代码。')}</p>
           <p>${tr('uac.body2', '如不授予，可能会影响部分程序内的键位统计，其他功能不受影响。')}</p>
         </div>
-        <div style="display:flex;gap:10px;justify-content:center">
+        <div class="modal-actions modal-actions--center" style="display:flex;gap:10px;justify-content:center">
           <button class="btn" id="mUacYes">${tr('common.yes', '是')}</button>
           <button class="btn ghost" id="mUacNo">${tr('common.no', '否')}</button>
         </div>
@@ -1351,7 +1355,9 @@
           <div class="about-sec-title">${tr('about.dataTitle', '数据统计说明')}</div>
           <p>${tr('about.dataBody', '本工具第三方服务器（用于更新和读取公告）会接收请求来源的 IP 地址，仅用于聚合统计用户规模、在线情况及省级地区分布，用于改善与分析用户体验。原始 IP 不持久化存储，不与任何身份关联，不用于追踪或广告。地区信息仅精确到省级。')}</p>
         </div>
-        <button class="btn ghost" id="mCloseAbout" style="align-self:center;min-width:120px">${tr('about.close', '关闭')}</button>
+        <div class="modal-actions modal-actions--center">
+          <button class="btn ghost" id="mCloseAbout" style="min-width:120px">${tr('about.close', '关闭')}</button>
+        </div>
       </div>`, host => {
       host.querySelector('#mCloseAbout').onclick = closeModal;
     });
@@ -1450,7 +1456,7 @@
           <p>${tr('inherit.tip2', '继续后会读取本机官方 WuwaTappo 客户端的登录数据；如果官方客户端正在运行，会被关闭。读取到的登录凭据只会发送给库洛官方服务器用于换取登录 token，不会发送到其他地址。')}</p>
           <p>${tr('inherit.tip3', '如果当前已经登录了其他账号，会被官方客户端的账号替换。请确认官方客户端已经在当前 Windows 用户下登录过一次。')}</p>
         </div>
-        <div style="display:flex;gap:10px;justify-content:center">
+        <div class="modal-actions modal-actions--center" style="display:flex;gap:10px;justify-content:center">
           <button class="btn ghost" id="inheritCancel">${tr('common.cancel', '取消')}</button>
           <button class="btn" id="inheritGo">${tr('inherit.start', '开始继承')}</button>
         </div>
@@ -1836,7 +1842,7 @@
       <div class="about-title">${tr('auth.reconnectTitle', '重新连接联机')}</div>
       <div class="about-note about-note--warn"><p>${tr('auth.reconnectBody1', '重新连接会重新建立联机会话，可能使正在使用同一登录态的其他客户端下线。')}</p></div>
       <div class="about-note"><p>${tr('auth.reconnectBody2', '只有确认要由本程序接管联机会话时才继续。桌宠和本地功能不会受影响。')}</p></div>
-      <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:12px">
+      <div class="modal-actions" style="display:flex;gap:10px;justify-content:flex-end;margin-top:12px">
         <button class="btn ghost" id="authReconnectCancel">${tr('common.cancel', '取消')}</button>
         <button class="btn danger" id="authReconnectGo">${tr('auth.reconnectConfirm', '仍要重新连接')}</button>
       </div>
@@ -2575,7 +2581,7 @@
         <span class="muted" id="rotationPickerCount"></span>
       </div>
       <div class="pe-grid" id="rotationPickerGrid"></div>
-      <div style="display:flex;gap:10px;margin-top:14px;justify-content:flex-end">
+      <div class="modal-actions" style="display:flex;gap:10px;margin-top:14px;justify-content:flex-end">
         <button class="btn ghost" id="rotationPickerClose">${tr('common.close', '关闭')}</button>
         <button class="btn" id="rotationPickerDone">${tr('rotation.done', '完成')}</button>
       </div>
@@ -2850,7 +2856,7 @@
         <div class="r-name">${esc(candidate.name)}</div>
         <div class="r-sub">${tr('bag.slotLabel', '槽位 {n}', { n: slot + 1 })}${current ? ' · ' + tr('bag.slotCurrent', '当前已有表情') : ' · ' + tr('bag.slotEmpty', '空槽位')}</div>
         <div class="r-sub" style="color:${status.canUpload ? 'var(--ink-dim)' : 'var(--danger)'}">${status.canUpload ? tr('bag.slotCanUpload', '满足云端条件') : esc(status.reason)}</div>
-        <div style="display:flex;gap:10px;margin-top:10px;flex-wrap:wrap;justify-content:center">
+        <div class="modal-actions modal-actions--center" style="display:flex;gap:10px;margin-top:10px;flex-wrap:wrap;justify-content:center">
           <button class="btn ghost" id="slotLocal">${tr('bag.slotLocalOnly', '仅本地')}</button>
           <button class="btn" id="slotCloud" ${status.canUpload ? '' : 'disabled title="' + esc(status.reason) + '"'}>${tr('bag.slotUpload', '上传云端')}</button>
           <button class="btn ghost" id="slotClear" ${current ? '' : 'disabled'}>${tr('bag.slotClear', '清空')}</button>
@@ -3274,7 +3280,7 @@
             <div class="r-sub">${bagItem ? tr('atlas.ownedHint', '已拥有 · 可应用到本地，或装备并同步云端') : tr('atlas.unownedHint', '尚未拥有 · 可应用到本地（仅自己可见）')}</div>
             ${emoteStatus && !emoteStatus.canUpload ? `<div class="r-sub" style="color:var(--danger)">${tr('atlas.cannotUpload', '不能上传云端：{reason}', { reason: esc(emoteStatus.reason) })}</div>` : ''}
             ${slotPicker}
-            <div style="display:flex;gap:10px;margin-top:8px;flex-wrap:wrap">
+            <div class="modal-actions modal-actions--center" style="display:flex;gap:10px;margin-top:8px;flex-wrap:wrap">
               <button class="btn ghost" id="mClose">${tr('common.close', '关闭')}</button>
               <button class="btn" id="mLocal">${accessoryEquipped ? tr('bag.unequipLocal', '取消头饰（本地）') : tr('atlas.applyLocal', '应用到本地')}</button>
               ${bagItem && x.type !== 'emote' ? `<button class="btn ghost" id="mEquip">${accessoryEquipped ? tr('bag.unequipSync', '取消头饰并同步云端') : tr('bag.equipSync', '装备并同步云端')}</button>` : ''}
@@ -3727,7 +3733,9 @@
       <div class="r-name">${tr('synth.redeemSuccess', '兑换成功')}</div>
       <div class="r-sub">${esc(code)}</div>
       ${body}
-      <button class="btn" id="mOk" style="margin-top:8px">${tr('synth.take', '收下')}</button>
+      <div class="modal-actions modal-actions--center">
+        <button class="btn" id="mOk" style="margin-top:8px">${tr('synth.take', '收下')}</button>
+      </div>
     </div>`, host => host.querySelector('#mOk').onclick = closeModal);
   }
 
@@ -3794,7 +3802,9 @@
         ${thumb ? img(thumb, 'prize', name) : '<div style="font-size:64px">🎁</div>'}
         <div class="r-name">${esc(name)}</div>
         <div class="r-sub">${tr('synth.success', '合成成功')}</div>
-        <button class="btn" id="mOk" style="margin-top:8px">${tr('synth.take', '收下')}</button>
+        <div class="modal-actions modal-actions--center">
+          <button class="btn" id="mOk" style="margin-top:8px">${tr('synth.take', '收下')}</button>
+        </div>
       </div>`, host => host.querySelector('#mOk').onclick = closeModal);
       synthResetSlots();
       renderSynth();
@@ -3968,7 +3978,7 @@
       <label class="setting-title">${tr('preset.name', '名称')}</label>
       <input class="input" id="localPresetName" value="${esc(source.name || '')}" placeholder="${tr('preset.namePlaceholder', '例如：日常搭配')}" style="margin:6px 0 12px">
       <div class="muted" style="font-size:12px;line-height:1.6">${tr('preset.currentCharacter', '保存当前角色：{name}', { name: esc(catalogName('character_skin', source.characterAssetId)) })}<br>${tr('preset.accessory', '配件：{name}', { name: esc(catalogName('accessory', source.accessoryAssetId)) })}<br>${tr('preset.emoteCount', '表情：{count} 个', { count: emoteIds.filter(Boolean).length })}</div>
-      <div style="display:flex;gap:10px;margin-top:14px;justify-content:flex-end">
+      <div class="modal-actions" style="display:flex;gap:10px;margin-top:14px;justify-content:flex-end">
         <button class="btn ghost" id="localPresetCancel">${tr('common.cancel', '取消')}</button>
         <button class="btn" id="localPresetSave">${tr('common.save', '保存')}</button>
       </div>
@@ -4043,7 +4053,7 @@
       <div class="about-title">${tr('preset.applyTitle', '应用预设')}</div>
       <div class="about-note"><p>${tr('preset.applyBody', '该预设包含 {count} 个表情，应用后会覆盖本地 5 个表情槽位（空槽也会被清空）。', { count })}</p></div>
       <div class="about-note about-note--warn"><p>${tr('preset.applyWarn', '如果只想切换角色和配件，请选择「使用（忽略表情）」，本地表情栏不会改变。')}</p></div>
-      <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap">
+      <div class="modal-actions" style="display:flex;gap:10px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap">
         <button class="btn ghost" id="presetApplyCancel">${tr('common.cancel', '取消')}</button>
         <button class="btn ghost" id="presetApplyIgnore">${tr('preset.applyIgnore', '使用（忽略表情）')}</button>
         <button class="btn" id="presetApplyWithEmotes">${tr('preset.applyWithEmotes', '应用角色/配件与表情')}</button>
@@ -4103,7 +4113,7 @@
       </div>
       <div class="pe-grid" id="peGrid"></div>
       <div class="muted" style="font-size:11px;margin-top:8px">${companionMode ? tr('companion.pickerHint', '自定义伙伴可使用任意角色与配件（未拥有也可选）；只保存在本机，不会上传服务器。') : (isLocal ? tr('preset.localHint', '本地预设可以任意搭配；云端修改会创建新预设并删除旧预设。') : tr('preset.cloudHint', '云端预设需要角色、配件和表情都满足拥有/角色匹配条件才能保存。'))}</div>
-      <div style="display:flex;gap:10px;margin-top:14px;justify-content:flex-end">
+      <div class="modal-actions" style="display:flex;gap:10px;margin-top:14px;justify-content:flex-end">
         <button class="btn ghost" id="peCancel">${tr('common.cancel', '取消')}</button>
         <button class="btn" id="peSave">${tr('common.save', '保存')}</button>
       </div>
@@ -4495,7 +4505,7 @@
       </div>
       <label class="companion-check"><input type="checkbox" id="batchRandomClick"> ${tr('companion.batchRandomClick', '每次点击再随机浮动')}</label>
       <div class="batch-add-summary" id="batchAddSummary"></div>
-      <div style="display:flex;gap:10px;margin-top:14px;justify-content:flex-end">
+      <div class="modal-actions" style="display:flex;gap:10px;margin-top:14px;justify-content:flex-end">
         <button class="btn ghost" id="batchAddCancel">${tr('common.cancel', '取消')}</button>
         <button class="btn" id="batchAddConfirm">${tr('companion.batchAdd', '批量添加')}</button>
       </div>
@@ -5085,7 +5095,9 @@
           ${thumb ? img(thumb, 'prize', name) : '<div style="font-size:64px">🎁</div>'}
           <div class="r-name">${esc(name)}</div>
           <div class="r-sub">${tr('room.chestReward', '宝箱奖励')}</div>
-          <button class="btn" id="mOk" style="margin-top:8px">${tr('synth.take', '收下')}</button>
+          <div class="modal-actions modal-actions--center">
+            <button class="btn" id="mOk" style="margin-top:8px">${tr('synth.take', '收下')}</button>
+          </div>
         </div>`, host => host.querySelector('#mOk').onclick = closeModal);
       } catch { }
     });
@@ -5308,7 +5320,7 @@
       <div class="about-title">${tr('forcedOnline.title', '强制更新后继续联网')}</div>
       <div class="about-note about-note--warn"><p>${tr('forcedOnline.body1', '官方客户端已强制更新至 {version}，当前 Native 只验证到 {tested}。', { version: esc(version), tested: esc(tested || tr('forcedOnline.earlier', '更早版本')) })}</p></div>
       <div class="about-note"><p>${tr('forcedOnline.body2', '继续后，房间、宝箱、合成、兑换、外观同步等会按旧协议尝试联网。可能出现请求失败、房间状态异常或账号风险；本程序无法保证与官方新版本兼容。')}</p><p>${tr('forcedOnline.body3', '建议优先更新 Native。只有确认愿意自担风险时才继续。')}</p></div>
-      <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap">
+      <div class="modal-actions" style="display:flex;gap:10px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap">
         <button class="btn ghost" id="forcedOnlineCancel">${tr('common.cancel', '取消')}</button>
         <button class="btn danger" id="forcedOnlineConfirm">${tr('forcedOnline.confirm', '我已了解，仍要继续')}</button>
       </div>
@@ -5342,7 +5354,7 @@
     modal(`<div class="about">
       <div class="about-title">${tr('forcedOnline.restoreTitle', '撤销风险授权')}</div>
       <div class="about-note"><p>${tr('forcedOnline.restoreBody', '撤销后将立即恢复官方强制更新期间的联网拦截。正常情况下，授权只会在官方再次更新或维护者标记为不安全/维护中时自动失效；这里只是手动提前撤销。')}</p></div>
-      <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:12px">
+      <div class="modal-actions" style="display:flex;gap:10px;justify-content:flex-end;margin-top:12px">
         <button class="btn ghost" id="forcedOnlineRestoreCancel">${tr('common.cancel', '取消')}</button>
         <button class="btn danger" id="forcedOnlineRestoreConfirm">${tr('forcedOnline.restoreConfirm', '确认撤销')}</button>
       </div>
@@ -6025,7 +6037,7 @@
         <p>${tr('leaderboard.consent.notCollect', '不会上传：登录 token、Cuid、设备标识、Cookie、密码。')}</p>
       </div>
       <div class="about-note about-note--warn"><p>${tr('leaderboard.consent.disclaimer', '数据来自社区第三方收集，不代表库洛官方数据。数据仅用于排行榜，可随时在设置中退出。')}</p></div>
-      <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:12px">
+      <div class="modal-actions" style="display:flex;gap:10px;justify-content:flex-end;margin-top:12px">
         <button class="btn ghost" id="lbConsentDecline">${tr('leaderboard.consent.decline', '暂不参与')}</button>
         <button class="btn" id="lbConsentAccept">${tr('leaderboard.consent.accept', '同意并参与')}</button>
       </div>
@@ -6465,7 +6477,7 @@
         <p>${tr('leaderboard.luckHelp.rules', '只统计左右两侧开箱，合成、兑换等方式不计入；按自然月重置，时区以服务端赛季为准。')}</p>
         <p class="muted">${tr('leaderboard.luckHelp.local', '本地数字为估算值，最终榜单由服务端按相同规则重新计算。')}</p>
       </div>
-      <div style="display:flex;justify-content:flex-end">
+      <div class="modal-actions" style="display:flex;justify-content:flex-end">
         <button class="btn" id="lbLuckHelpClose">${tr('leaderboard.luckHelp.close', '知道了')}</button>
       </div>
     </div>`, host => {
@@ -6483,7 +6495,7 @@
         <p>${tr('leaderboard.collectionHelp.total', '图鉴总数会随游戏版本新增内容而变化，因此收集度可能在新版本后略有下降。')}</p>
         <p class="muted">${tr('leaderboard.collectionHelp.local', '本地数字为估算值，最终榜单由服务端按相同规则重新计算。')}</p>
       </div>
-      <div style="display:flex;justify-content:flex-end">
+      <div class="modal-actions" style="display:flex;justify-content:flex-end">
         <button class="btn" id="lbCollectionHelpClose">${tr('leaderboard.collectionHelp.close', '知道了')}</button>
       </div>
     </div>`, host => {
@@ -8589,7 +8601,7 @@
       modal(`<div class="about">
         <div class="about-title">${tr('update.installTitle', '安装更新')}</div>
         <div class="about-note"><p>${tr('update.installBody', '安装包已下载并通过 SHA-256 校验。将启动安装程序，当前程序可能需要关闭。')}</p></div>
-        <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:12px">
+        <div class="modal-actions" style="display:flex;gap:10px;justify-content:flex-end;margin-top:12px">
           <button class="btn ghost" id="updateInstallCancel">${tr('update.later', '稍后')}</button>
           <button class="btn" id="updateInstallConfirm">${tr('update.installNow', '立即安装')}</button>
         </div>
