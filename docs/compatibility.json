@@ -1,13 +1,13 @@
 {
   "schema": 1,
   "messageLocked": true,
-  "updatedAt": "2026-12-01T16:48:42Z",
+  "updatedAt": "2026-12-02T15:42:14Z",
   "status": "safe",
-  "message": "官方客户端 1.0.6 为强制更新；Wuwatappo Native 0.3.5 及以上已兼容 1.0.6，建议使用 0.4.2。",
-  "messageEn": "Official client 1.0.6 is a forced update; Wuwatappo Native 0.3.5 and later are compatible with 1.0.6. Version 0.4.2 is recommended.",
-  "messageJa": "公式クライアント 1.0.6 は強制アップデートです。Wuwatappo Native 0.3.5 以降は 1.0.6 に対応しています。0.4.2 を推奨します。",
+  "message": "官方客户端 1.0.6 为强制更新；Wuwatappo Native 0.3.5 及以上已兼容 1.0.6，建议使用 0.4.3。",
+  "messageEn": "Official client 1.0.6 is a forced update; Wuwatappo Native 0.3.5 and later are compatible with 1.0.6. Version 0.4.3 is recommended.",
+  "messageJa": "公式クライアント 1.0.6 は強制アップデートです。Wuwatappo Native 0.3.5 以降は 1.0.6 に対応しています。0.4.3 を推奨します。",
   "native": {
-    "latest": "0.4.2",
+    "latest": "0.4.3",
     "minSafe": "0.3.5"
   },
   "official": {
