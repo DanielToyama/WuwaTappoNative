@@ -6085,7 +6085,7 @@
           target="_blank" rel="noreferrer" title="${esc(tr('settings.serverchan.help', '查看 AI 提示词与接入说明'))}">?</a>
       </div>
       <div class="serverchan-scroll">
-        <div class="about-note"><p>${tr('settings.serverchan.modalHint', '启动时发送 start（让云挂机下线），退出时发送 exit（让云挂机接管）。支持 ServerChan、TappoHang 个人 Webhook 或你自己的本地服务。')}</p></div>
+        <div class="about-note"><p>${tr('settings.serverchan.modalHint', '启动时发送 start（让云挂机下线），退出时发送 exit（让云挂机接管），开箱时发送 chest（上报物品与稀有度）。支持 ServerChan、TappoHang 个人 Webhook 或你自己的本地服务。')}</p></div>
         <div class="sc-field">
           <div class="setting-title">${tr('settings.serverchan.url', 'Webhook 地址')}</div>
           <div class="setting-sub">${hasUrl ? tr('settings.serverchan.urlSaved', '已保存；留空保持不变') : tr('settings.serverchan.urlEmpty', '请填写 http:// 或 https:// 地址')}</div>
@@ -6106,6 +6106,10 @@
         <div class="sc-field sc-field-row">
           <div><div class="setting-title">${tr('settings.serverchan.onExit', '退出时推送 (exit)')}</div><div class="setting-sub">${tr('settings.serverchan.onExitSub', '通知云挂机恢复；重启/更新时跳过')}</div></div>
           <div class="switch ${sc.notifyOnExit !== false ? 'on' : ''}" id="scNotifyExit"></div>
+        </div>
+        <div class="sc-field sc-field-row">
+          <div><div class="setting-title">${tr('settings.serverchan.onChest', '开箱时推送 (chest)')}</div><div class="setting-sub">${tr('settings.serverchan.onChestSub', '上报物品与稀有度；直连 ServerChan 时仅推送稀有及以上')}</div></div>
+          <div class="switch ${sc.notifyOnChest !== false ? 'on' : ''}" id="scNotifyChest"></div>
         </div>
         <div class="sc-field">
           <div class="setting-title">${tr('settings.serverchan.scope', '生效区服')}</div>
@@ -6133,7 +6137,7 @@
           ? tr('settings.serverchan.show', '显示') : tr('settings.serverchan.hide', '隐藏');
       };
       host.querySelector('#scCancel').onclick = closeModal;
-      for (const id of ['scEnabled', 'scNotifyStart', 'scNotifyExit']) {
+      for (const id of ['scEnabled', 'scNotifyStart', 'scNotifyExit', 'scNotifyChest']) {
         host.querySelector('#' + id)?.addEventListener('click', e => e.currentTarget.classList.toggle('on'));
       }
       host.querySelector('#scSave').onclick = () => saveServerChan(host, false);
@@ -6159,6 +6163,7 @@
     const enabled = host.querySelector('#scEnabled')?.classList.contains('on');
     const start = host.querySelector('#scNotifyStart')?.classList.contains('on');
     const exit = host.querySelector('#scNotifyExit')?.classList.contains('on');
+    const chest = host.querySelector('#scNotifyChest')?.classList.contains('on');
     const regionScope = host.querySelector('#scRegion')?.value || 'all';
     const url = host.querySelector('#scUrl')?.value.trim() || '';
     const save = host.querySelector('#scSave');
@@ -6166,7 +6171,7 @@
     save.disabled = true; saveTest.disabled = true;
     try {
       state.boot.serverchan = await tryCall('serverchan.save', {
-        url, enabled, notifyOnStart: start, notifyOnExit: exit, regionScope,
+        url, enabled, notifyOnStart: start, notifyOnExit: exit, notifyOnChest: chest, regionScope,
       });
       if (testAfter) {
         const result = await tryCall('serverchan.test');
@@ -6857,6 +6862,13 @@
             </div>
           </div>
           <div class="setting-item">
+            <div><div class="setting-title">${tr('settings.window.gridSpacing.title', '网格间距')}</div><div class="setting-sub">${tr('settings.window.gridSpacing.sub', '调整每个桌宠占位框之间的空隙，0 表示紧贴；默认 8')}</div></div>
+            <div class="setting-content">
+              <input type="range" min="0" max="48" step="1" value="${Math.max(0, Math.min(48, Number(s.gridSpacing ?? 8)))}" id="setGridSpacing" style="width:180px" />
+              <span id="gridSpacingVal">${Math.max(0, Math.min(48, Number(s.gridSpacing ?? 8)))}px</span>
+            </div>
+          </div>
+          <div class="setting-item">
             <div><div class="setting-title">${tr('settings.window.allowOverlap.title', '允许角色重叠')}</div><div class="setting-sub">${tr('settings.window.allowOverlap.sub', '默认开启；关闭后检测到重叠的联机桌宠和自定义伙伴会自动挪到旁边')}</div></div>
             <div class="switch ${s.allowOverlap !== false ? 'on' : ''}" data-switch="allowOverlap"></div>
           </div>
@@ -7291,7 +7303,7 @@
             </div>
           </div>
           <div class="setting-item">
-            <div><div class="setting-title">${tr('settings.serverchan.title', 'ServerChan推送')}</div><div class="setting-sub">${tr('settings.serverchan.sub', '启动/退出时向你的 Webhook 发送 start/exit；支持 ServerChan、TappoHang 个人链接或本地服务')}</div></div>
+            <div><div class="setting-title">${tr('settings.serverchan.title', 'ServerChan推送')}</div><div class="setting-sub">${tr('settings.serverchan.sub', '向你的 Webhook 发送 start/exit/chest；支持 ServerChan、TappoHang 个人链接或本地服务')}</div></div>
             <div class="setting-content" style="flex-wrap:wrap;justify-content:flex-end">
               <span class="muted" style="font-size:12px">${sc.enabled
                 ? (sc.hasUrl ? `${tr('settings.serverchan.stateOn', '已启用')} · ${esc(sc.maskedUrl || '')}` : tr('settings.serverchan.stateNoUrl', '已启用但未配置地址'))
@@ -8223,6 +8235,14 @@
     hp?.addEventListener('change', async () => {
       try { await tryCall('settings.set', { hoverFadeOpacity: Number(hp.value) / 100 }); await syncBoot(); } catch { }
     });
+    const gsp = document.getElementById('setGridSpacing');
+    gsp?.addEventListener('input', () => {
+      const label = document.getElementById('gridSpacingVal');
+      if (label) label.textContent = gsp.value + 'px';
+    });
+    gsp?.addEventListener('change', async () => {
+      try { await tryCall('settings.set', { gridSpacing: Number(gsp.value) }); await syncBoot(); } catch { }
+    });
     const gmo = document.getElementById('setGameModeOpacity');
     gmo?.addEventListener('input', () => {
       const label = document.getElementById('gameModeOpacityVal');
@@ -8910,6 +8930,7 @@
         allowOverlap: true,
         alignPetsToGrid: false,
         gridAlignRight: true,
+        gridSpacing: 8,
         catLayout: 'vertical',
         captureMode: false,
         captureColor: '#00FF00',

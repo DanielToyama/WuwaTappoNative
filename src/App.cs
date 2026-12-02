@@ -935,6 +935,8 @@ public sealed class App : ApplicationContext
             _ = RefreshAfterChestAsync(session);
             long id = ApiClient.ReadLong(resp?["asset_id"]);
             string type = ApiClient.ReadString(resp?["asset_type"]);
+            string chestRarity = "";
+            string chestItemName = "";
             Log.Write("开宝箱成功 " + place + " asset=" + id + " type=" + type + " consume=" + consume);
             if (id > 0)
             {
@@ -942,15 +944,23 @@ public sealed class App : ApplicationContext
                 RecentChestStore.Add(id, (Cfg.ServerRegion == "global" ? "global" : "cn") + ":" + (Auth.Cuid ?? ""));
                 if (string.IsNullOrEmpty(type)) type = GuessAssetType(id);
                 // 排行榜欧气账本只记录真正的开箱；同意/暂停状态由服务内部判断。
-                string chestRarity = ApiClient.ReadString(resp?["rarity"]);
+                chestRarity = ApiClient.ReadString(resp?["rarity"]);
                 if (string.IsNullOrEmpty(chestRarity))
                     chestRarity = ApiClient.ReadString(resp?["data"]?["rarity"]);
                 if (string.IsNullOrEmpty(chestRarity)
                     && Catalog.Rarities.TryGetValue(id, out string catalogRarity))
                     chestRarity = catalogRarity;
-                Leaderboard.RecordChest(
+                chestItemName = ResolveCatalogName(type, id);
+                if (string.IsNullOrEmpty(chestItemName)) chestItemName = ApiClient.ReadString(resp?["asset_name"]);
+                if (string.IsNullOrEmpty(chestItemName)) chestItemName = ApiClient.ReadString(resp?["data"]?["asset_name"]);
+                if (string.IsNullOrEmpty(chestItemName)) chestItemName = ApiClient.ReadString(resp?["name"]);
+                if (string.IsNullOrEmpty(chestItemName)) chestItemName = "#" + id;
+                // 账本 ID 与 Webhook 事件 ID 一致，方便服务端去重。
+                string eventId = Leaderboard.RecordChest(
                     place == "right" ? "chest_right" : "chest_left",
                     id, type, chestRarity, consume, Auth.ServerNowMs);
+                _ = ServerChan.NotifyChestAsync(
+                    Cfg.ServerRegion, eventId, place, id, chestItemName, type, chestRarity);
                 Pet.BeginInvoke(new Action(() => Pet.ShowPrize(type, id)));
             }
             Panel?.Push("chest", resp);
@@ -963,16 +973,9 @@ public sealed class App : ApplicationContext
                 {
                     // 通知过滤同时看稀有度和该稀有度的物品分类；主开关仍由 NotifyChestClaimed 控制。
                     // 不匹配时完全不提示（包括面板 toast），避免普通/优良材料刷屏。
-                    string rarity = ApiClient.ReadString(resp?["rarity"]);
-                    if (string.IsNullOrEmpty(rarity)) rarity = ApiClient.ReadString(resp?["data"]?["rarity"]);
-                    if (string.IsNullOrEmpty(rarity))
-                        rarity = Catalog.Rarities.TryGetValue(id, out var catalogRarity) ? catalogRarity : "";
+                    string rarity = chestRarity;
                     string itemType = string.IsNullOrEmpty(type) ? GuessAssetType(id) : type;
-                    string itemName = ResolveCatalogName(itemType, id);
-                    if (string.IsNullOrEmpty(itemName)) itemName = ApiClient.ReadString(resp?["asset_name"]);
-                    if (string.IsNullOrEmpty(itemName)) itemName = ApiClient.ReadString(resp?["data"]?["asset_name"]);
-                    if (string.IsNullOrEmpty(itemName)) itemName = ApiClient.ReadString(resp?["name"]);
-                    if (string.IsNullOrEmpty(itemName)) itemName = "#" + id;
+                    string itemName = chestItemName;
                     string sideLabel = place == "left"
                         ? Localization.T("app.chest.leftSide", "左侧")
                         : Localization.T("app.chest.rightSide", "右侧");

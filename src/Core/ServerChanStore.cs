@@ -12,6 +12,7 @@ internal sealed class ServerChanState
     [JsonPropertyName("enabled")] public bool Enabled { get; set; }
     [JsonPropertyName("notifyOnStart")] public bool NotifyOnStart { get; set; } = true;
     [JsonPropertyName("notifyOnExit")] public bool NotifyOnExit { get; set; } = true;
+    [JsonPropertyName("notifyOnChest")] public bool NotifyOnChest { get; set; } = true;
     [JsonPropertyName("regionScope")] public string RegionScope { get; set; } = "all";
     [JsonPropertyName("urlProtected")] public string UrlProtected { get; set; } = "";
     [JsonPropertyName("lastStatus")] public string LastStatus { get; set; } = "";
@@ -26,6 +27,7 @@ internal sealed class ServerChanState
         Enabled = Enabled,
         NotifyOnStart = NotifyOnStart,
         NotifyOnExit = NotifyOnExit,
+        NotifyOnChest = NotifyOnChest,
         RegionScope = RegionScope,
         UrlProtected = UrlProtected,
         LastStatus = LastStatus,

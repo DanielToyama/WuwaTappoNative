@@ -27,14 +27,15 @@ internal static class AcquisitionLedgerStore
 {
     static readonly object Gate = new();
 
-    internal static void Record(
+    internal static string Record(
         LeaderboardIdentity identity, string source, long assetId, string type,
         string rarity, long clickConsume, long nowMs)
     {
-        if (identity == null || !identity.CanParticipate || assetId <= 0) return;
+        if (identity == null || !identity.CanParticipate || assetId <= 0) return "";
         long ts = nowMs > 0 ? nowMs : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var seasonDate = DateTimeOffset.FromUnixTimeMilliseconds(ts).ToLocalTime();
         string season = LeaderboardPolicy.SeasonId(seasonDate);
+        string eventId = "";
         lock (Gate)
         {
             try
@@ -56,11 +57,12 @@ internal static class AcquisitionLedgerStore
                     events = new JsonArray();
                     scope["events"] = events;
                 }
+                // 与其他客户端一致的来源可读格式：nat_<开箱时间ms>_<8位随机hex>。
+                eventId = "nat_" + ts.ToString(CultureInfo.InvariantCulture) + "_"
+                    + Guid.NewGuid().ToString("N").Substring(0, 8);
                 events.Add(new JsonObject
                 {
-                    // 与其他客户端一致的来源可读格式：nat_<开箱时间ms>_<8位随机hex>。
-                    ["id"] = "nat_" + ts.ToString(CultureInfo.InvariantCulture) + "_"
-                        + Guid.NewGuid().ToString("N").Substring(0, 8),
+                    ["id"] = eventId,
                     ["tsMs"] = ts,
                     ["season"] = season,
                     ["source"] = source ?? "",
@@ -73,8 +75,13 @@ internal static class AcquisitionLedgerStore
                 Trim(events, DateTimeOffset.Now);
                 WriteRoot(root);
             }
-            catch (Exception ex) { Log.Write("排行榜账本写入失败：" + ex.Message); }
+            catch (Exception ex)
+            {
+                eventId = "";
+                Log.Write("排行榜账本写入失败：" + ex.Message);
+            }
         }
+        return eventId;
     }
 
     /// <summary>按本地月份或“服务端赛季起点”读取事件；sinceMs 优先用于跨时区切月。</summary>

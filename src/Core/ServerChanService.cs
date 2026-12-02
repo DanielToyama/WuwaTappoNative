@@ -12,8 +12,8 @@ using WuwatappoNative.Net;
 namespace WuwatappoNative.Core;
 
 /// <summary>
-/// ServerChan / 通用 Webhook 生命周期推送。
-/// 只发送 start / exit / ping 三个事件；不读取官方 token、Cuid、设备号，也不执行外部脚本。
+/// ServerChan / 通用 Webhook 生命周期与开箱推送。
+/// 发送 start / exit / chest / ping 事件；不读取官方 token、Cuid、设备号，也不执行外部脚本。
 /// </summary>
 internal sealed class ServerChanService : IDisposable
 {
@@ -48,6 +48,7 @@ internal sealed class ServerChanService : IDisposable
             maskedUrl = MaskUrl(url),
             notifyOnStart = state.NotifyOnStart,
             notifyOnExit = state.NotifyOnExit,
+            notifyOnChest = state.NotifyOnChest,
             regionScope = state.RegionScope,
             lastStatus = state.LastStatus,
             lastDetail = state.LastDetail,
@@ -57,7 +58,7 @@ internal sealed class ServerChanService : IDisposable
         };
     }
 
-    internal object Save(string url, bool enabled, bool notifyOnStart, bool notifyOnExit, string regionScope)
+    internal object Save(string url, bool enabled, bool notifyOnStart, bool notifyOnExit, bool notifyOnChest, string regionScope)
     {
         string text = (url ?? "").Trim();
         var state = ServerChanStore.Load();
@@ -74,6 +75,7 @@ internal sealed class ServerChanService : IDisposable
         state.Enabled = enabled;
         state.NotifyOnStart = notifyOnStart;
         state.NotifyOnExit = notifyOnExit;
+        state.NotifyOnChest = notifyOnChest;
         state.RegionScope = ServerChanStore.NormalizeScope(regionScope);
         if (!ServerChanStore.Save(state))
             throw new InvalidOperationException("推送配置保存失败");
@@ -111,7 +113,7 @@ internal sealed class ServerChanService : IDisposable
     internal async Task<object> NotifyStartAsync(string region, CancellationToken cancellationToken = default)
     {
         var state = ServerChanStore.Load();
-        if (!ShouldSend(state, region, start: true, out string reason))
+        if (!ShouldSend(state, region, "start", out string reason))
             return Skipped("start", reason);
         string url = TryReadUrl(state, out string urlError);
         if (string.IsNullOrEmpty(url)) return Fail(url, "start", urlError);
@@ -136,7 +138,7 @@ internal sealed class ServerChanService : IDisposable
     internal async Task<object> NotifyExitAsync(string region, CancellationToken cancellationToken = default)
     {
         var state = ServerChanStore.Load();
-        if (!ShouldSend(state, region, start: false, out string reason))
+        if (!ShouldSend(state, region, "exit", out string reason))
             return Skipped("exit", reason);
         string url = TryReadUrl(state, out string urlError);
         if (string.IsNullOrEmpty(url)) return Fail(url, "exit", urlError);
@@ -158,6 +160,52 @@ internal sealed class ServerChanService : IDisposable
         }
     }
 
+    /// <summary>开箱推送：不占用启停锁，避免自动开箱阻塞启动/退出；直连 ServerChan 时只发稀有及以上。</summary>
+    internal async Task<object> NotifyChestAsync(
+        string region, string eventId, string place, long assetId,
+        string assetName, string assetType, string rarity,
+        CancellationToken cancellationToken = default)
+    {
+        var state = ServerChanStore.Load();
+        if (!ShouldSend(state, region, "chest", out string reason))
+            return Skipped("chest", reason);
+        string url = TryReadUrl(state, out string urlError);
+        if (string.IsNullOrEmpty(url)) return Fail(url, "chest", urlError);
+
+        string normalized = NormalizeChestRarity(rarity);
+        if (IsOfficialServerChan(url) && normalized is not ("rare" or "epic"))
+            return Skipped("chest", "rarity_filter");
+
+        string side = string.Equals(place, "right", StringComparison.OrdinalIgnoreCase) ? "右侧" : "左侧";
+        string itemName = string.IsNullOrWhiteSpace(assetName) ? "#" + assetId : assetName.Trim();
+        string label = normalized switch
+        {
+            "epic" => "史诗(金)",
+            "rare" => "稀有(紫)",
+            "uncommon" => "优良(蓝)",
+            _ => "普通(灰)",
+        };
+        string title = normalized switch
+        {
+            "epic" => "WuwaTappoNative 开箱出金！",
+            "rare" => "WuwaTappoNative 开箱出紫！",
+            _ => "WuwaTappoNative 开箱获得物品",
+        };
+        string desp = side + "宝箱获得【" + label + "】" + itemName;
+        var extra = new JsonObject
+        {
+            ["id"] = eventId ?? "",
+            ["place"] = side == "右侧" ? "right" : "left",
+            ["assetId"] = assetId,
+            ["assetName"] = assetName ?? "",
+            ["assetType"] = assetType ?? "",
+            ["rarity"] = normalized,
+        };
+        var result = await SendAsync(url, "chest", region, 0, DefaultTimeoutMs, cancellationToken, extra, title, desp);
+        RecordResult(result);
+        return result;
+    }
+
     /// <summary>启动/退出钩子用：阻塞调用线程，最多等待 timeoutMs；内部切到线程池避免 UI 上下文死锁。</summary>
     internal object NotifyExitBlocking(string region, int timeoutMs = DefaultTimeoutMs)
     {
@@ -175,11 +223,18 @@ internal sealed class ServerChanService : IDisposable
         }
     }
 
-    bool ShouldSend(ServerChanState state, string region, bool start, out string reason)
+    bool ShouldSend(ServerChanState state, string region, string evt, out string reason)
     {
         reason = "";
         if (state == null || !state.Enabled) { reason = "disabled"; return false; }
-        if (start ? !state.NotifyOnStart : !state.NotifyOnExit) { reason = "switch_off"; return false; }
+        bool enabledForEvent = evt switch
+        {
+            "start" => state.NotifyOnStart,
+            "exit" => state.NotifyOnExit,
+            "chest" => state.NotifyOnChest,
+            _ => true,
+        };
+        if (!enabledForEvent) { reason = "switch_off"; return false; }
         if (string.IsNullOrEmpty(TryReadUrl(state, out _))) { reason = "no_url"; return false; }
         string scope = ServerChanStore.NormalizeScope(state.RegionScope);
         string current = NormalizeRegion(region);
@@ -187,22 +242,25 @@ internal sealed class ServerChanService : IDisposable
         return true;
     }
 
-    async Task<object> SendAsync(string urlTemplate, string evt, string region, long tsOverride, int timeoutMs, CancellationToken cancellationToken)
+    async Task<object> SendAsync(
+        string urlTemplate, string evt, string region, long tsOverride, int timeoutMs,
+        CancellationToken cancellationToken, JsonObject extraFields = null,
+        string titleOverride = null, string despOverride = null)
     {
         long started = Stopwatch.GetTimestamp();
-        string title = evt switch
+        string title = titleOverride ?? evt switch
         {
             "start" => "WuwaTappoNative 已启动",
             "exit" => "WuwaTappoNative 已退出",
             _ => "WuwaTappoNative 推送测试",
         };
-        string desp = evt switch
+        string desp = despOverride ?? evt switch
         {
             "start" => "桌面端已启动（" + NormalizeRegion(region) + "），若配置了云挂机可自动让位。",
             "exit" => "桌面端已退出（" + NormalizeRegion(region) + "），云挂机可以恢复接管。",
             _ => "这是一条 ServerChan 推送测试。",
         };
-        string action = evt switch { "start" => "offline", "exit" => "online", _ => "ping" };
+        string action = evt switch { "start" => "offline", "exit" => "online", "chest" => "chest", _ => "ping" };
         long ts = tsOverride > 0 ? tsOverride : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
         bool get = urlTemplate.Contains("{title}", StringComparison.Ordinal)
@@ -227,6 +285,11 @@ internal sealed class ServerChanService : IDisposable
                     ["title"] = title,
                     ["desp"] = desp,
                 };
+                if (extraFields != null)
+                {
+                    foreach (var pair in extraFields)
+                        payload[pair.Key] = pair.Value?.DeepClone();
+                }
                 request.Content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json");
             }
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -380,6 +443,21 @@ internal sealed class ServerChanService : IDisposable
     {
         string value = (region ?? "").Trim().ToLowerInvariant();
         return value == "global" ? "global" : "cn";
+    }
+
+    static string NormalizeChestRarity(string rarity)
+    {
+        string value = (rarity ?? "").Trim().ToLowerInvariant();
+        return value is "epic" or "rare" or "uncommon" or "common" ? value : "";
+    }
+
+    /// <summary>直连 ServerChan 官方时避免普通物品刷屏，只推送稀有/史诗。</summary>
+    static bool IsOfficialServerChan(string urlTemplate)
+    {
+        string probe = ExpandTemplate(urlTemplate, "ping", "test", "test");
+        if (!Uri.TryCreate(probe, UriKind.Absolute, out Uri uri)) return false;
+        string host = uri.Host.ToLowerInvariant();
+        return host == "sctapi.ftqq.com" || host == "sc.ftqq.com";
     }
 
     string CurrentRegion() => NormalizeRegion(SettingsSnapshotRegion());

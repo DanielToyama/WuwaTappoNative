@@ -5,14 +5,14 @@ using System.Drawing;
 namespace WuwatappoNative.Pet;
 
 /// <summary>
-/// 桌宠网格对齐的纯几何逻辑。网格从工作区左上角开始，按桌宠可见尺寸 + 间距分格；
+/// 桌宠网格对齐的纯几何逻辑。网格从工作区角落开始，按统一占位框 + 间距分格；
 /// 主角色不参与计算。
 /// </summary>
 internal static class PetGridLogic
 {
     const double OccupiedTolerance = 0.30;
 
-    /// <summary>网格单元比桌宠可见区域略大，避免相邻格子的桌宠互相压住。</summary>
+    /// <summary>网格单元比占位框略大，避免相邻格子的桌宠互相压住。</summary>
     public static Size CellSize(Size visibleSize, int gap)
     {
         int extra = Math.Max(0, gap);

@@ -701,6 +701,7 @@ public sealed class PanelWindow : Form
             allowOverlap = _app.Cfg.AllowOverlap,
             alignPetsToGrid = _app.Cfg.AlignPetsToGrid,
             gridAlignRight = _app.Cfg.GridAlignRight,
+            gridSpacing = _app.Cfg.GridSpacing,
             catLayout = _app.Cfg.CatLayout,
             petScreen = _app.Cfg.PetScreen,
             screenSwitchMode = _app.Cfg.ScreenSwitchMode,
@@ -1610,6 +1611,7 @@ public sealed class PanelWindow : Form
                         case "allowOverlap": cfg.AllowOverlap = ApiClient.ReadBool(kv.Value); break;
                         case "alignPetsToGrid": cfg.AlignPetsToGrid = ApiClient.ReadBool(kv.Value); break;
                         case "gridAlignRight": cfg.GridAlignRight = ApiClient.ReadBool(kv.Value); break;
+                        case "gridSpacing": cfg.GridSpacing = (int)Math.Clamp(ApiClient.ReadLong(kv.Value), 0, 48); break;
                         case "remoteFollowMain": cfg.RemoteFollowMainScale = ApiClient.ReadBool(kv.Value); break;
                         case "remoteScale":
                             cfg.RemoteScale = Math.Clamp(ReadDouble(kv.Value), 0.25, 2.0);
@@ -2343,6 +2345,7 @@ public sealed class PanelWindow : Form
                     ApiClient.ReadBool(data["enabled"]),
                     ApiClient.ReadBool(data["notifyOnStart"]),
                     ApiClient.ReadBool(data["notifyOnExit"]),
+                    ApiClient.ReadBool(data["notifyOnChest"]),
                     ApiClient.ReadString(data["regionScope"]));
 
             case "serverchan.test":

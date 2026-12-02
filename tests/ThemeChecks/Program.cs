@@ -2671,7 +2671,10 @@ internal static class Program
     {
         var cell = PetGridLogic.CellSize(new Size(200, 211), 8);
         Assert(cell.Width == 208 && cell.Height == 219,
-            "Grid cells must grow with the pet's visible size plus the configured gap.");
+            "Grid cells must grow with the configured gap.");
+        var noGap = PetGridLogic.CellSize(new Size(200, 200), 0);
+        Assert(noGap.Width == 200 && noGap.Height == 200,
+            "Zero grid spacing must make adjacent cells touch the selection box exactly.");
 
         var wa = new Rectangle(0, 0, 1000, 800);
         var topLeft = PetGridLogic.SnapVisibleRect(new Rectangle(0, 0, 200, 211), wa, cell, 130);
@@ -2722,11 +2725,18 @@ internal static class Program
                web.Contains("data-switch=\"alignPetsToGrid\"", StringComparison.Ordinal) &&
                i18n.Contains("settings.window.alignGrid.title", StringComparison.Ordinal),
             "The settings page must expose the grid-alignment switch.");
+        Assert(config.Contains("GridSpacing", StringComparison.Ordinal) &&
+               pet.Contains("CatGridRect", StringComparison.Ordinal) &&
+               pet.Contains("_cfg.GridSpacing", StringComparison.Ordinal) &&
+               panel.Contains("gridSpacing", StringComparison.Ordinal) &&
+               web.Contains("setGridSpacing", StringComparison.Ordinal) &&
+               i18n.Contains("settings.window.gridSpacing.title", StringComparison.Ordinal),
+            "Grid cells must use the uniform selection-box size with a configurable spacing.");
         Assert(pet.Contains("tray.alignGrid", StringComparison.Ordinal) &&
                pet.Contains("_alignGridItem", StringComparison.Ordinal),
             "The pet/tray context menu must expose the grid-alignment toggle.");
 
-        Console.WriteLine("PASS: non-main pets snap to a top-left anchored, size-aware virtual grid.");
+        Console.WriteLine("PASS: non-main pets snap to a top-left anchored grid based on the uniform selection box.");
     }
 
     static void CheckPetScalePlacement()
@@ -3996,15 +4006,16 @@ internal static class Program
 
             var handler = new CapturingHandler();
             using var service = new ServerChanService(handler);
-            object boot = service.Save(url, true, true, true, "all");
+            object boot = service.Save(url, true, true, true, true, "all");
             string saved = File.ReadAllText(Paths.ServerChanFile);
             Assert(saved.Contains("urlProtected", StringComparison.Ordinal)
                     && !saved.Contains("KEY123", StringComparison.Ordinal),
                 "serverchan.json must not contain the plaintext webhook URL.");
             string bootJson = JsonSerializer.Serialize(boot);
             Assert(!bootJson.Contains("KEY123", StringComparison.Ordinal)
-                    && bootJson.Contains("****.send", StringComparison.Ordinal),
-                "Boot payload must expose only a masked webhook URL.");
+                    && bootJson.Contains("****.send", StringComparison.Ordinal)
+                    && bootJson.Contains("\"notifyOnChest\":true", StringComparison.Ordinal),
+                "Boot payload must expose only a masked webhook URL and the chest switch.");
 
             service.NotifyStartAsync("cn").GetAwaiter().GetResult();
             Assert(handler.Calls == 1
@@ -4020,13 +4031,47 @@ internal static class Program
                     && handler.LastBody.Contains("\"action\":\"online\"", StringComparison.Ordinal),
                 "Exit notification must POST event=exit/action=online.");
 
-            service.Save(url, true, true, true, "cn");
+            service.NotifyChestAsync("cn", "nat_test_1", "left", 12345, "测试物品", "character_skin", "epic")
+                .GetAwaiter().GetResult();
+            Assert(handler.Calls == 3
+                    && handler.LastBody.Contains("\"event\":\"chest\"", StringComparison.Ordinal)
+                    && handler.LastBody.Contains("\"action\":\"chest\"", StringComparison.Ordinal)
+                    && handler.LastBody.Contains("\"id\":\"nat_test_1\"", StringComparison.Ordinal)
+                    && handler.LastBody.Contains("\"place\":\"left\"", StringComparison.Ordinal)
+                    && handler.LastBody.Contains("\"assetId\":12345", StringComparison.Ordinal)
+                    && handler.LastBody.Contains("\"rarity\":\"epic\"", StringComparison.Ordinal)
+                    && !handler.LastBody.Contains("KEY123", StringComparison.Ordinal),
+                "Chest notification must POST event=chest with item fields and rarity.");
+
+            int callsBeforeCommon = handler.Calls;
+            service.NotifyChestAsync("cn", "nat_test_2", "right", 54321, "普通物品", "emote", "common")
+                .GetAwaiter().GetResult();
+            Assert(handler.Calls == callsBeforeCommon,
+                "Direct ServerChan must skip common chest notifications to avoid spam.");
+
+            service.Save("https://example.com/hook", true, true, true, true, "all");
+            int callsBeforeCustomChest = handler.Calls;
+            service.NotifyChestAsync("cn", "nat_test_3", "right", 54321, "普通物品", "emote", "common")
+                .GetAwaiter().GetResult();
+            Assert(handler.Calls == callsBeforeCustomChest + 1
+                    && handler.LastBody.Contains("\"event\":\"chest\"", StringComparison.Ordinal),
+                "Custom webhooks must receive every chest rarity for server-side filtering.");
+
+            service.Save("https://example.com/hook", true, true, true, false, "all");
+            int callsBeforeChestOff = handler.Calls;
+            var chestOff = service.NotifyChestAsync("cn", "nat_test_4", "left", 999, "测试", "accessory", "epic")
+                .GetAwaiter().GetResult();
+            Assert(handler.Calls == callsBeforeChestOff
+                    && JsonSerializer.Serialize(chestOff).Contains("switch_off", StringComparison.Ordinal),
+                "notifyOnChest=false must skip chest notifications.");
+
+            service.Save(url, true, true, true, true, "cn");
             int callsBeforeSkip = handler.Calls;
             var skipped = service.NotifyStartAsync("global").GetAwaiter().GetResult();
             Assert(handler.Calls == callsBeforeSkip && JsonSerializer.Serialize(skipped).Contains("region_scope"),
                 "regionScope must skip notifications for another region.");
 
-            service.Save("https://api.day.app/key/{title}", true, true, true, "all");
+            service.Save("https://api.day.app/key/{title}", true, true, true, true, "all");
             service.TestAsync().GetAwaiter().GetResult();
             Assert(handler.LastMethod == HttpMethod.Get && handler.LastUri.AbsoluteUri.Contains("key/"),
                 "URL templates containing {title} must use GET substitution.");

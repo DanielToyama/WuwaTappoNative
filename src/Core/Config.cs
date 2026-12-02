@@ -134,6 +134,8 @@ public sealed class Settings
     public bool AlignPetsToGrid { get; set; }
     /// <summary>网格横向对齐点：true = 从屏幕右侧开始，false = 从左侧开始。</summary>
     public bool GridAlignRight { get; set; } = true;
+    /// <summary>网格占位区在选中框之外额外留出的间距（逻辑像素）。</summary>
+    public int GridSpacing { get; set; } = 8;
     /// <summary>联机桌宠排列方向：horizontal = 底部横向，vertical = 右侧纵向。</summary>
     public string CatLayout { get; set; } = "horizontal";
     /// <summary>默认显示屏幕：启动/重置位置/区服切换时使用；F8 本身从桌宠当前实际屏幕开始。</summary>
@@ -386,6 +388,7 @@ public static class ConfigStore
                     cfg.RemoteScale = Math.Clamp(cfg.RemoteScale, 0.25, 2.0);
                     cfg.RemoteOpacity = Math.Clamp(cfg.RemoteOpacity, 0.2, 1.0);
                     cfg.RemoteNameScale = Math.Clamp(cfg.RemoteNameScale, 0.5, 2.0);
+                    cfg.GridSpacing = Math.Clamp(cfg.GridSpacing, 0, 48);
                     cfg.AnimationFps = Settings.NormalizeAnimationFps(cfg.AnimationFps);
                     cfg.GameModeRules = GameModeRules.Normalize(cfg.GameModeRules);
                     cfg.GameModeOpacity = Math.Clamp(cfg.GameModeOpacity, 0.2, 1.0);

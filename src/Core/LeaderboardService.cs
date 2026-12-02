@@ -427,13 +427,13 @@ internal sealed class LeaderboardService : IDisposable
         return new { ok = true };
     }
 
-    /// <summary>开箱成功后记账；未同意/暂停/无游戏角色时不写。</summary>
-    internal void RecordChest(string source, long assetId, string type, string rarity, long clickConsume, long nowMs)
+    /// <summary>开箱成功后记账；未同意/暂停/无游戏角色时不写。返回账本事件 ID（未记录时为空）。</summary>
+    internal string RecordChest(string source, long assetId, string type, string rarity, long clickConsume, long nowMs)
     {
-        if (!LeaderboardPolicy.IsAccepted(EffectiveConsent)) return;
+        if (!LeaderboardPolicy.IsAccepted(EffectiveConsent)) return "";
         var identity = Identity;
-        if (!identity.CanParticipate) return;
-        AcquisitionLedgerStore.Record(identity, source, assetId, type, rarity, clickConsume, nowMs);
+        if (!identity.CanParticipate) return "";
+        return AcquisitionLedgerStore.Record(identity, source, assetId, type, rarity, clickConsume, nowMs);
     }
 
     /// <summary>测试/诊断：构造提交 JSON，断言不包含官方 token/Cuid 等字段。</summary>

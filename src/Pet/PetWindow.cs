@@ -4193,6 +4193,15 @@ public sealed class PetWindow : Form
         return new Rectangle(cat.Left, cat.Top + head, cat.Width, catH);
     }
 
+    /// <summary>网格占位使用统一的选择框尺寸，避免不同角色/头饰的透明下沿导致格子大小不一致。</summary>
+    Rectangle CatGridRect(RemoteCatWindow cat)
+    {
+        float s = RemoteScaleFactor;
+        int head = (int)Math.Round(RemoteCatWindow.Headroom * s);
+        int side = (int)Math.Round(RemoteCatWindow.CatSize * s);
+        return new Rectangle(cat.Left, cat.Top + head, side, side);
+    }
+
     Rectangle LocalVisibleRect()
     {
         if (!Visible || _hiddenByHotkey) return Rectangle.Empty;
@@ -4248,19 +4257,20 @@ public sealed class PetWindow : Form
     void SnapPetToGrid(RemoteCatWindow cat)
     {
         if (!_cfg.AlignPetsToGrid || cat == null || cat.IsDisposed || !cat.Visible) return;
-        var visible = CatVisibleRect(cat);
-        var wa = Screen.FromRectangle(visible).WorkingArea;
+        var box = CatGridRect(cat);
+        var wa = Screen.FromRectangle(box).WorkingArea;
         float s = RemoteScaleFactor;
-        int gap = Math.Max(4, (int)Math.Round(8 * s));
+        int gap = Math.Max(0, (int)Math.Round(Math.Clamp(_cfg.GridSpacing, 0, 48) * s));
         int head = (int)Math.Round(RemoteCatWindow.Headroom * s);
-        var cell = PetGridLogic.CellSize(new Size(cat.Width, visible.Height), gap);
+        // 统一按选择框大小分格，不同角色透明下沿/头饰不会改变格子尺寸。
+        var cell = PetGridLogic.CellSize(box.Size, gap);
         var obstacles = new List<Rectangle>();
         var local = LocalVisibleRect();
         if (!local.IsEmpty) obstacles.Add(local);
         foreach (var other in AllPetWindows())
             if (!ReferenceEquals(other, cat) && other.Visible && !other.IsDisposed)
-                obstacles.Add(CatVisibleRect(other));
-        var target = PetGridLogic.SnapVisibleRect(visible, wa, cell, head, obstacles, _cfg.GridAlignRight);
+                obstacles.Add(CatGridRect(other));
+        var target = PetGridLogic.SnapVisibleRect(box, wa, cell, head, obstacles, _cfg.GridAlignRight);
         if (cat.Location != target) cat.Location = target;
     }
 
