@@ -1441,7 +1441,7 @@ public sealed class PetWindow : Form
         return _alphaBottomFraction;
     }
 
-    static double AlphaBottomFraction(Image image)
+    internal static double AlphaBottomFraction(Image image)
     {
         Bitmap bmp = image as Bitmap;
         Bitmap copy = null;
@@ -1483,11 +1483,9 @@ public sealed class PetWindow : Form
         float s = Width / (float)PetComposer.WindowW;
         int contentLeftOffset = (int)Math.Round(PetComposer.CatX * s);
         int contentRightOffset = (int)Math.Round(Math.Max(PetComposer.ToolbarX + PetComposer.ToolbarW, PetComposer.ChestRightRect.Right) * s);
-        // 底栏隐藏时窗口底部仍是透明区域，贴底必须按角色/宝箱可见内容的下沿判断。
+        // 底栏隐藏时以角色图片的实际 alpha 下沿（身体底座）为准；头饰和宝箱不参与贴底。
         int contentBottomOffset = _cfg.HideMainBar
-            ? (int)Math.Round(Math.Max(
-                PetComposer.CatY + PetComposer.CatSize * BodyVisibleBottomFraction(),
-                Math.Max(PetComposer.ChestLeftRect.Bottom, PetComposer.ChestRightRect.Bottom)) * s)
+            ? (int)Math.Round((PetComposer.CatY + PetComposer.CatSize * BodyVisibleBottomFraction()) * s)
             : Height;
         int left = target.X, top = target.Y;
 
@@ -4191,7 +4189,7 @@ public sealed class PetWindow : Form
     {
         float s = RemoteScaleFactor;
         int head = (int)Math.Round(RemoteCatWindow.Headroom * s);
-        int catH = (int)Math.Round(RemoteCatWindow.CatH * s);
+        int catH = (int)Math.Round(RemoteCatWindow.CatSize * cat.VisibleBottomFraction() * s);
         return new Rectangle(cat.Left, cat.Top + head, cat.Width, catH);
     }
 

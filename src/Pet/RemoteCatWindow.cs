@@ -28,6 +28,8 @@ public sealed class RemoteCatWindow : Form
     readonly bool _localCompanion;
 
     PetFrames _frames;
+    Image _alphaBottomImage;
+    double _alphaBottomFraction = 1;
     readonly EmoteBubbleLayer _bubbles = new(6);
     ContextMenuStrip _menu;
     ToolStripMenuItem _hideItem, _scaleMenu, _opacityMenu, _mirrorItem, _gridItem;
@@ -537,6 +539,7 @@ public sealed class RemoteCatWindow : Form
             if (_frames != null) _frames.Changed -= OnFramesChanged;
             _frames = frames;
             _frames.Changed += OnFramesChanged;
+            _alphaBottomImage = null;
         }
         // 外观与昵称都没变就不要重画：人多时每条动作包都全量重绘是最主要的开销。
         bool appearanceChanged = framesChanged || skin != _lastSkin || part != _lastPart;
@@ -914,12 +917,36 @@ public sealed class RemoteCatWindow : Form
         var wa = Screen.FromPoint(cursor).WorkingArea;
         float dpi = DeviceDpi / 96f;
         int threshold = Math.Max(8, (int)Math.Round(28 * dpi));
+        // 角色图片底部可能带透明留白，贴底按实际 alpha 下沿；有昵称底栏时还要把底栏算进去。
+        int contentBottom = (int)Math.Round((Headroom + CatSize * VisibleBottomFraction()) * _scale);
         int left = target.X, top = target.Y;
         if (Math.Abs(left - wa.Left) <= threshold) left = wa.Left;
         else if (Math.Abs(left + Width - wa.Right) <= threshold) left = wa.Right - Width;
         if (Math.Abs(top - wa.Top) <= threshold) top = wa.Top;
-        else if (Math.Abs(top + Height - wa.Bottom) <= threshold) top = wa.Bottom - Height;
+        else if (Math.Abs(top + contentBottom - wa.Bottom) <= threshold) top = wa.Bottom - contentBottom;
         return new Point(left, top);
+    }
+
+    internal double BodyVisibleBottomFraction()
+    {
+        var image = _frames?.Body1;
+        if (image == null) return 1;
+        if (ReferenceEquals(image, _alphaBottomImage)) return _alphaBottomFraction;
+        _alphaBottomFraction = PetWindow.AlphaBottomFraction(image);
+        _alphaBottomImage = image;
+        return _alphaBottomFraction;
+    }
+
+    /// <summary>角色可见下沿占 CatSize 的比例；昵称底栏显示时取角色与底栏的较大值。</summary>
+    internal double VisibleBottomFraction()
+    {
+        double fraction = BodyVisibleBottomFraction();
+        if (!_barVisible) return fraction;
+        float nameFontPx = 13.5f * (float)_remoteNameScale;
+        float pillH = Math.Max(32f, nameFontPx * 1.35f);
+        double barBottom = Headroom + 179 + pillH / 2f;
+        double barFraction = (barBottom - Headroom) / CatSize;
+        return Math.Max(fraction, barFraction);
     }
 
     protected override void OnMouseUp(MouseEventArgs e)
