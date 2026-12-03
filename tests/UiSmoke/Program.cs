@@ -1441,14 +1441,34 @@ internal static class Program
                         url: !!document.getElementById('scUrl'),
                         save: !!document.getElementById('scSave'),
                         test: !!document.getElementById('scSaveTest'),
-                        help: document.getElementById('scHelp')?.getAttribute('href') || ''
+                        help: document.getElementById('scHelp')?.getAttribute('href') || '',
+                        enabledFirst: (() => {
+                          const e = document.getElementById('scEnabled');
+                          const u = document.getElementById('scUrl');
+                          return !!(e && u && (e.compareDocumentPosition(u) & Node.DOCUMENT_POSITION_FOLLOWING));
+                        })(),
+                        configDisabled: document.getElementById('scConfig')?.classList.contains('sc-config--disabled') || false,
+                        urlDisabled: !!document.getElementById('scUrl')?.disabled
                       }))()");
                     var scModal = JsonNode.Parse(JsonSerializer.Deserialize<string>(scModalJson)!)!.AsObject();
                     if (!scModal["title"]!.GetValue<string>().Contains("ServerChan", StringComparison.Ordinal)
                         || !scModal["url"]!.GetValue<bool>() || !scModal["save"]!.GetValue<bool>()
                         || !scModal["test"]!.GetValue<bool>()
-                        || !scModal["help"]!.GetValue<string>().Contains("serverchan-push-ai-prompt.md", StringComparison.Ordinal))
+                        || !scModal["help"]!.GetValue<string>().Contains("serverchan-push-ai-prompt.md", StringComparison.Ordinal)
+                        || !scModal["enabledFirst"]!.GetValue<bool>()
+                        || !scModal["configDisabled"]!.GetValue<bool>()
+                        || !scModal["urlDisabled"]!.GetValue<bool>())
                         throw new InvalidOperationException("ServerChan settings modal did not render: " + scModalJson);
+                    await core.ExecuteScriptAsync("document.getElementById('scEnabled')?.click()");
+                    await Task.Delay(150);
+                    string scEnabledJson = await core.ExecuteScriptAsync(@"
+                      (() => JSON.stringify({
+                        configDisabled: document.getElementById('scConfig')?.classList.contains('sc-config--disabled') || false,
+                        urlDisabled: !!document.getElementById('scUrl')?.disabled
+                      }))()");
+                    var scEnabled = JsonNode.Parse(JsonSerializer.Deserialize<string>(scEnabledJson)!)!.AsObject();
+                    if (scEnabled["configDisabled"]!.GetValue<bool>() || scEnabled["urlDisabled"]!.GetValue<bool>())
+                        throw new InvalidOperationException("Enabling ServerChan must unlock the configuration fields: " + scEnabledJson);
                     await core.ExecuteScriptAsync("document.getElementById('scCancel')?.click()");
                     Console.WriteLine("PASS: ServerChan settings row opens its webhook configuration modal.");
 

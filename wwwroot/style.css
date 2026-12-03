@@ -574,6 +574,13 @@ body.panel-maximized #maxBtn .icon-restore { display: block; }
 .serverchan-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding-right: 4px; scrollbar-gutter: stable; }
 .serverchan-footer { flex: none; display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; padding-top: 12px; border-top: 1px solid var(--theme-line-soft); }
 .sc-field { display: flex; flex-direction: column; gap: 6px; }
+.sc-enable-row {
+  padding: 12px 14px; border-radius: 12px;
+  background: var(--cream-4);
+  border: 1.5px solid color-mix(in srgb, var(--theme-accent) 55%, transparent);
+}
+.sc-config { display: flex; flex-direction: column; gap: 14px; transition: opacity .15s ease, filter .15s ease; }
+.sc-config--disabled { opacity: .42; filter: grayscale(.35); pointer-events: none; user-select: none; }
 .sc-field-row { flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; }
 .sc-input-row { display: flex; gap: 8px; align-items: center; }
 .sc-input-row .input { flex: 1; min-width: 0; }

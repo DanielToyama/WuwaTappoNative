@@ -6085,40 +6085,42 @@
           target="_blank" rel="noreferrer" title="${esc(tr('settings.serverchan.help', '查看 AI 提示词与接入说明'))}">?</a>
       </div>
       <div class="serverchan-scroll">
-        <div class="about-note"><p>${tr('settings.serverchan.modalHint', '启动时发送 start（让云挂机下线），退出时发送 exit（让云挂机接管），开箱时发送 chest（上报物品与稀有度）。支持 ServerChan、TappoHang 个人 Webhook 或你自己的本地服务。')}</p></div>
-        <div class="sc-field">
-          <div class="setting-title">${tr('settings.serverchan.url', 'Webhook 地址')}</div>
-          <div class="setting-sub">${hasUrl ? tr('settings.serverchan.urlSaved', '已保存；留空保持不变') : tr('settings.serverchan.urlEmpty', '请填写 http:// 或 https:// 地址')}</div>
-          <div class="sc-input-row">
-            <input class="input" id="scUrl" type="password" autocomplete="off" spellcheck="false"
-              placeholder="${hasUrl ? esc(sc.maskedUrl || '') : 'https://sctapi.ftqq.com/xxx.send'}" />
-            <button class="btn ghost" id="scUrlToggle" type="button">${tr('settings.serverchan.show', '显示')}</button>
-          </div>
-        </div>
-        <div class="sc-field sc-field-row">
-          <div><div class="setting-title">${tr('settings.serverchan.enabled', '启用推送')}</div><div class="setting-sub">${tr('settings.serverchan.enabledSub', '关闭后不发送任何生命周期请求')}</div></div>
+        <div class="sc-field sc-field-row sc-enable-row">
+          <div><div class="setting-title">${tr('settings.serverchan.enabled', '启用推送')}</div><div class="setting-sub">${tr('settings.serverchan.enabledSub', '关闭时下方配置不可编辑，也不会发送任何推送')}</div></div>
           <div class="switch ${sc.enabled ? 'on' : ''}" id="scEnabled"></div>
         </div>
-        <div class="sc-field sc-field-row">
-          <div><div class="setting-title">${tr('settings.serverchan.onStart', '启动时推送 (start)')}</div><div class="setting-sub">${tr('settings.serverchan.onStartSub', '通知云挂机让位；官方 Socket 连接前发送')}</div></div>
-          <div class="switch ${sc.notifyOnStart !== false ? 'on' : ''}" id="scNotifyStart"></div>
-        </div>
-        <div class="sc-field sc-field-row">
-          <div><div class="setting-title">${tr('settings.serverchan.onExit', '退出时推送 (exit)')}</div><div class="setting-sub">${tr('settings.serverchan.onExitSub', '通知云挂机恢复；重启/更新时跳过')}</div></div>
-          <div class="switch ${sc.notifyOnExit !== false ? 'on' : ''}" id="scNotifyExit"></div>
-        </div>
-        <div class="sc-field sc-field-row">
-          <div><div class="setting-title">${tr('settings.serverchan.onChest', '开箱时推送 (chest)')}</div><div class="setting-sub">${tr('settings.serverchan.onChestSub', '上报物品与稀有度；直连 ServerChan 时仅推送稀有及以上')}</div></div>
-          <div class="switch ${sc.notifyOnChest !== false ? 'on' : ''}" id="scNotifyChest"></div>
-        </div>
-        <div class="sc-field">
-          <div class="setting-title">${tr('settings.serverchan.scope', '生效区服')}</div>
-          <div class="setting-sub">${tr('settings.serverchan.scopeSub', '默认全部；挂机服务通常选国服')}</div>
-          <select class="select" id="scRegion">
-            <option value="all" ${(sc.regionScope || 'all') === 'all' ? 'selected' : ''}>${tr('settings.serverchan.scopeAll', '全部')}</option>
-            <option value="cn" ${sc.regionScope === 'cn' ? 'selected' : ''}>${tr('settings.serverchan.scopeCn', '国服')}</option>
-            <option value="global" ${sc.regionScope === 'global' ? 'selected' : ''}>${tr('settings.serverchan.scopeGlobal', '国际服')}</option>
-          </select>
+        <div class="about-note"><p>${tr('settings.serverchan.modalHint', '启动时发送 start（让云挂机下线），退出时发送 exit（让云挂机接管），开箱时发送 chest（上报物品与稀有度）。支持 ServerChan、TappoHang 个人 Webhook 或你自己的本地服务。')}</p></div>
+        <div class="sc-config ${sc.enabled ? '' : 'sc-config--disabled'}" id="scConfig" aria-disabled="${sc.enabled ? 'false' : 'true'}">
+          <div class="sc-field">
+            <div class="setting-title">${tr('settings.serverchan.url', 'Webhook 地址')}</div>
+            <div class="setting-sub">${hasUrl ? tr('settings.serverchan.urlSaved', '已保存；留空保持不变') : tr('settings.serverchan.urlEmpty', '请填写 http:// 或 https:// 地址')}</div>
+            <div class="sc-input-row">
+              <input class="input" id="scUrl" type="password" autocomplete="off" spellcheck="false"
+                placeholder="${hasUrl ? esc(sc.maskedUrl || '') : 'https://sctapi.ftqq.com/xxx.send'}" />
+              <button class="btn ghost" id="scUrlToggle" type="button">${tr('settings.serverchan.show', '显示')}</button>
+            </div>
+          </div>
+          <div class="sc-field sc-field-row">
+            <div><div class="setting-title">${tr('settings.serverchan.onStart', '启动时推送 (start)')}</div><div class="setting-sub">${tr('settings.serverchan.onStartSub', '通知云挂机让位；官方 Socket 连接前发送')}</div></div>
+            <div class="switch ${sc.notifyOnStart !== false ? 'on' : ''}" id="scNotifyStart"></div>
+          </div>
+          <div class="sc-field sc-field-row">
+            <div><div class="setting-title">${tr('settings.serverchan.onExit', '退出时推送 (exit)')}</div><div class="setting-sub">${tr('settings.serverchan.onExitSub', '通知云挂机恢复；重启/更新时跳过')}</div></div>
+            <div class="switch ${sc.notifyOnExit !== false ? 'on' : ''}" id="scNotifyExit"></div>
+          </div>
+          <div class="sc-field sc-field-row">
+            <div><div class="setting-title">${tr('settings.serverchan.onChest', '开箱时推送 (chest)')}</div><div class="setting-sub">${tr('settings.serverchan.onChestSub', '上报物品与稀有度；直连 ServerChan 时仅推送稀有及以上')}</div></div>
+            <div class="switch ${sc.notifyOnChest !== false ? 'on' : ''}" id="scNotifyChest"></div>
+          </div>
+          <div class="sc-field">
+            <div class="setting-title">${tr('settings.serverchan.scope', '生效区服')}</div>
+            <div class="setting-sub">${tr('settings.serverchan.scopeSub', '默认全部；挂机服务通常选国服')}</div>
+            <select class="select" id="scRegion">
+              <option value="all" ${(sc.regionScope || 'all') === 'all' ? 'selected' : ''}>${tr('settings.serverchan.scopeAll', '全部')}</option>
+              <option value="cn" ${sc.regionScope === 'cn' ? 'selected' : ''}>${tr('settings.serverchan.scopeCn', '国服')}</option>
+              <option value="global" ${sc.regionScope === 'global' ? 'selected' : ''}>${tr('settings.serverchan.scopeGlobal', '国际服')}</option>
+            </select>
+          </div>
         </div>
         <div class="about-note about-note--warn"><p>${tr('settings.serverchan.security', 'Webhook 地址包含你的私人密钥，只保存在本机并用 Windows 凭据加密；不要发给别人或贴到公开聊天。')}</p></div>
       </div>
@@ -6137,9 +6139,25 @@
           ? tr('settings.serverchan.show', '显示') : tr('settings.serverchan.hide', '隐藏');
       };
       host.querySelector('#scCancel').onclick = closeModal;
-      for (const id of ['scEnabled', 'scNotifyStart', 'scNotifyExit', 'scNotifyChest']) {
+      const scEnabled = host.querySelector('#scEnabled');
+      const scConfig = host.querySelector('#scConfig');
+      const syncEnabled = () => {
+        const on = !!scEnabled?.classList.contains('on');
+        scConfig?.classList.toggle('sc-config--disabled', !on);
+        if (scConfig) scConfig.setAttribute('aria-disabled', on ? 'false' : 'true');
+        scConfig?.querySelectorAll('input, select, button').forEach(el => { el.disabled = !on; });
+        scConfig?.querySelectorAll('.switch').forEach(el => {
+          el.setAttribute('aria-disabled', on ? 'false' : 'true');
+        });
+      };
+      scEnabled?.addEventListener('click', () => {
+        scEnabled.classList.toggle('on');
+        syncEnabled();
+      });
+      for (const id of ['scNotifyStart', 'scNotifyExit', 'scNotifyChest']) {
         host.querySelector('#' + id)?.addEventListener('click', e => e.currentTarget.classList.toggle('on'));
       }
+      syncEnabled();
       host.querySelector('#scSave').onclick = () => saveServerChan(host, false);
       host.querySelector('#scSaveTest').onclick = () => saveServerChan(host, true);
       host.querySelector('#scClear')?.addEventListener('click', () => {
