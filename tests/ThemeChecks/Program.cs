@@ -3223,8 +3223,10 @@ internal static class Program
         });
         Assert(luck.Count == 2 && Math.Abs(luck.Sum - 31) < 0.001
                 && Math.Abs(luck.Raw - 15.5) < 0.001
-                && Math.Abs(luck.Smoothed - 91.0 / 22.0) < 0.001,
-            "Luck must be the weighted mean smoothed toward the prior with K=20.");
+                && Math.Abs(luck.Smoothed - 91.0 / 22.0) < 0.001
+                && luck.CommonCount == 1 && luck.UncommonCount == 0
+                && luck.RareCount == 0 && luck.EpicCount == 1,
+            "Luck must expose the weighted mean, smoothed value, and rarity counts.");
         Assert(Math.Abs(LeaderboardPolicy.ComputeLuckIndex(100, 123) - 46.89) < 0.05
                 && Math.Abs(LeaderboardPolicy.ComputeLuckIndex(100, 132) - 82.26) < 0.05
                 && Math.Abs(LeaderboardPolicy.ComputeLuckIndex(20, 30) - 90.51) < 0.05

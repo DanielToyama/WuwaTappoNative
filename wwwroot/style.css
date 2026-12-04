@@ -1127,6 +1127,10 @@ body.theme-has-bg .modal-actions { background-color: color-mix(in srgb, var(--cr
 .leaderboard-help-weights { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .leaderboard-weight { padding: 2px 8px; border-radius: 999px; color: #fff; font-size: 12px; font-weight: 700; }
 .leaderboard-luck-meter { margin: 2px 0 4px; }
+.leaderboard-luck-edge-row {
+  display: flex; justify-content: space-between;
+  font-size: 9px; line-height: 1; color: var(--ink-dim); margin-bottom: 2px;
+}
 .leaderboard-luck-track { position: relative; display: flex; gap: 3px; height: 14px; margin-top: 24px; }
 .leaderboard-luck-block { flex: 1; border-radius: 3px; }
 .leaderboard-luck-block:nth-child(1) { background: #5c7fb5; }
@@ -1139,18 +1143,37 @@ body.theme-has-bg .modal-actions { background-color: color-mix(in srgb, var(--cr
 .leaderboard-luck-block:nth-child(8) { background: #c94f6d; }
 .leaderboard-luck-marker {
   position: absolute; top: -22px; bottom: -2px; width: 2px; z-index: 2;
-  background: var(--ink-strong); transform: translateX(-50%); pointer-events: none;
+  background: #111; transform: translateX(-50%); pointer-events: none;
 }
-.leaderboard-luck-marker::after {
-  content: ''; position: absolute; left: 50%; bottom: -5px; transform: translateX(-50%);
-  border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 6px solid var(--ink-strong);
-}
+.leaderboard-luck-marker::after { display: none; }
 .leaderboard-luck-you {
   position: absolute; left: 50%; top: -2px; transform: translateX(-50%);
   padding: 0 5px; border-radius: 999px; background: var(--ink-strong); color: #fff;
   font-size: 10px; line-height: 16px; font-weight: 800; white-space: nowrap;
 }
 .leaderboard-luck-axis { display: flex; justify-content: space-between; margin-top: 5px; font-size: 10px; color: var(--ink-dim); }
+/* 金紫蓝绿掉落比例：摘要大条 + 榜单迷你条。 */
+.leaderboard-rarity { flex: 0 1 128px; min-width: 96px; display: flex; flex-direction: column; gap: 3px; }
+.leaderboard-rarity-bar {
+  display: flex; width: 100%; height: 8px; border-radius: 999px; overflow: hidden;
+  background: var(--cream-3); box-shadow: inset 0 0 0 1px var(--theme-line-soft);
+}
+.leaderboard-rarity--mini { flex: 0 1 116px; min-width: 90px; gap: 2px; }
+.leaderboard-rarity--mini .leaderboard-rarity-bar { height: 5px; }
+.lb-rarity-seg { display: block; height: 100%; min-width: 2px; }
+.lb-rarity-epic { background: #e0a13c; }
+.lb-rarity-rare { background: #9669c8; }
+.lb-rarity-uncommon { background: #6096d2; }
+.lb-rarity-common { background: #6eaa78; }
+.leaderboard-rarity-legend {
+  display: flex; flex-wrap: wrap; gap: 3px 7px;
+  font-size: 9px; line-height: 1.35; color: var(--ink-dim);
+  white-space: normal; overflow: visible;
+}
+.leaderboard-summary .leaderboard-rarity { flex: none; width: 100%; }
+.leaderboard-summary .leaderboard-rarity-legend { font-size: 10px; gap: 4px 10px; }
+.lb-rarity-key { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
+.lb-rarity-dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; flex: none; }
 .leaderboard-list { display: flex; flex-direction: column; gap: 6px; min-height: 0; overflow-y: auto; padding-right: 2px; }
 .leaderboard-row {
   display: flex; align-items: center; gap: 10px; padding: 8px 10px;
@@ -1170,9 +1193,16 @@ body.theme-has-bg .modal-actions { background-color: color-mix(in srgb, var(--cr
 }
 .leaderboard-rank { width: 42px; flex: none; font-size: 13px; font-weight: 800; color: var(--theme-accent-strong); }
 .leaderboard-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; color: var(--ink-strong); }
+.leaderboard-name-line { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.leaderboard-row--luck { align-items: flex-start; }
+.leaderboard-row--luck .leaderboard-name {
+  display: flex; flex-direction: column; gap: 3px;
+  white-space: normal; overflow: visible; text-overflow: clip;
+}
+.leaderboard-row--luck .leaderboard-rarity { flex: none; width: min(220px, 100%); }
 .leaderboard-uid { margin-left: 6px; font-size: 11px; font-weight: 500; color: var(--ink-dim); }
-.leaderboard-metric { text-align: right; font-size: 14px; font-weight: 800; color: var(--ink-strong); white-space: nowrap; }
-.leaderboard-sub { display: block; margin-top: 1px; font-size: 11px; font-weight: 500; color: var(--ink-dim); }
+.leaderboard-metric { flex: none; width: 124px; text-align: right; font-size: 14px; font-weight: 800; color: var(--ink-strong); white-space: normal; }
+.leaderboard-sub { display: block; margin-top: 1px; font-size: 11px; font-weight: 500; color: var(--ink-dim); white-space: normal; }
 .leaderboard-summary {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px;
   padding: 10px 14px; border: 1px solid color-mix(in srgb, var(--theme-accent) 28%, var(--border));
@@ -1180,10 +1210,28 @@ body.theme-has-bg .modal-actions { background-color: color-mix(in srgb, var(--cr
   box-shadow: 0 4px 14px rgba(40, 26, 18, .10);
 }
 .leaderboard-summary-item { min-width: 0; }
-.leaderboard-summary-luck { border-left: 1px solid color-mix(in srgb, var(--theme-accent) 24%, var(--border)); padding-left: 14px; }
+.leaderboard-summary-luck {
+  border-left: 1px solid color-mix(in srgb, var(--theme-accent) 24%, var(--border));
+  padding-left: 14px;
+  display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 16px;
+}
+.leaderboard-summary-luck > .leaderboard-summary-label { flex: 0 0 100%; }
+.leaderboard-luck-main { flex: 1 1 150px; min-width: 0; }
+.leaderboard-luck-side { flex: 1 1 170px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.leaderboard-luck-side .leaderboard-rarity { width: 100%; }
+.leaderboard-summary-luck .leaderboard-luck-meter { margin: 0; }
+.leaderboard-summary-luck .leaderboard-luck-track { height: 8px; margin-top: 0; }
+.leaderboard-summary-luck .leaderboard-luck-you { display: none; }
+.leaderboard-summary-luck .leaderboard-luck-marker { top: -2px; }
+.leaderboard-summary-luck .leaderboard-luck-axis { display: none; }
 .leaderboard-summary-label { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 800; color: var(--ink); }
 .leaderboard-summary-value { margin-top: 2px; font-size: 24px; font-weight: 900; line-height: 1.2; color: var(--ink-strong); }
 .leaderboard-summary-unit { margin-left: 3px; font-size: 12px; font-weight: 700; color: var(--ink); }
+.leaderboard-luck-tier {
+  display: inline-flex; align-items: center; margin-left: 8px; padding: 1px 9px;
+  border-radius: 999px; background: var(--theme-accent-soft); color: var(--ink-strong);
+  font-size: 11px; font-weight: 800; line-height: 18px; vertical-align: middle;
+}
 .leaderboard-summary-sub { margin-top: 2px; font-size: 11px; line-height: 1.5; color: var(--ink); opacity: .82; }
 .leaderboard-rankbar {
   position: sticky; bottom: 0; z-index: 6; flex: none;

@@ -110,6 +110,7 @@ internal static class LeaderboardPolicy
     {
         int count = 0;
         double sum = 0;
+        int common = 0, uncommon = 0, rare = 0, epic = 0;
         if (events != null)
         {
             foreach (var item in events)
@@ -117,12 +118,21 @@ internal static class LeaderboardPolicy
                 if (item == null) continue;
                 count++;
                 sum += WeightOf(item.Rarity);
+                switch (NormalizeRarity(item.Rarity))
+                {
+                    case "epic": epic++; break;
+                    case "rare": rare++; break;
+                    case "uncommon": uncommon++; break;
+                    default: common++; break;
+                }
             }
         }
         double raw = count > 0 ? sum / count : 0;
         double prior = priorMean > 0 ? priorMean : DefaultPriorMean;
         double smoothed = (sum + prior * PriorK) / (count + PriorK);
-        return new LuckStats(count, sum, raw, smoothed, ComputeLuckIndex(count, sum));
+        return new LuckStats(
+            count, sum, raw, smoothed, ComputeLuckIndex(count, sum),
+            common, uncommon, rare, epic);
     }
 
     internal static string NormalizeDisplayName(string name)
@@ -134,4 +144,6 @@ internal static class LeaderboardPolicy
     }
 }
 
-internal readonly record struct LuckStats(int Count, double Sum, double Raw, double Smoothed, double Index);
+internal readonly record struct LuckStats(
+    int Count, double Sum, double Raw, double Smoothed, double Index,
+    int CommonCount, int UncommonCount, int RareCount, int EpicCount);

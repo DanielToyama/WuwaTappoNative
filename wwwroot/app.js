@@ -6283,6 +6283,40 @@
     renderLeaderboardPage(state.leaderboard);
   }
 
+  /** 读取服务端/本地传入的金紫蓝绿数量；旧服务端没有该字段时返回 null。 */
+  function rarityCountsOf(obj) {
+    const c = obj?.rarityCounts || obj?.counts;
+    if (!c) return null;
+    const common = Math.max(0, Number(c.common) || 0);
+    const uncommon = Math.max(0, Number(c.uncommon) || 0);
+    const rare = Math.max(0, Number(c.rare) || 0);
+    const epic = Math.max(0, Number(c.epic) || 0);
+    const total = common + uncommon + rare + epic;
+    return total > 0 ? { common, uncommon, rare, epic, total } : null;
+  }
+
+  /** 金紫蓝绿堆叠条 + 数量图例；用于欧气摘要和榜单行。 */
+  function rarityBarHtml(counts, mini = false) {
+    if (!counts || !counts.total) return '';
+    const parts = [
+      ['epic', '金'],
+      ['rare', '紫'],
+      ['uncommon', '蓝'],
+      ['common', '绿'],
+    ];
+    const segments = parts.map(([key]) => {
+      const n = counts[key];
+      return n > 0 ? `<span class="lb-rarity-seg lb-rarity-${key}" style="flex:${n} 1 0"></span>` : '';
+    }).join('');
+    const legend = parts.map(([key, label]) =>
+      `<span class="lb-rarity-key"><i class="lb-rarity-dot lb-rarity-${key}"></i>${label}${counts[key]}</span>`).join('');
+    const title = parts.map(([key, label]) => `${label} ${counts[key]}`).join(' · ');
+    return `<span class="leaderboard-rarity${mini ? ' leaderboard-rarity--mini' : ''}" title="${esc(title)}">
+      <span class="leaderboard-rarity-bar">${segments}</span>
+      <span class="leaderboard-rarity-legend">${legend}</span>
+    </span>`;
+  }
+
   function renderLeaderboardPage(status) {
     const lb = status || {};
     const local = lb.local || {};
@@ -6294,19 +6328,46 @@
     const percent = Number(collection.percent || 0);
     // 本月欧气以服务端返回的本人数据为准；服务端未返回时才退回本地估算。
     const boardSelf = board?.self || (Array.isArray(board?.entries) ? board.entries.find(entry => entry.isSelf) : null);
-    const chestCount = Number(boardSelf?.chestCount ?? luck.chestCount ?? 0);
+    // 切到收集榜时 luck board 会被替换；单独缓存服务端上次返回的欧气本人数据，避免摘要回退到本地。
+    const luckCacheKey = `${lb.region || ''}|${lb.maskedUid || ''}`;
+    if (isLuck && boardSelf) {
+      state.leaderboardLuckCache = { key: luckCacheKey, self: boardSelf };
+    }
+    const cachedLuck = state.leaderboardLuckCache;
+    const cachedLuckUsable = !!cachedLuck && cachedLuck.key === luckCacheKey
+      && lb.configured && !lb.paused;
+    const luckSelf = isLuck ? boardSelf : (cachedLuckUsable ? cachedLuck.self : null);
+    const localRarity = rarityCountsOf(luck);
+    const displayRarity = rarityCountsOf(luckSelf) || localRarity;
+    const chestCount = Number(luckSelf?.chestCount ?? luck.chestCount ?? 0);
     const target = Number(luck.sampleTarget || 20);
-    const luckIndex = Number(boardSelf?.luckIndex ?? luck.index ?? luck.score ?? 0);
-    const luckRaw = Number(boardSelf?.rawAverage ?? luck.raw ?? 0);
+    const luckIndex = Number(luckSelf?.luckIndex ?? luck.index ?? luck.score ?? 0);
+    const luckRaw = Number(luckSelf?.rawAverage ?? luck.raw ?? 0);
     const hasLuck = chestCount > 0;
-    const enough = boardSelf
-      ? (boardSelf.rankable !== false && chestCount >= target)
+    const enough = luckSelf
+      ? (luckSelf.rankable !== false && chestCount >= target)
       : !!luck.enough;
+    const luckBeatOf = value => Math.round(Math.max(0, Math.min(100, Number(value) || 0)));
+    const luckTierOf = value => {
+      const v = Number(value) || 0;
+      if (v >= 95) return tr('leaderboard.luckTier.legend', '欧皇');
+      if (v >= 80) return tr('leaderboard.luckTier.great', '很欧');
+      if (v >= 60) return tr('leaderboard.luckTier.good', '小欧');
+      if (v >= 40) return tr('leaderboard.luckTier.normal', '普通');
+      if (v >= 20) return tr('leaderboard.luckTier.bad', '偏非');
+      return tr('leaderboard.luckTier.unlucky', '非酋');
+    };
+    const luckBeat = luckBeatOf(luckIndex);
+    const luckTier = luckTierOf(luckIndex);
     // 新版指数直接是 0–100；旧版服务端由 C# 反推后也会补上 index。
     const luckPct = hasLuck ? Math.max(0, Math.min(100, luckIndex)) : 0;
     const luckBlocks = Array.from({ length: 8 }, () => '<span class="leaderboard-luck-block"></span>').join('');
     const luckMeter = `<div class="leaderboard-luck-meter" role="img"
         aria-label="${esc(tr('leaderboard.luckMeterAria', '欧气刻度：从左到右表示从非酋到欧皇，标记指向你的位置'))}">
+        <div class="leaderboard-luck-edge-row">
+          <span>${tr('leaderboard.luckEdgeLow', '非')}</span>
+          <span>${tr('leaderboard.luckEdgeHigh', '欧')}</span>
+        </div>
         <div class="leaderboard-luck-track">
           ${luckBlocks}
           ${hasLuck ? `<span class="leaderboard-luck-marker" style="left:${luckPct.toFixed(1)}%">
@@ -6315,9 +6376,9 @@
           </span>` : ''}
         </div>
         <div class="leaderboard-luck-axis">
-          <span>${tr('leaderboard.luckMeterLow', '非酋')}</span>
-          <span>${tr('leaderboard.luckMeterMid', '普通')}</span>
-          <span>${tr('leaderboard.luckMeterHigh', '欧皇')}</span>
+          <span>${tr('leaderboard.luckMeterLow', '非酋')} 0</span>
+          <span>${tr('leaderboard.luckMeterMid', '普通')} 50</span>
+          <span>${tr('leaderboard.luckMeterHigh', '欧皇')} 100</span>
         </div>
       </div>`;
     const typeText = (collection.types && Object.keys(collection.types).length)
@@ -6338,6 +6399,7 @@
     const boardTotal = Number(board?.total || 0);
     const selfScore = selfEntry ? Number(selfEntry.score || 0) : (isLuck ? (hasLuck ? luckIndex : 0) : percent);
     const selfIndex = isLuck ? Number(selfEntry?.luckIndex ?? selfScore ?? 0) : 0;
+    const selfBeat = luckBeatOf(selfIndex);
     const selfCount = isLuck
       ? Number(selfEntry?.chestCount ?? chestCount)
       : Number(selfEntry?.ownedCount ?? collection.ownedCount ?? 0);
@@ -6345,7 +6407,7 @@
       ? (selfEntry || hasLuck ? Math.round(selfIndex) + tr('leaderboard.pointsShort', '分') : '—')
       : selfScore.toFixed(1) + '%';
     const selfSub = isLuck
-      ? tr('leaderboard.sampleShort', '样本 {n} 箱', { n: selfCount })
+      ? tr('leaderboard.luckSampleBeat', '样本 {n} 箱 · 超过 {p}%', { n: selfCount, p: selfBeat })
       : tr('leaderboard.ownedShort', '拥有 {n}', { n: selfCount });
     const rankbar = `<div class="leaderboard-rankbar">
       <div class="leaderboard-row self leaderboard-rankbar-row">
@@ -6360,30 +6422,27 @@
     } else if (!board || !Array.isArray(board.entries) || !board.entries.length) {
       rows = `<div class="empty-state">${tr('leaderboard.empty', '暂无榜单数据')}</div>`;
     } else {
-      rows = board.entries.map((entry, index) => {
+      rows = board.entries.filter(entry => !entry.isSelf).map((entry, index) => {
         const rank = Number(entry.rank || index + 1);
         const score = Number(entry.score || 0);
         const luckIndex = Number(entry.luckIndex ?? score ?? 0);
+        const beat = luckBeatOf(luckIndex);
         const metric = isLuck
           ? `${Math.round(luckIndex)}${tr('leaderboard.pointsShort', '分')}`
           : `${score.toFixed(1)}%`;
         const sub = isLuck
-          ? tr('leaderboard.sampleShort', '样本 {n} 箱', { n: Number(entry.chestCount || entry.sample || 0) })
+          ? tr('leaderboard.luckSampleBeat', '样本 {n} 箱 · 超过 {p}%', { n: Number(entry.chestCount || entry.sample || 0), p: beat })
           : tr('leaderboard.ownedShort', '拥有 {n}', { n: Number(entry.ownedCount || 0) });
-        return `<div class="leaderboard-row ${entry.isSelf ? 'self' : ''}">
+        const rarity = rarityCountsOf(entry);
+        return `<div class="leaderboard-row${isLuck ? ' leaderboard-row--luck' : ''}">
           <span class="leaderboard-rank">#${rank}</span>
-          <span class="leaderboard-name">${entry.isSelf ? `<span class="leaderboard-self-tag">${tr('leaderboard.you', '你')}</span>` : ''}${esc(entry.nickname || entry.name || tr('common.defaultNickname', '漂泊者'))}
-            <span class="leaderboard-uid">${esc(entry.maskedUid || '')}</span></span>
+          <span class="leaderboard-name"><span class="leaderboard-name-line">${esc(entry.nickname || entry.name || tr('common.defaultNickname', '漂泊者'))}
+            <span class="leaderboard-uid">${esc(entry.maskedUid || '')}</span></span>${rarity ? rarityBarHtml(rarity, true) : ''}</span>
           <span class="leaderboard-metric">${metric}<span class="leaderboard-sub">${sub}</span></span>
         </div>`;
       }).join('');
-      if (board.self && !board.entries.some(entry => entry.isSelf)) {
-        const self = board.self;
-        rows += `<div class="leaderboard-row self">
-          <span class="leaderboard-rank">#${Number(self.rank || 0)}</span>
-          <span class="leaderboard-name"><span class="leaderboard-self-tag">${tr('leaderboard.you', '你')}</span>${esc(self.nickname || lb.nickname || '')}<span class="leaderboard-uid">${esc(self.maskedUid || lb.maskedUid || '')}</span></span>
-          <span class="leaderboard-metric">${isLuck ? Math.round(Number(self.luckIndex ?? self.score ?? 0)) + tr('leaderboard.pointsShort', '分') : Number(self.score || 0).toFixed(1) + '%'}</span>
-        </div>`;
+      if (!rows) {
+        rows = `<div class="empty-state">${tr('leaderboard.noOthers', '暂无其他玩家上榜')}</div>`;
       }
     }
     const updated = board?.updatedAt
@@ -6425,15 +6484,22 @@
               aria-label="${esc(tr('leaderboard.luckHelpAria', '查看欧气值说明'))}"
               title="${esc(tr('leaderboard.luckHelpAria', '查看欧气值说明'))}">?</button>
           </div>
-          <div class="leaderboard-summary-value">${hasLuck ? Math.round(luckIndex) : '—'}${hasLuck
-            ? `<span class="leaderboard-summary-unit">/100</span>` : ''}</div>
-          <div class="setting-sub leaderboard-summary-sub">${tr('leaderboard.luckScale', '欧气指数：50 = 平均，80+ = 前 20%（以服务端为准）')}</div>
-          ${luckMeter}
-          ${hasLuck && luckRaw > 0 ? `<div class="setting-sub leaderboard-summary-sub">${tr('leaderboard.luckRaw', '原始平均 {raw}/箱 · 样本 {n} 箱', { raw: luckRaw.toFixed(2), n: chestCount })}</div>` : ''}
-          <div class="setting-sub leaderboard-summary-sub">${hasLuck ? (enough
-            ? tr('leaderboard.luckEnough', '样本 {n} 箱，已参与本月排名', { n: chestCount })
-            : tr('leaderboard.luckNeed', '样本 {n}/{target} 箱，样本不足暂不上榜', { n: chestCount, target }))
-            : tr('leaderboard.luckNoChests', '本月还没有开箱记录；开箱后这里会显示你的位置。')}</div>
+          <div class="leaderboard-luck-main">
+            <div class="leaderboard-summary-value">${hasLuck ? Math.round(luckIndex) : '—'}${hasLuck
+              ? `<span class="leaderboard-summary-unit">/100</span><span class="leaderboard-luck-tier">${esc(luckTier)}</span>` : ''}</div>
+            <div class="setting-sub leaderboard-summary-sub">${hasLuck
+              ? tr('leaderboard.luckBeat', '约超过 {n}% 的同等箱数玩家', { n: luckBeat })
+              : tr('leaderboard.luckNoChests', '本月还没有开箱记录；开箱后这里会显示你的位置。')}</div>
+          </div>
+          <div class="leaderboard-luck-side">
+            ${luckMeter}
+            ${displayRarity ? rarityBarHtml(displayRarity) : ''}
+            ${hasLuck ? `<div class="setting-sub leaderboard-summary-sub">${enough
+              ? (luckRaw > 0
+                ? tr('leaderboard.luckRaw', '原始平均 {raw}/箱 · 样本 {n} 箱', { raw: luckRaw.toFixed(2), n: chestCount })
+                : tr('leaderboard.luckEnough', '样本 {n} 箱，已参与本月排名', { n: chestCount }))
+              : tr('leaderboard.luckNeed', '样本 {n}/{target} 箱，样本不足暂不上榜', { n: chestCount, target })}</div>` : ''}
+          </div>
         </div>
       </div>
       ${riskText ? `<div class="about-note about-note--warn" style="margin:10px 0"><p>${esc(riskText)}</p></div>` : ''}
@@ -6495,14 +6561,15 @@
     modal(`<div class="about leaderboard-help-dialog">
       <div class="about-title">${tr('leaderboard.luckHelp.title', '欧气值怎么算？')}</div>
       <div class="leaderboard-help-body">
-        <p>${tr('leaderboard.luckHelp.intro', '欧气指数表示：在相同开箱数下，你比多少比例的玩家更欧，分数是 0–100。')}</p>
-        <p>${tr('leaderboard.luckHelp.meter', '彩虹条从左到右是 0–100：50 是平均水平，越往右越欧；80 约等于前 20%，90 约等于前 10%。')}</p>
+        <p>${tr('leaderboard.luckHelp.intro', '欧气指数是 0–100：50 是平均水平。指数 82 表示约超过 82% 的同等箱数玩家，也就是大约前 18%。')}</p>
+        <p>${tr('leaderboard.luckHelp.meter', '彩虹条从左到右是 0–100：非酋 0、普通 50、欧皇 100；“你”的标记就是你的位置。')}</p>
         <div class="leaderboard-help-weights">
           <span class="muted">${tr('leaderboard.luckHelp.weights', '稀有度权重')}</span>${weights}
         </div>
+        <p>${tr('leaderboard.luckHelp.tier', '等级标签：0–19 非酋、20–39 偏非、40–59 普通、60–79 小欧、80–94 很欧、95–100 欧皇。')}</p>
         <p>${tr('leaderboard.luckHelp.probability', '官方开箱概率：绿色 90%、蓝色 9.5%、紫色 0.49%、金色 0.01%。')}</p>
         <p>${tr('leaderboard.luckHelp.index', '系统按概率计算期望分数和波动，再换算成指数；箱数越多，指数越稳定。')}</p>
-        <p>${tr('leaderboard.luckHelp.example', '例如 100 箱总权重 132，指数约 82；100 箱总权重 123，指数约 47。')}</p>
+        <p>${tr('leaderboard.luckHelp.example', '例如 100 箱总权重 132，指数约 82（很欧，约前 18%）；100 箱总权重 123，指数约 47（普通）。')}</p>
         <p>${tr('leaderboard.luckHelp.smooth', '指数已经按开箱数校正，20 箱和 200 箱不会直接比较绝对分数。')}</p>
         <p>${tr('leaderboard.luckHelp.raw', '卡片上的“原始平均”是本月每箱平均权重，只用于参考，不参与排名。')}</p>
         <p>${tr('leaderboard.luckHelp.min', '本月至少开 20 箱才会进入排行榜；不足 20 箱只显示样本进度。')}</p>
@@ -9224,18 +9291,22 @@
               emote: { ownedCount: 14, totalCount: 24 },
             },
           },
-          luck: { index: 82, score: 82, raw: 1.32, chestCount: 42, sampleTarget: 20, enough: true, season: '2026-11' },
+          luck: {
+            index: 82, score: 82, raw: 1.32, chestCount: 42,
+            rarityCounts: { common: 32, uncommon: 7, rare: 2, epic: 1 },
+            sampleTarget: 20, enough: true, season: '2026-11',
+          },
         },
         board: PREVIEW === 'leaderboard-offline' ? null : {
           updatedAt: '2026-11-28 10:00',
           entries: [
-            { rank: 1, nickname: '欧皇A', maskedUid: '100****01', score: 96, luckIndex: 96, chestCount: 66 },
-            { rank: 2, nickname: '欧皇B', maskedUid: '100****02', score: 88, luckIndex: 88, chestCount: 51 },
-            { rank: 3, nickname: 'Daniel兔兔', maskedUid: '103****55', score: 82, luckIndex: 82, chestCount: 42, isSelf: true },
-            { rank: 4, nickname: '普通玩家', maskedUid: '100****04', score: 64, luckIndex: 64, chestCount: 38 },
-            { rank: 5, nickname: '<img src=x onerror=window.__lbXss=1>恶意昵称', maskedUid: '100****05', score: 45, luckIndex: 45, chestCount: 24 },
+            { rank: 1, nickname: '欧皇A', maskedUid: '100****01', score: 96, luckIndex: 96, chestCount: 66, rarityCounts: { common: 50, uncommon: 12, rare: 3, epic: 1 } },
+            { rank: 2, nickname: '欧皇B', maskedUid: '100****02', score: 88, luckIndex: 88, chestCount: 51, rarityCounts: { common: 40, uncommon: 9, rare: 2, epic: 0 } },
+            { rank: 3, nickname: 'Daniel兔兔', maskedUid: '103****55', score: 82, luckIndex: 82, chestCount: 42, rarityCounts: { common: 32, uncommon: 7, rare: 2, epic: 1 }, isSelf: true },
+            { rank: 4, nickname: '普通玩家', maskedUid: '100****04', score: 64, luckIndex: 64, chestCount: 38, rarityCounts: { common: 33, uncommon: 4, rare: 1, epic: 0 } },
+            { rank: 5, nickname: '<img src=x onerror=window.__lbXss=1>恶意昵称', maskedUid: '100****05', score: 45, luckIndex: 45, chestCount: 24, rarityCounts: { common: 22, uncommon: 2, rare: 0, epic: 0 } },
           ],
-          self: { rank: 3, nickname: 'Daniel兔兔', maskedUid: '103****55', score: 82, luckIndex: 82, rawAverage: 1.32, chestCount: 42 },
+          self: { rank: 3, nickname: 'Daniel兔兔', maskedUid: '103****55', score: 82, luckIndex: 82, rawAverage: 1.32, chestCount: 42, rarityCounts: { common: 32, uncommon: 7, rare: 2, epic: 1 } },
         },
       };
     }

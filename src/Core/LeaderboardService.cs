@@ -170,6 +170,13 @@ internal sealed class LeaderboardService : IDisposable
                         smoothed = Math.Round(luck.Smoothed, 2),
                         raw = Math.Round(luck.Raw, 2),
                         chestCount = luck.Count,
+                        rarityCounts = new
+                        {
+                            common = luck.CommonCount,
+                            uncommon = luck.UncommonCount,
+                            rare = luck.RareCount,
+                            epic = luck.EpicCount,
+                        },
                         sampleTarget = LeaderboardPolicy.MinChests,
                         enough = luck.Count >= LeaderboardPolicy.MinChests,
                         season,
