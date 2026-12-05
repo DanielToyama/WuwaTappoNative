@@ -102,6 +102,8 @@ public sealed class App : ApplicationContext
         Leaderboard = new LeaderboardService(
             Cfg, Catalog, LoadBagArrayAsync, () => Auth.TotalClickConsume);
         ServerChan = new ServerChanService();
+        // 未登录/游客时不再自动发送 start/exit/chest；登录后恢复。
+        ServerChan.AccountActive = () => Auth.IsLoggedIn;
         SystemEvents.SessionEnding += OnSessionEnding;
         _clickUserId = Auth.UserId;
         Room = new RoomManager(Auth, Cfg, () => OnlineBlockedReason);

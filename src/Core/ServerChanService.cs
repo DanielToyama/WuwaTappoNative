@@ -26,6 +26,9 @@ internal sealed class ServerChanService : IDisposable
     readonly object _stateGate = new();
     CancellationTokenSource _startCts;
 
+    /// <summary>账号是否可用；未登录（含游客）时跳过自动推送，手动测试不受影响。</summary>
+    internal Func<bool> AccountActive { get; set; }
+
     internal ServerChanService(HttpMessageHandler handler = null)
     {
         HttpMessageHandler effective = handler ?? new HttpClientHandler { UseCookies = false };
@@ -226,6 +229,8 @@ internal sealed class ServerChanService : IDisposable
     bool ShouldSend(ServerChanState state, string region, string evt, out string reason)
     {
         reason = "";
+        // 未登录（含游客）时不自动推送；手动“发送测试”不走这里。
+        if (AccountActive != null && !AccountActive()) { reason = "not_logged_in"; return false; }
         if (state == null || !state.Enabled) { reason = "disabled"; return false; }
         bool enabledForEvent = evt switch
         {

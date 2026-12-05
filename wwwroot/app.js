@@ -1743,6 +1743,8 @@
 
   function renderChrome() {
     if (guestBlockedPage(state.page)) state.page = 'atlas';
+    else if (state.page === 'leaderboard' && (!isLogged() || leaderboardDeclined()))
+      state.page = isGuest() ? 'atlas' : 'settings';
     const auth = state.boot?.auth;
     const guest = isGuest();
     // 左下角只显示昵称，不再暴露 UID；冲突/失效时统一显示未登录。
@@ -1764,7 +1766,8 @@
     document.querySelectorAll('.tab').forEach(btn => {
       const pageKey = btn.dataset.page;
       btn.classList.toggle('hidden',
-        (guest && GUEST_HIDDEN_PAGES.has(pageKey)) || (pageKey === 'leaderboard' && leaderboardDeclined()));
+        (guest && GUEST_HIDDEN_PAGES.has(pageKey)) ||
+        (pageKey === 'leaderboard' && (!isLogged() || leaderboardDeclined())));
     });
     const page = PAGES.find(p => p.key === state.page);
     document.getElementById('pageTitle').textContent = pageTitleOf(page);
@@ -1784,7 +1787,8 @@
   function navigate(key) {
     state.showGuestLogin = false;
     if (guestBlockedPage(key)) key = 'atlas';
-    if (key === 'leaderboard' && leaderboardDeclined()) key = 'settings';
+    if (key === 'leaderboard' && (!isLogged() || leaderboardDeclined()))
+      key = isGuest() ? 'atlas' : 'settings';
     state.page = key;
     resetDocumentScroll();
     renderChrome();
@@ -1799,7 +1803,8 @@
     }
     if (isLogged()) state.showGuestLogin = false;
     if (guestBlockedPage(state.page)) state.page = 'atlas';
-    if (state.page === 'leaderboard' && leaderboardDeclined()) state.page = 'settings';
+    if (state.page === 'leaderboard' && (!isLogged() || leaderboardDeclined()))
+      state.page = isGuest() ? 'atlas' : 'settings';
     const host = document.getElementById('pageHost');
     if (!isLogged() && state.showGuestLogin) {
       host.innerHTML = renderLogin();
@@ -6102,6 +6107,7 @@
   /* ---------------- 社区排行榜 ---------------- */
 
   function maybeShowLeaderboardConsent(force = false) {
+    if (!isLogged()) return;
     const lb = state.boot?.leaderboard;
     if (!lb || state.leaderboardConsentOpen) return;
     if (!force && (lb.consent === 'accepted:1' || lb.consent === 'declined')) return;
@@ -7494,6 +7500,7 @@
               <div class="setting-sub" style="margin-top:0">${tr('settings.other.rules.hint', '可填写任务管理器中的进程名，带不带 .exe 均可；匹配不区分大小写。')}</div>
             </div>
           </div>
+          ${isLogged() ? `
           <div class="setting-item">
             <div><div class="setting-title">${tr('settings.leaderboard.title', '社区排行榜')}</div><div class="setting-sub">${tr('settings.leaderboard.sub', '数据来自社区第三方收集，不代表库洛官方数据；可随时暂停或退出')}${lb.consent === 'accepted:1' && !lb.canParticipate ? tr('settings.leaderboard.noRole', '；当前账号未绑定游戏角色，暂不能参与') : ''}</div></div>
             <div class="setting-content">
@@ -7521,7 +7528,15 @@
               <button class="btn ghost" id="serverChanConfigBtn">${tr('settings.serverchan.config', '配置')}</button>
               <button class="btn ghost" id="serverChanTestBtn" ${sc.hasUrl ? '' : 'disabled'}>${tr('settings.serverchan.test', '发送测试')}</button>
             </div>
+          </div>` : `
+          <div class="setting-item">
+            <div><div class="setting-title">${tr('settings.leaderboard.title', '社区排行榜')}</div><div class="setting-sub">${tr('settings.leaderboard.loginRequired', '登录后可参与社区排行榜')}</div></div>
+            <div class="setting-content"><span class="muted" style="font-size:12px">${tr('settings.leaderboard.loginState', '登录后可用')}</span></div>
           </div>
+          <div class="setting-item">
+            <div><div class="setting-title">${tr('settings.serverchan.title', 'ServerChan推送')}</div><div class="setting-sub">${tr('settings.serverchan.loginRequired', '登录后才会自动发送推送；游客/未登录时已禁用')}</div></div>
+            <div class="setting-content"><span class="muted" style="font-size:12px">${tr('settings.serverchan.stateLoginRequired', '未登录')}</span></div>
+          </div>`}
           <div class="setting-item">
             <div><div class="setting-title">${tr('settings.other.logs.title', '日志与数据')}</div><div class="setting-sub">%LOCALAPPDATA%\\WuwatappoNative</div></div>
             <div class="setting-content"><button class="btn ghost" id="openLog">${tr('settings.other.logs.open', '打开日志目录')}</button></div>
