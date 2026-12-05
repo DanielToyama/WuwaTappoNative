@@ -144,7 +144,8 @@ public sealed class Catalog
             else
             {
                 progress?.Invoke("读取活动配置…");
-                var cfg = await api.GetAsync("api/common/activity-config");
+                // 活动配置/外观目录是公开数据，游客模式也需要加载完整目录与图片。
+                var cfg = await api.GetAsync("api/common/activity-config", bypassGate: true);
                 if (cfg is JsonObject o)
                 {
                     AssetsHost = ApiClient.ReadString(o["assets_host"]).TrimEnd('/');
@@ -474,7 +475,9 @@ public sealed class Catalog
 
     async Task<bool> LoadNamesAsync(ApiClient api)
     {
-        var data = await api.GetAsync("api/common/atlas");
+        // 图鉴名称是公开数据：未登录时账号请求门禁会拦截普通请求，
+        // 这里显式绕过，保证游客模式也能显示名称、系列和稀有度。
+        var data = await api.GetAsync("api/common/atlas", bypassGate: true);
         if (data is not JsonArray arr) return false;
         var names = new Dictionary<long, string>();
         var series = new Dictionary<long, string>();

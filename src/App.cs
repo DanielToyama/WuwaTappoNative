@@ -109,6 +109,8 @@ public sealed class App : ApplicationContext
         _autoBoostTimer = new System.Threading.Timer(_ => TryAutoBoostClicks(), null, 1000, 1000);
         Pet = new PetWindow(Cfg, Auth, Catalog, Store, Room);
         Keyboard = new KeyboardWindow();
+        // 键盘作为桌宠的附属窗口：隐藏底栏上移后与桌宠重叠时仍位于桌宠之上，不被顶层桌宠盖住。
+        Keyboard.Owner = Pet;
         Keyboard.ApplyTheme(Cfg);
         Pet.KeyboardUI = Keyboard;
         // 预设轮换由 App 持有定时器：面板关闭/设置页重渲染都不会把它丢掉。
@@ -1156,21 +1158,22 @@ public sealed class App : ApplicationContext
         LayoutKeyboard();
     }
 
-    /// <summary>键盘始终在角色下方；下方空间不足时优先把角色往上挪，仍放不下才贴屏幕底边。</summary>
+    /// <summary>键盘始终在角色下方；隐藏主角底栏时上移到原底栏位置。下方空间不足时优先把角色往上挪。</summary>
     void LayoutKeyboard()
     {
         if (Keyboard.CurrentMode == KeyboardWindow.Mode.Hidden || !Pet.Visible) return;
         double scale = Cfg.Scale * Pet.DeviceDpi / 96.0;
-        Keyboard.FollowPet(Pet.Location, Pet.Size, scale);
+        bool mainBarHidden = Cfg.HideMainBar;
+        Keyboard.FollowPet(Pet.Location, Pet.Size, scale, mainBarHidden);
         if (Pet.IsDragging) return;
-        int lift = Keyboard.ComputeLift(Pet.Bounds, scale);
+        int lift = Keyboard.ComputeLift(Pet.Bounds, scale, mainBarHidden);
         if (lift > 0)
         {
             Pet.Location = new Point(Pet.Left, Pet.Top - lift);
             Cfg.PetX = Pet.Left;
             Cfg.PetY = Pet.Top;
             ConfigStore.Save(Cfg);
-            Keyboard.FollowPet(Pet.Location, Pet.Size, scale);
+            Keyboard.FollowPet(Pet.Location, Pet.Size, scale, mainBarHidden);
         }
     }
 

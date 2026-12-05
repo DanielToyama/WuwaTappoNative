@@ -204,7 +204,12 @@ public sealed class CaptureWindow : Form
         bool showKeyboard = keyboard != null && keyboard.CurrentMode != KeyboardWindow.Mode.Hidden;
         int logicalW = PetComposer.WindowW;
         int keyboardH = showKeyboard ? keyboard.LogicalHeightForCapture : 0;
-        int logicalH = PetComposer.WindowH + (showKeyboard ? 4 : 0) + keyboardH;
+        // 桌面与 OBS 采集共用同一几何：隐藏底栏时键盘上移，顶部对齐原底栏 InfoY。
+        bool mainBarHidden = _pet.MainBarHidden;
+        int keyboardTop = showKeyboard
+            ? (mainBarHidden ? PetComposer.InfoY : PetComposer.WindowH + 4)
+            : PetComposer.WindowH;
+        int logicalH = Math.Max(PetComposer.WindowH, keyboardTop + keyboardH);
         if (logicalH <= 0 || height <= 0) return;
 
         float scale = Math.Min(ClientSize.Width / (float)logicalW, height / (float)logicalH);
@@ -221,7 +226,7 @@ public sealed class CaptureWindow : Form
             int kbH = Math.Max(1, (int)Math.Round(keyboardH * scale));
             // 与桌宠底部数字显示板对齐，而不是按整个桌宠窗口居中。
             int kx = KeyboardWindow.AlignedLeftForPet(x, contentW, kbW);
-            int ky = petDest.Bottom + Math.Max(1, (int)Math.Round(4 * scale));
+            int ky = y + Math.Max(1, (int)Math.Round(keyboardTop * scale));
             keyboard.DrawTo(g, new Rectangle(kx, ky, kbW, kbH));
         }
     }

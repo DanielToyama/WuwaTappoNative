@@ -217,7 +217,7 @@ public static class PetComposer
     public const int WindowH = 331;
     public const int CatX = 24, CatY = 120, CatSize = 200;
     public const int InfoY = 299;
-    public const int CounterX = 29, CounterW = 136, CounterH = 32;
+    public const int CounterX = 24, CounterW = 136, CounterH = 32;
     public const int ToolbarX = 165, ToolbarW = 61;
     public const int KeyboardZoneX = 167, KeyboardZoneW = 24;
     public const int MenuZoneX = 194, MenuZoneW = 26;
@@ -250,6 +250,10 @@ public static class PetComposer
         public bool ShowBar = true;
         /// <summary>登录态异常时计数条统一显示“未登录”，不再显示点击数。</summary>
         public bool ShowLoggedOut;
+        /// <summary>底栏用本地时间代替点击数（时间开关或游客模式时启用）。</summary>
+        public bool ShowClock;
+        /// <summary>底栏时间文本 HH:mm；冒号隐藏时用空格占位，保持布局稳定。</summary>
+        public string ClockText;
         /// <summary>“未登录”文字颜色；冲突用琥珀、失效/未登录用红色，均需在底栏上可读。</summary>
         public Color LoggedOutColor;
         public Image ChestButton, ChestCountdown;
@@ -396,7 +400,7 @@ public static class PetComposer
     {
         Bitmap _character, _strip;
         (Size Size, Image Head, Image Body, Image Accessory, double X, double Y, int ScalePercent, int RotationDegrees, bool Mirror) _characterKey;
-        (Size Size, bool ShowBar, bool ShowLoggedOut, Image Body, long Clicks, bool KeyboardOn, Color BarColor, Color BarTextColor, Color BarAccentColor, Color BarAccentMutedColor, Color LoggedOutColor, bool Mirror, string Locale) _stripKey;
+        (Size Size, bool ShowBar, bool ShowLoggedOut, bool ShowClock, string ClockText, Image Body, long Clicks, bool KeyboardOn, Color BarColor, Color BarTextColor, Color BarAccentColor, Color BarAccentMutedColor, Color LoggedOutColor, bool Mirror, string Locale) _stripKey;
 
         internal void DrawCharacter(Graphics target, Size size, float scale, Image head, Image body, Image accessory,
             double offsetX, double offsetY, int accessoryScalePercent, int accessoryRotationDegrees, Rectangle cat,
@@ -417,7 +421,7 @@ public static class PetComposer
 
         internal void DrawStrip(Graphics target, Size size, float scale, Info info, Image body, Rectangle cat)
         {
-            var key = (size, info.ShowBar, info.ShowLoggedOut, body, info.Clicks, info.KeyboardOn, info.BarColor, info.BarTextColor, info.BarAccentColor, info.BarAccentMutedColor, info.LoggedOutColor, info.Mirror, Localization.Current);
+            var key = (size, info.ShowBar, info.ShowLoggedOut, info.ShowClock, info.ClockText ?? "", body, info.Clicks, info.KeyboardOn, info.BarColor, info.BarTextColor, info.BarAccentColor, info.BarAccentMutedColor, info.LoggedOutColor, info.Mirror, Localization.Current);
             if (_strip == null || _stripKey != key)
             {
                 Prepare(ref _strip, size);
@@ -491,8 +495,13 @@ public static class PetComposer
             : (info.BarTextColor.IsEmpty ? InkStrong : info.BarTextColor)))
         using (var fmt = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center })
         {
-            var textRect = new RectangleF(counter.X + 18 * s, bar.Y, counter.Width - 18 * s, bar.Height);
-            DrawClickCount(g, info.ShowLoggedOut ? Localization.T("pet.notLoggedIn", "未登录") : FormatClicks(info.Clicks), font, brush.Color, textRect, fmt);
+            // 计数/时间的字形光学中心比行盒略高，整体微调 1px 与底栏中心对齐。
+            var textRect = new RectangleF(counter.X + 11 * s, bar.Y + 1 * s, counter.Width - 11 * s, bar.Height);
+            // 登录态异常优先显示“未登录”；否则按开关显示本地时间或点击数字。
+            string text = info.ShowLoggedOut
+                ? Localization.T("pet.notLoggedIn", "未登录")
+                : info.ShowClock ? (info.ClockText ?? "") : FormatClicks(info.Clicks);
+            DrawClickCount(g, text, font, brush.Color, textRect, fmt);
         }
 
         // 键盘图标：描边粗细、可见高度和中心线与右侧菜单图标保持一致。

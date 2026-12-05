@@ -40,6 +40,14 @@ public sealed class KeyBubbleLayer : IDisposable
     readonly Random _random = new();
     readonly int _maxBubbles;
     int _seq;
+    float _sizeScale = 1f;
+
+    /// <summary>键帽显示倍率（0.5–2.0）；只缩放气泡本身，不改变上浮距离和生命周期。</summary>
+    public float SizeScale
+    {
+        get => _sizeScale;
+        set => _sizeScale = Math.Clamp(value, 0.5f, 2f);
+    }
 
     public KeyBubbleLayer(int maxBubbles = DefaultMaxBubbles)
     {
@@ -138,10 +146,16 @@ public sealed class KeyBubbleLayer : IDisposable
             double alpha = p < 0.72 ? 1.0 : 1.0 - (p - 0.72) / 0.28;
             if (alpha <= 0.01) continue;
             double pop = 1 + 0.06 * ease;
-            double w = b.LogicalW * pop;
-            double h = b.LogicalH * pop;
+            double w = b.LogicalW * pop * _sizeScale;
+            double h = b.LogicalH * pop * _sizeScale;
             double left = cx + b.OffsetX - w / 2;
             double top = cy + b.OffsetY - h * 0.72 - Rise * ease;
+            // 放大的键帽可能超出桌宠窗口左右边界，按逻辑窗口宽度收回来；
+            // 与 Draw 使用同一套收口规则，避免“画在这里、点击判定在那里”。
+            double maxLeft = PetComposer.WindowW - w;
+            if (maxLeft < 0) maxLeft = 0;
+            if (left < 0) left = 0;
+            else if (left > maxLeft) left = maxLeft;
             if (x >= left && x <= left + w && y >= top && y <= top + h) return true;
         }
         return false;
@@ -161,10 +175,15 @@ public sealed class KeyBubbleLayer : IDisposable
             if (alpha <= 0.01) continue;
 
             double pop = 1 + 0.06 * ease;
-            float w = (float)(b.LogicalW * scale * pop);
-            float h = (float)(b.LogicalH * scale * pop);
+            float w = (float)(b.LogicalW * _sizeScale * scale * pop);
+            float h = (float)(b.LogicalH * _sizeScale * scale * pop);
             float x = cx + b.OffsetX * scale - w / 2f;
             float y = cy + b.OffsetY * scale - h * 0.72f - (float)(Rise * ease * scale);
+            // 大尺寸键帽靠近左右边缘时收进窗口内，避免被桌宠窗口裁掉一半。
+            float maxX = PetComposer.WindowW * scale - w;
+            if (maxX < 0) maxX = 0;
+            if (x < 0) x = 0;
+            else if (x > maxX) x = maxX;
             attrs.SetColorMatrix(new ColorMatrix { Matrix33 = (float)alpha });
             b.Sprite.Draw(g, b.Image,
                 new Rectangle((int)Math.Round(x), (int)Math.Round(y), Math.Max(1, (int)Math.Round(w)), Math.Max(1, (int)Math.Round(h))),

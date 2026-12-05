@@ -138,6 +138,8 @@
     settingsOpenGroups: new Set(),
     settingsSearch: '',
     loginMode: 'uid',
+    showGuestLogin: false,
+    guestMode: false,
     favors: new Set(),
     catalog: {},
     atlas: {},
@@ -281,6 +283,14 @@
   function isLogged() {
     if (state.boot?.auth?.loggedIn === false) return false;
     return DEMO || !!(state.boot && state.boot.auth && state.boot.auth.loggedIn);
+  }
+  /** 游客模式：用户在登录页主动选择，仅本次运行有效。 */
+  function isGuest() {
+    return state.guestMode === true && !isLogged();
+  }
+  const GUEST_HIDDEN_PAGES = new Set(['bag', 'synth', 'room', 'leaderboard']);
+  function guestBlockedPage(key) {
+    return isGuest() && GUEST_HIDDEN_PAGES.has(key);
   }
   function authInfo() { return state.boot?.auth || {}; }
   function authState() {
@@ -1128,6 +1138,7 @@
     document.getElementById('tabs').innerHTML = PAGES.map(p =>
       `<button class="tab" data-page="${p.key}">${ICONS[p.icon]}<span>${esc(pageTitleOf(p))}</span>${p.key === 'synth' ? `<span class="tab-dot" data-tab-badge="synth" title="${esc(tr('nav.synthItems', '有可合成物资'))}"></span>` : ''}</button>`).join('');
     document.querySelectorAll('.tab').forEach(btn => btn.onclick = () => navigate(btn.dataset.page));
+    document.getElementById('userChip').onclick = openAccountLogin;
     document.getElementById('closeBtn').onclick = () => call('win.close');
     document.getElementById('winCloseBtn').onclick = () => call('win.close');
     document.getElementById('themeBtn').onclick = openThemeSettings;
@@ -1202,6 +1213,13 @@
       const prevRegion = state.boot?.settings?.serverRegion || 'cn';
       adoptBootThemeBackground(b);
       state.boot = b;
+      // 游客模式持久化：重启后若上次是游客，继续进入离线模式；登录后清除游客标记。
+      if (isLogged()) {
+        state.guestMode = false;
+        if (b.settings?.guestMode) tryCall('guest.set', { enabled: false }).catch(() => { });
+      } else {
+        state.guestMode = state.guestMode || !!b.settings?.guestMode;
+      }
       if (Array.isArray(b.companions)) state.companions = b.companions;
       applyLocale(b.settings?.locale);
       migrateLegacyAssetStorage();
@@ -1503,6 +1521,12 @@
       const prevRoomSig = roomSignature(prev?.room);
       adoptBootThemeBackground(data);
       state.boot = data;
+      if (isLogged()) {
+        state.guestMode = false;
+        if (data.settings?.guestMode) tryCall('guest.set', { enabled: false }).catch(() => { });
+      } else {
+        state.guestMode = state.guestMode || !!data.settings?.guestMode;
+      }
       if (Array.isArray(data.companions)) state.companions = data.companions;
       applyLocale(data.settings?.locale);
       migrateLegacyAssetStorage();
@@ -1718,12 +1742,19 @@
   }
 
   function renderChrome() {
+    if (guestBlockedPage(state.page)) state.page = 'atlas';
     const auth = state.boot?.auth;
+    const guest = isGuest();
     // 左下角只显示昵称，不再暴露 UID；冲突/失效时统一显示未登录。
     const showLoggedOut = !auth?.loggedIn || auth?.state === 'conflict' || auth?.state === 'invalid';
-    document.getElementById('userChip').textContent = showLoggedOut
-      ? tr('common.notLoggedIn', '未登录')
-      : (auth.nickname || tr('common.defaultNickname', '漂泊者'));
+    document.getElementById('userChip').textContent = guest
+      ? tr('common.guestMode', '游客模式')
+      : (showLoggedOut
+        ? tr('common.notLoggedIn', '未登录')
+        : (auth.nickname || tr('common.defaultNickname', '漂泊者')));
+    document.getElementById('userChip').title = guest
+      ? tr('common.chipLogin', '点击登录')
+      : (showLoggedOut ? tr('common.chipLogin', '点击登录') : tr('common.chipAccount', '账号设置'));
     document.querySelectorAll('.tab').forEach(btn => btn.classList.toggle('active', btn.dataset.page === state.page));
     document.querySelectorAll('.tab').forEach(btn => {
       const pageInfo = PAGES.find(p => p.key === btn.dataset.page);
@@ -1731,7 +1762,9 @@
       if (pageInfo && label) label.textContent = pageTitleOf(pageInfo);
     });
     document.querySelectorAll('.tab').forEach(btn => {
-      if (btn.dataset.page === 'leaderboard') btn.classList.toggle('hidden', leaderboardDeclined());
+      const pageKey = btn.dataset.page;
+      btn.classList.toggle('hidden',
+        (guest && GUEST_HIDDEN_PAGES.has(pageKey)) || (pageKey === 'leaderboard' && leaderboardDeclined()));
     });
     const page = PAGES.find(p => p.key === state.page);
     document.getElementById('pageTitle').textContent = pageTitleOf(page);
@@ -1749,6 +1782,8 @@
   }
 
   function navigate(key) {
+    state.showGuestLogin = false;
+    if (guestBlockedPage(key)) key = 'atlas';
     if (key === 'leaderboard' && leaderboardDeclined()) key = 'settings';
     state.page = key;
     resetDocumentScroll();
@@ -1758,10 +1793,21 @@
 
   function renderPage() {
     resetDocumentScroll();
+    if (isLogged() && state.guestMode) {
+      state.guestMode = false;
+      tryCall('guest.set', { enabled: false }).catch(() => { });
+    }
+    if (isLogged()) state.showGuestLogin = false;
+    if (guestBlockedPage(state.page)) state.page = 'atlas';
     if (state.page === 'leaderboard' && leaderboardDeclined()) state.page = 'settings';
     const host = document.getElementById('pageHost');
+    if (!isLogged() && state.showGuestLogin) {
+      host.innerHTML = renderLogin();
+      bindLogin();
+      return;
+    }
     // 自定义伙伴是纯本地装饰，不依赖登录/联机；未登录或暂停时也可管理。
-    if (!isLogged() && state.page !== 'settings' && state.page !== 'companion') {
+    if (!isLogged() && !isGuest() && state.page !== 'settings' && state.page !== 'companion') {
       host.innerHTML = renderLogin();
       bindLogin();
       return;
@@ -1786,7 +1832,7 @@
   function pageAuthBlocked(pageKey) {
     if (state.page !== pageKey) return true;
     if (pageKey === 'companion') return false;
-    if (!isLogged() && state.page !== 'settings') {
+    if (!isLogged() && !isGuest() && state.page !== 'settings') {
       const host = document.getElementById('pageHost');
       if (host) { host.innerHTML = renderLogin(); bindLogin(); }
       return true;
@@ -1946,7 +1992,34 @@
           </div>
         </div>
       `}
+      ${isGuest() ? '' : `
+      <div style="margin-top:14px;border-top:1px dashed var(--border,#e0d4c3);padding-top:12px">
+        <button class="btn ghost" id="loginGuest" style="width:100%">${tr('login.guest', '以游客身份进入')}</button>
+        <div class="hint" style="margin-top:6px;text-align:center">${tr('login.guestHint', '图鉴全部点亮，可应用到本地；背包、合成、联机、排行榜不可用。')}</div>
+      </div>`}
     </div></div>`;
+  }
+
+  /** 左下角账号入口：游客/未登录打开登录界面，已登录跳到账号设置。 */
+  function openAccountLogin() {
+    if (isLogged()) {
+      navigate('settings');
+      setTimeout(() => {
+        document.querySelector('[data-section-id="account"]')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      }, 80);
+      return;
+    }
+    state.showGuestLogin = true;
+    renderPage();
+  }
+
+  /** 登录页主动进入游客模式：持久化，底栏改为显示本地时间。 */
+  function enterGuestMode() {
+    state.guestMode = true;
+    state.showGuestLogin = false;
+    tryCall('guest.set', { enabled: true }).catch(() => { });
+    toast(tr('login.guestEntered', '已进入游客模式'));
+    navigate('atlas');
   }
 
   function bindLogin() {
@@ -2081,6 +2154,7 @@
         navigate('bag');
       } catch { }
     });
+    document.getElementById('loginGuest')?.addEventListener('click', enterGuestMode);
     document.getElementById('loginInherit')?.addEventListener('click', showInheritLogin);
   }
 
@@ -3100,6 +3174,7 @@
           return `<button class="seg-tab ${type === k ? 'active' : ''}" data-atab="${k}">${label()} ${count}</button>`;
         }).join('')}
       </div>
+      ${isGuest() ? `<div class="about-note" style="margin:8px 0 10px"><p>${tr('atlas.guestHint', '游客模式：图鉴全部点亮，可应用到本地；登录后可同步背包与联机。')}</p></div>` : ''}
       <div class="filter-row">
         ${showSeries ? `<select class="select" id="atlasSeries"><option value="">${tr('bag.seriesPrefix', '系列：')}${tr('common.all', '全部')}</option>${seriesOptions.map(s => `<option value="${esc(s)}" ${state.atlasSeries === s ? 'selected' : ''}>${tr('bag.seriesPrefix', '系列：')}${esc(s)}</option>`).join('')}</select>` : ''}
         ${showRole ? `<select class="select" id="atlasRole"><option value="">${tr('bag.rolePrefix', '角色：')}${tr('common.all', '全部')}</option>${roleOptions.map(([id, label]) => `<option value="${id}" ${state.atlasRole === id ? 'selected' : ''}>${tr('bag.rolePrefix', '角色：')}${esc(label)}</option>`).join('')}</select>` : ''}
@@ -3111,7 +3186,7 @@
         <button class="pill ${state.atlasOwnedOnly ? 'active' : ''}" id="atlasOwnedOnly" title="${tr('atlas.ownedOnlyTitle', '只显示已经拥有的图鉴')}">${tr('atlas.ownedOnly', '仅拥有')}</button>
         <span class="spacer"></span>
         <span class="muted" id="atlasCount" style="font-size:13px">${tr('atlas.count', '共 {count} 件 · 已拥有会显示标记', { count: items.length })}</span>
-        ${type === 'emote' ? `<button class="pill ${state.atlasEmoteSendMode ? 'active' : ''}" id="atlasEmoteSendMode" title="${tr('atlas.sendModeTitle', '开启后点击表情直接发送，不再弹出详情确认')}">${tr('atlas.sendMode', '发送模式')}</button>` : ''}
+        ${type === 'emote' && !isGuest() ? `<button class="pill ${state.atlasEmoteSendMode ? 'active' : ''}" id="atlasEmoteSendMode" title="${tr('atlas.sendModeTitle', '开启后点击表情直接发送，不再弹出详情确认')}">${tr('atlas.sendMode', '发送模式')}</button>` : ''}
       </div>
       <div class="bag-groups" id="atlasGroups"><div class="loading">${tr('atlas.loadingOwned', '正在读取拥有状态…')}</div></div>`);
 
@@ -3148,8 +3223,13 @@
       e.currentTarget.classList.toggle('active', state.atlasEmoteSendMode);
       toast(state.atlasEmoteSendMode ? tr('atlas.sendModeOn', '发送模式已开启：点击表情直接发送') : tr('atlas.sendModeOff', '发送模式已关闭'));
     });
-    await ensureBag().catch(() => { });
-    ownedNames = new Set((state.bag || []).map(x => x.assetName));
+    if (isGuest()) {
+      // 游客模式没有背包，直接把图鉴条目全部视为已拥有。
+      ownedNames = new Set(items.map(x => x.assetName));
+    } else {
+      await ensureBag().catch(() => { });
+      ownedNames = new Set((state.bag || []).map(x => x.assetName));
+    }
     if (!state.atlasLimit) state.atlasLimit = ATLAS_PAGE_SIZE;
     state.atlasSnapshot = { items, ownedNames };
     renderAtlasList(items, ownedNames);
@@ -3207,9 +3287,11 @@
     const full = atlasFilteredItems(items, ownedNames);
     const count = document.getElementById('atlasCount');
     if (count) {
-      count.textContent = state.atlasOwnedOnly
-        ? tr('atlas.countOwned', '仅拥有 {count} 件', { count: full.length })
-        : tr('atlas.countAll', '共 {count} 件', { count: full.length }) + tr('atlas.marked', ' · 已拥有会显示标记');
+      count.textContent = isGuest()
+        ? tr('atlas.countGuest', '共 {count} 件 · 游客模式全部点亮', { count: full.length })
+        : (state.atlasOwnedOnly
+          ? tr('atlas.countOwned', '仅拥有 {count} 件', { count: full.length })
+          : tr('atlas.countAll', '共 {count} 件', { count: full.length }) + tr('atlas.marked', ' · 已拥有会显示标记'));
     }
     if (!full.length) { host.innerHTML = `<div class="empty-state">${tr('atlas.empty', '没有符合条件的图鉴条目')}</div>`; return; }
 
@@ -3253,7 +3335,7 @@
       el.onclick = async () => {
         const x = byKey.get(el.dataset.key);
         if (!x) return;
-        if (x.type === 'emote' && state.atlasEmoteSendMode) {
+        if (x.type === 'emote' && state.atlasEmoteSendMode && !isGuest()) {
           try { await tryCall('emote.send', { id: x.mainId }); toast(tr('atlas.sent', '已发送表情')); } catch { }
           return;
         }
@@ -3277,7 +3359,7 @@
             ${img(x.thumb, '', x.name)}
             <div class="r-name">${esc(x.name)}</div>
             <div class="r-sub">${typeText(x.type) || x.type} · ${rarityText(effRarity(x.rarity)) || x.rarity} ${x.series ? '· ' + esc(x.series) : ''}</div>
-            <div class="r-sub">${bagItem ? tr('atlas.ownedHint', '已拥有 · 可应用到本地，或装备并同步云端') : tr('atlas.unownedHint', '尚未拥有 · 可应用到本地（仅自己可见）')}</div>
+            <div class="r-sub">${(isGuest() || bagItem) ? tr('atlas.ownedHint', '已拥有 · 可应用到本地，或装备并同步云端') : tr('atlas.unownedHint', '尚未拥有 · 可应用到本地（仅自己可见）')}</div>
             ${emoteStatus && !emoteStatus.canUpload ? `<div class="r-sub" style="color:var(--danger)">${tr('atlas.cannotUpload', '不能上传云端：{reason}', { reason: esc(emoteStatus.reason) })}</div>` : ''}
             ${slotPicker}
             <div class="modal-actions modal-actions--center" style="display:flex;gap:10px;margin-top:8px;flex-wrap:wrap">
@@ -3833,6 +3915,8 @@
   /* ---------------- 预设 ---------------- */
   async function ensurePresets(force = false) {
     if (state.presets && !force) return state.presets;
+    // 游客没有云端账号，预设页只展示本地外观配置。
+    if (isGuest()) { state.presets = []; return state.presets; }
     const data = await tryCall('presets.list');
     state.presets = Array.isArray(data) ? data : (data?.list || []);
     await ensureBag().catch(() => { });
@@ -4357,24 +4441,27 @@
     setPage(`
       <div class="preset-page-scroll">
         <div class="pill-row" style="margin-bottom:14px;flex-wrap:wrap">
-          <span class="muted" style="font-size:13px">${tr('preset.intro', '预设保存角色、配件与五个表情槽位；云端预设只在全部满足云端条件时上传。')}</span>
+          <span class="muted" style="font-size:13px">${isGuest()
+            ? tr('preset.guestIntro', '游客模式只保留本地外观配置；登录后可保存和同步云端预设。')
+            : tr('preset.intro', '预设保存角色、配件与五个表情槽位；云端预设只在全部满足云端条件时上传。')}</span>
           <span class="spacer"></span>
-          <label class="muted" style="display:flex;align-items:center;gap:6px;font-size:12px"><input type="checkbox" id="presetIncludeEmotes"> ${tr('preset.includeEmotes', '保存云端时包含表情')}</label>
+          ${isGuest() ? '' : `<label class="muted" style="display:flex;align-items:center;gap:6px;font-size:12px"><input type="checkbox" id="presetIncludeEmotes"> ${tr('preset.includeEmotes', '保存云端时包含表情')}</label>`}
           <button class="btn ghost" id="presetRefresh">${tr('common.refresh', '刷新')}</button>
           <button class="btn ghost" id="presetCreateLocal">${tr('preset.saveLocal', '保存为本地外观')}</button>
-          <button class="btn" id="presetCreate">${tr('preset.saveCloud', '保存当前为云外观配置')}</button>
+          ${isGuest() ? '' : `<button class="btn" id="presetCreate">${tr('preset.saveCloud', '保存当前为云外观配置')}</button>`}
         </div>
-        <div class="section">
+        ${isGuest() ? '' : `<div class="section">
           <div class="section-title">${tr('preset.cloudSection', '云外观配置')}</div>
           <div class="preset-list" id="presetList">${list.length ? list.map((p, i) => presetCardHtml(p, i, false)).join('') : `<div class="empty-state">${tr('preset.noCloud', '还没有云端预设')}</div>`}</div>
-        </div>
+        </div>`}
         <div class="section">
           <div class="section-title">${tr('preset.localSection', '本地外观配置')}</div>
           <div class="preset-list" id="localPresetList">${localList.length ? localList.map((p, i) => presetCardHtml(p, i, true)).join('') : `<div class="empty-state">${tr('preset.noLocal', '还没有本地预设，点击「保存为本地外观」创建')}</div>`}</div>
         </div>
       </div>`);
     document.getElementById('presetRefresh').onclick = async () => { await Promise.all([ensurePresets(true), ensureLocalPresets(true)]); renderPreset(); };
-    document.getElementById('presetCreate').onclick = async () => {
+    const presetCreateBtn = document.getElementById('presetCreate');
+    if (presetCreateBtn) presetCreateBtn.onclick = async () => {
       try {
         await tryCall('presets.create', { includeEmotes: document.getElementById('presetIncludeEmotes').checked });
         await ensurePresets(true);
@@ -6606,6 +6693,13 @@
   }
 
   function renderSettings() {
+    // 游客点“重新登录”后，后台 boot/auth 推送可能再次触发设置页重绘；
+    // 这里保持登录表单，避免刚打开就被整页设置覆盖。
+    if (!isLogged() && state.showGuestLogin) {
+      const loginHost = document.getElementById('pageHost');
+      if (loginHost) { loginHost.innerHTML = renderLogin(); bindLogin(); }
+      return;
+    }
     const viewState = captureSettingsViewState();
     const s = state.boot?.settings || {};
     const currentLocale = (window.I18N?.locale) || s.locale || 'zh';
@@ -6724,6 +6818,16 @@
         </div>
         <div class="section" data-section-id="account">
           <div class="section-title">${tr('settings.section.account', '账号')}</div>
+          ${isGuest() ? `
+          <div class="panel-box" style="display:flex;flex-direction:column;gap:12px">
+            <div>
+              <div class="setting-title">${tr('settings.guest.title', '游客模式')}</div>
+              <div class="setting-sub">${tr('settings.guest.hint', '未登录 · 图鉴全部点亮，可应用到本地；登录后可同步背包、合成、联机与排行榜。')}</div>
+            </div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap">
+              <button class="btn" id="guestRelogin">${tr('settings.guest.relogin', '重新登录')}</button>
+            </div>
+          </div>` : `
           <div class="panel-box" style="display:flex;flex-direction:column;gap:12px">
             <div class="setting-item" style="padding:0 0 10px 0;border-bottom:1px solid var(--border,#eee)">
               <div><div class="setting-title">${tr('settings.serverRegion.title', '服务器区服')}</div><div class="setting-sub">${tr('settings.serverRegion.sub', '选择官方桌宠所在的区服（切换后需重新登录）')}</div></div>
@@ -6782,7 +6886,7 @@
               <div class="setting-sub">${tr('settings.auth.inheritHint', '建议在获取前先关闭本家程序的开机自动启动，以免下次开机因为 token 冲突导致掉线。')}</div>
               <button class="btn ghost" id="inheritLogin">${tr('settings.auth.inherit', '继承官方程序登录状态')}</button>
             </div>
-          </div>
+          </div>`}
         </div>
 
         <div class="section" data-section-id="window">
@@ -6863,6 +6967,13 @@
           <div class="setting-item">
             <div><div class="setting-title">${tr('settings.window.keyBubbles.title', '按键气泡')}</div><div class="setting-sub">${tr('settings.window.keyBubbles.sub', '按键时在桌宠上方冒出键帽，默认开启')}</div></div>
             <div class="switch ${s.keyBubbles !== false ? 'on' : ''}" data-switch="keyBubbles"></div>
+          </div>
+          <div class="setting-item">
+            <div><div class="setting-title">${tr('settings.window.keyBubbleSize.title', '按键气泡大小')}</div><div class="setting-sub">${tr('settings.window.keyBubbleSize.sub', '相对默认大小 50%–200%，只影响键帽气泡，默认 100%')}</div></div>
+            <div class="setting-content">
+              <input type="range" min="50" max="200" step="5" value="${Math.max(50, Math.min(200, Math.round(Number(s.keyBubbleSize ?? 100))))}" id="setKeyBubbleSize" style="width:180px" />
+              <span id="keyBubbleSizeVal">${Math.max(50, Math.min(200, Math.round(Number(s.keyBubbleSize ?? 100))))}%</span>
+            </div>
           </div>
           <div class="setting-item">
             <div><div class="setting-title">${tr('settings.window.fps.title', '动画帧率')}</div><div class="setting-sub">${tr('settings.window.fps.sub', '表情和按键气泡的刷新帧率，默认 60；帧率越低占用越少')}</div></div>
@@ -6969,6 +7080,10 @@
           <div class="setting-item">
             <div><div class="setting-title">${tr('settings.window.hideMainBar.title', '隐藏主角底栏')}</div><div class="setting-sub">${tr('settings.window.hideMainBar.sub', '只隐藏计数条、工具栏和手部压条，角色本体保持完整；隐藏后仍可通过快捷键恢复')}</div></div>
             <div class="switch ${s.hideMainBar ? 'on' : ''}" data-switch="hideMainBar"></div>
+          </div>
+          <div class="setting-item">
+            <div><div class="setting-title">${tr('settings.window.barClock.title', '底栏显示时间')}</div><div class="setting-sub">${tr('settings.window.barClock.sub', '把底栏的点击数字换成时间，冒号会闪烁')}</div></div>
+            <div class="switch ${s.barShowClock ? 'on' : ''}" data-switch="barShowClock"></div>
           </div>
           <div class="setting-item">
             <div><div class="setting-title">${tr('settings.window.hideRemoteBars.title', '隐藏远程角色底栏')}</div><div class="setting-sub">${tr('settings.window.hideRemoteBars.sub', '只隐藏联机角色的昵称条和手部压条，角色本体与表情气泡保持显示；隐藏后仍可通过快捷键恢复')}</div></div>
@@ -8337,6 +8452,14 @@
     gsp?.addEventListener('change', async () => {
       try { await tryCall('settings.set', { gridSpacing: Number(gsp.value) }); await syncBoot(); } catch { }
     });
+    const kbs = document.getElementById('setKeyBubbleSize');
+    kbs?.addEventListener('input', () => {
+      const label = document.getElementById('keyBubbleSizeVal');
+      if (label) label.textContent = kbs.value + '%';
+    });
+    kbs?.addEventListener('change', async () => {
+      try { await tryCall('settings.set', { keyBubbleSize: Number(kbs.value) }); await syncBoot(); } catch { }
+    });
     const gmo = document.getElementById('setGameModeOpacity');
     gmo?.addEventListener('input', () => {
       const label = document.getElementById('gameModeOpacityVal');
@@ -8782,6 +8905,10 @@
         input.value = '';
       } catch { }
     });
+    document.getElementById('guestRelogin')?.addEventListener('click', () => {
+      state.showGuestLogin = true;
+      renderPage();
+    });
     document.getElementById('logoutBtn')?.addEventListener('click', async () => {
       try {
         await tryCall('logout');
@@ -9019,12 +9146,14 @@
         showMappingControls: true,
         hideOtherPets: false,
         hideMainBar: false,
+        barShowClock: false,
         hideRemoteBars: false,
         separateBarHotkeys: false,
         allowOverlap: true,
         alignPetsToGrid: false,
         gridAlignRight: true,
         gridSpacing: 8,
+        keyBubbleSize: 100,
         catLayout: 'vertical',
         captureMode: false,
         captureColor: '#00FF00',

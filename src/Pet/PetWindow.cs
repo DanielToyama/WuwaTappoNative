@@ -64,6 +64,13 @@ public sealed class PetWindow : Form
     int _themeColorHash;
     bool _themeColorsReady;
     AnimationTimer _composeTimer;
+    // 底栏时钟：1000ms 定时器 + 整秒桶缓存，仅在文字/冒号状态变化时重绘。
+    System.Windows.Forms.Timer _clockTimer;
+    // 游客模式持久化在配置中，登录成功后自动关闭；底栏用时间替代“未登录”。
+    bool _guestMode;
+    string _clockText = "";
+    long _clockBucket = -1;
+    string _clockShownText = "";
     int _bodyFrame = 1, _headFrame = 1;
     bool _dragging, _moved;
     // 本次左键手势是否从角色本体开始。底栏/轮盘/宝箱点击不会置位，
@@ -163,6 +170,8 @@ public sealed class PetWindow : Form
     public PetWindow(Settings cfg, AuthService auth, Catalog catalog, AssetStore store, RoomManager room)
     {
         _cfg = cfg;
+        _guestMode = cfg.GuestMode;
+        _keyBubbles.SizeScale = cfg.KeyBubbleSize / 100f;
         _auth = auth;
         _catalog = catalog;
         _store = store;
@@ -227,6 +236,21 @@ public sealed class PetWindow : Form
         _hook.HotkeyKeyDown += OnHotkeyKeyDown;
         RebuildHotkeyMap();
         _hook.Start();
+    }
+
+    /// <summary>当前是否隐藏主角底栏；OBS 采集窗口据此把键盘 GUI 上移到原底栏位置。</summary>
+    internal bool MainBarHidden => _cfg.HideMainBar;
+
+    /// <summary>游客模式且当前没有登录；用于底栏时钟与“未登录”抑制。</summary>
+    bool GuestActive => _guestMode && !_auth.IsLoggedIn;
+
+    /// <summary>切换游客模式：底栏改为显示本地时间，不再显示“未登录”；持久化由面板命令负责。</summary>
+    public void SetGuestMode(bool enabled)
+    {
+        if (_guestMode == enabled) return;
+        _guestMode = enabled;
+        SyncClockTimer();
+        Compose();
     }
 
     // ---------- 尺寸 / 渲染 ----------
@@ -302,6 +326,8 @@ public sealed class PetWindow : Form
         try
         {
             var info = BuildInfo(_auth.ServerNowMs);
+            // 记录本次真正提交到窗口的时钟文本；1000ms Tick 据此跳过重复重绘。
+            _clockShownText = info.ClockText ?? "";
             info.Loading = _frames.Loading;
             info.LoadingPhase = (Environment.TickCount64 % 1000) / 1000.0;
             // 高频重绘（每次按键、每次计数变化）复用同一张后缓冲。
@@ -359,8 +385,11 @@ public sealed class PetWindow : Form
         var accTransform = AccessoryTransformFor(_cfg.AccessoryAssetId);
         var theme = _themePreview.HasValue ? _themePreview.Value : ThemeBarColors();
         var (barColor, barTextColor, _, barIconColor, barIconMutedColor) = theme;
-        bool showLoggedOut = _auth.ShowLoggedOutOnPet;
+        bool guestMode = GuestActive;
+        // 游客模式没有账号，底栏改为直接显示本地时间，不再显示“未登录”。
+        bool showLoggedOut = _auth.ShowLoggedOutOnPet && !guestMode;
         bool online = _auth.CanUseOnline;
+        bool showClock = _cfg.BarShowClock || guestMode;
         Color loggedOutColor = EnsureBarIconReadable(
             _auth.State == AuthState.Conflict
                 ? Color.FromArgb(183, 121, 47)
@@ -370,6 +399,8 @@ public sealed class PetWindow : Form
         {
             Clicks = _room.AvailableClicks,
             ShowLoggedOut = showLoggedOut,
+            ShowClock = showClock,
+            ClockText = showClock ? CurrentClockText() : "",
             LoggedOutColor = loggedOutColor,
             KeyboardOn = _cfg.KeyboardMode != "hidden",
             Nickname = _auth.Nickname,
@@ -396,6 +427,55 @@ public sealed class PetWindow : Form
             BarAccentColor = barIconColor,
             BarAccentMutedColor = barIconMutedColor,
         };
+    }
+
+    /// <summary>
+    /// 当前底栏时钟文本（本地 HH:mm）。按 1000ms 桶缓存字符串：
+    /// 同一秒内的其他重绘不会产生新的字符串分配，冒号状态也保持一致。
+    /// </summary>
+    string CurrentClockText()
+    {
+        var localNow = DateTime.Now;
+        long bucket = localNow.Ticks / TimeSpan.TicksPerSecond;
+        if (bucket == _clockBucket) return _clockText;
+        // 冒号按秒的奇偶显隐（亮 1 秒、暗 1 秒）；隐藏时用空格占位，保持数字宽度和布局基本稳定。
+        string separator = localNow.Second % 2 == 0 ? ":" : " ";
+        _clockText = localNow.ToString("HH") + separator + localNow.ToString("mm");
+        _clockBucket = bucket;
+        return _clockText;
+    }
+
+    /// <summary>
+    /// 底栏时钟 Tick：只有已显示的文本（含冒号显隐）变化才 Compose；
+    /// 底栏隐藏、窗口不可见或时钟关闭时立即停钟。
+    /// </summary>
+    void TickClock()
+    {
+        if ((!_cfg.BarShowClock && !GuestActive) || _cfg.HideMainBar || !Visible)
+        {
+            _clockTimer?.Stop();
+            return;
+        }
+        string text = CurrentClockText();
+        if (text == _clockShownText) return;
+        Compose();
+    }
+
+    /// <summary>按“时钟开启 + 底栏可见 + 窗口可见”同步 1000ms 时钟，避免不可见时空转。</summary>
+    void SyncClockTimer()
+    {
+        if (_clockTimer == null) return;
+        bool shouldRun = (_cfg.BarShowClock || GuestActive) && !_cfg.HideMainBar && Visible;
+        if (shouldRun)
+        {
+            if (!_clockTimer.Enabled) _clockTimer.Start();
+        }
+        else
+        {
+            if (_clockTimer.Enabled) _clockTimer.Stop();
+            // 停钟后清掉标记，重新开启时不会因为整秒桶恰好相同而漏掉一次刷新。
+            _clockShownText = "";
+        }
     }
 
     (Color bar, Color text, Color accent, Color icon, Color iconMuted) ThemeBarColors()
@@ -1169,6 +1249,9 @@ public sealed class PetWindow : Form
             }
             Compose();
         };
+        // 底栏时钟：1000ms 检查一次冒号显隐；默认不启动，由 SyncClockTimer 按可见性控制。
+        _clockTimer = new System.Windows.Forms.Timer { Interval = 1000 };
+        _clockTimer.Tick += (s, e) => TickClock();
         // 自定义伙伴自动点击：250ms 检查一次即可，真正到点才切换左右手动画。
         // 计时完全在本地，不经过 RoomManager.AddClicks，也不上传任何点击。
         _companionClickTimer = new System.Windows.Forms.Timer { Interval = 250 };
@@ -1870,6 +1953,7 @@ public sealed class PetWindow : Form
             _wheel.Close();
         }
         AnimationTimer.FrameRate = Settings.NormalizeAnimationFps(_cfg.AnimationFps);
+        _keyBubbles.SizeScale = _cfg.KeyBubbleSize / 100f;
         // 缩放前记录窗口矩形：主角色/整组桌宠按屏幕锚点重新落位，避免左上角固定造成角落留空或队形错乱。
         var mainOldBounds = Bounds;
         var otherScaleSnapshot = SnapshotOtherPetBounds();
@@ -1894,6 +1978,8 @@ public sealed class PetWindow : Form
         // 面板/右键菜单是先 Save 再 ApplySettings，缩放后的新锚点要在这里补一次落盘。
         if (layoutChanged) Save();
         RefreshMenu();
+        // 底栏开关/可见性或时钟开关可能在本次设置中变化，统一校正 1000ms 时钟。
+        SyncClockTimer();
     }
 
     /// <summary>把当前底栏隐藏设置同步到所有联机角色/本地伙伴并立即重绘主角。</summary>
@@ -1904,6 +1990,7 @@ public sealed class PetWindow : Form
             if (companion != null && _companionCats.TryGetValue(companion.SyntheticId, out var cat))
                 cat.SetBarVisible(CompanionBarVisible(companion));
         Compose();
+        SyncClockTimer();
     }
 
     /// <summary>
@@ -2001,6 +2088,8 @@ public sealed class PetWindow : Form
             Show();
             QueueRestackPetWindows();
         }
+        // 窗口显示/隐藏会改变时钟计时器是否值得运行。
+        SyncClockTimer();
     }
 
     /// <summary>绿幕窗口右键关闭时同步关掉设置开关，避免下次 ApplySettings 又弹出来。</summary>
@@ -2090,6 +2179,7 @@ public sealed class PetWindow : Form
     {
         base.OnShown(e);
         ApplyWindowStyles();
+        SyncClockTimer();
     }
 
     /// <summary>
@@ -2981,6 +3071,7 @@ public sealed class PetWindow : Form
                 ApplyPlacementRules();
                 QueueRestackPetWindows();
             }
+            SyncClockTimer();
             PetVisibilityChanged?.Invoke(!_hiddenByHotkey);
         }
         else if (action == "barToggle")
@@ -4606,6 +4697,7 @@ public sealed class PetWindow : Form
         // 构造阶段主窗口还没有句柄；首次显示时再把已保存的本地伙伴放上桌面。
         RefreshCompanions();
         GeometryChanged?.Invoke();
+        SyncClockTimer();
     }
 
     protected override void OnDpiChanged(DpiChangedEventArgs e)
@@ -4649,7 +4741,7 @@ public sealed class PetWindow : Form
         try { if (_capture != null) { _capture.ClosingFromOwner = true; _capture.Close(); _capture.Dispose(); } } catch { }
         _captureFrame?.Dispose();
         _captureFrame = null;
-        _capture = null;        foreach (var t in new[] { _blink, _blinkOff, _moveReset, _handReset, _countdownTimer, _wheelCloseTimer, _wheelShowTimer, _hoverFadeTimer, _hoverFadeAnimTimer, _hoverPollTimer, _loadingTimer, _zOrderWatchdog, _zOrderRestackTimer, _companionClickTimer }) { try { t?.Stop(); t?.Dispose(); } catch { } }
+        _capture = null;        foreach (var t in new[] { _blink, _blinkOff, _moveReset, _handReset, _countdownTimer, _wheelCloseTimer, _wheelShowTimer, _hoverFadeTimer, _hoverFadeAnimTimer, _hoverPollTimer, _loadingTimer, _clockTimer, _zOrderWatchdog, _zOrderRestackTimer, _companionClickTimer }) { try { t?.Stop(); t?.Dispose(); } catch { } }
         foreach (var c in AllPetWindows().ToList()) { try { c.Close(); c.Dispose(); } catch { } }
         _cats.Clear();
         _companionCats.Clear();

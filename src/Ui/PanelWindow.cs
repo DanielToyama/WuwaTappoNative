@@ -13,6 +13,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
+using WuwatappoNative.Assets;
 using WuwatappoNative.Core;
 using WuwatappoNative.Net;
 using WuwatappoNative.Pet;
@@ -682,6 +683,8 @@ public sealed class PanelWindow : Form
             remoteNameScale = _app.Cfg.RemoteNameScale,
             blinkOtherPets = _app.Cfg.BlinkOtherPets,
             keyBubbles = _app.Cfg.KeyBubbles,
+            keyBubbleSize = _app.Cfg.KeyBubbleSize,
+            guestMode = _app.Cfg.GuestMode,
             animationFps = _app.Cfg.AnimationFps,
             topmost = _app.Cfg.Topmost,
             clickThrough = _app.Cfg.ClickThrough,
@@ -692,6 +695,7 @@ public sealed class PanelWindow : Form
             showMappingControls = _app.Cfg.ShowMappingControls,
             hideOtherPets = _app.Cfg.HideOtherPets,
             hideMainBar = _app.Cfg.HideMainBar,
+            barShowClock = _app.Cfg.BarShowClock,
             hideRemoteBars = _app.Cfg.HideRemoteBars,
             snapToScreenEdges = _app.Cfg.SnapToScreenEdges,
             separateBarHotkeys = _app.Cfg.SeparateBarHotkeys,
@@ -1224,6 +1228,19 @@ public sealed class PanelWindow : Form
                 return BootPayload();
             }
 
+            case "guest.set":
+            {
+                bool enabled = data.ContainsKey("enabled") && ApiClient.ReadBool(data["enabled"]);
+                if (cfg.GuestMode != enabled)
+                {
+                    cfg.GuestMode = enabled;
+                    ConfigStore.Save(cfg);
+                }
+                _app.Pet.BeginInvoke(new Action(() => _app.Pet.SetGuestMode(enabled)));
+                Log.Write("游客模式 " + (enabled ? "进入" : "退出"));
+                return new { guest = enabled };
+            }
+
             case "rotation.get":
                 return RotationPayload();
 
@@ -1602,6 +1619,7 @@ public sealed class PanelWindow : Form
                             hideOthersChanged = true;
                             break;
                         case "hideMainBar": cfg.HideMainBar = ApiClient.ReadBool(kv.Value); break;
+                        case "barShowClock": cfg.BarShowClock = ApiClient.ReadBool(kv.Value); break;
                         case "hideRemoteBars": cfg.HideRemoteBars = ApiClient.ReadBool(kv.Value); break;
                         case "snapToScreenEdges": cfg.SnapToScreenEdges = ApiClient.ReadBool(kv.Value); break;
                         case "separateBarHotkeys":
@@ -1627,6 +1645,7 @@ public sealed class PanelWindow : Form
                         case "remoteNameScale": cfg.RemoteNameScale = Math.Clamp(ReadDouble(kv.Value), 0.5, 2.0); break;
                         case "blinkOtherPets": cfg.BlinkOtherPets = ApiClient.ReadBool(kv.Value); break;
                         case "keyBubbles": cfg.KeyBubbles = ApiClient.ReadBool(kv.Value); break;
+                        case "keyBubbleSize": cfg.KeyBubbleSize = (int)Math.Clamp(ApiClient.ReadLong(kv.Value), 50, 200); break;
                         case "animationFps":
                             cfg.AnimationFps = Settings.NormalizeAnimationFps((int)Math.Clamp(ApiClient.ReadLong(kv.Value), 0, 1000));
                             AnimationTimer.FrameRate = cfg.AnimationFps;
@@ -2792,6 +2811,10 @@ public sealed class PanelWindow : Form
 
     async Task<object> LoadAtlasAsync(string requested)
     {
+        // 游客模式没有可用的账号请求（Gate 会拦截），图鉴直接由本地外观目录生成，
+        // 保证未登录时也能浏览全部条目并应用到本地。
+        if (!_app.Auth.IsLoggedIn) return LoadLocalAtlas(requested);
+
         var data = await _app.Catalog.FetchAtlasAsync(_app.Auth.Api, _app.Cfg.Locale);
         var items = new List<object>();
         if (data is JsonArray arr)
@@ -2822,6 +2845,57 @@ public sealed class PanelWindow : Form
                 });
             }
         }
+        return new { items, count = items.Count };
+    }
+
+    /// <summary>
+    /// 未登录（游客模式）的图鉴：用本地外观目录拼出与在线图鉴相同的字段结构。
+    /// 每个主素材只出现一次；有对应 atlas 图时优先使用图鉴缩略图。
+    /// </summary>
+    object LoadLocalAtlas(string requested)
+    {
+        var catalog = _app.Catalog;
+        var items = new List<object>();
+
+        void AddType(string type)
+        {
+            if (!string.IsNullOrEmpty(requested) && type != requested) return;
+            var atlasByMain = new Dictionary<long, AssetEntry>();
+            foreach (var atlas in catalog.All(type + "_atlas"))
+                if (atlas.HeightLightId > 0 && !atlasByMain.ContainsKey(atlas.HeightLightId))
+                    atlasByMain[atlas.HeightLightId] = atlas;
+
+            foreach (var entry in catalog.All(type))
+            {
+                string assetName = catalog.AssetNameById.TryGetValue(entry.Id, out var an) ? an : "";
+                // 离线/游客目录没有图鉴接口反查时，用素材文件名补出可读名称。
+                if (string.IsNullOrEmpty(assetName)) assetName = Path.GetFileName(entry.Url) ?? "";
+                string name = catalog.Names.TryGetValue(entry.Id, out var display) && !string.IsNullOrEmpty(display)
+                    ? display
+                    : catalog.DisplayName(type, assetName);
+                if (string.IsNullOrEmpty(name)) name = entry.Id.ToString();
+                string series = catalog.Series.TryGetValue(entry.Id, out var seriesName) && !string.IsNullOrEmpty(seriesName)
+                    ? seriesName
+                    : catalog.SeriesName(type, assetName);
+                atlasByMain.TryGetValue(entry.Id, out var atlasEntry);
+                items.Add(new
+                {
+                    id = atlasEntry?.Id ?? entry.Id,
+                    mainId = entry.Id,
+                    type,
+                    assetName,
+                    name,
+                    rarity = (catalog.Rarities.TryGetValue(entry.Id, out var rarity) ? rarity : "common").ToLowerInvariant(),
+                    series,
+                    gameRoleId = entry.GameRoleId,
+                    thumb = catalog.CdnUrl(atlasEntry?.Url ?? entry.Url),
+                });
+            }
+        }
+
+        AddType("character_skin");
+        AddType("accessory");
+        AddType("emote");
         return new { items, count = items.Count };
     }
 

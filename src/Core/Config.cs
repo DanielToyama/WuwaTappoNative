@@ -69,6 +69,10 @@ public sealed class Settings
     public bool BlinkOtherPets { get; set; } = true;
     /// <summary>按键时是否在桌宠上方冒出键帽气泡。</summary>
     public bool KeyBubbles { get; set; } = true;
+    /// <summary>游客模式：无账号时图鉴全点亮、底栏显示本地时间；持久化，登录成功后自动关闭。</summary>
+    public bool GuestMode { get; set; }
+    /// <summary>键帽气泡大小（百分比，50–200，默认 100）。只影响气泡本身。</summary>
+    public int KeyBubbleSize { get; set; } = 100;
     /// <summary>表情、按键气泡等活动动画的帧率：30 / 60 / 120。</summary>
     public int AnimationFps { get; set; } = 60;
     public static int NormalizeAnimationFps(int fps) => fps is 30 or 120 ? fps : 60;
@@ -86,6 +90,8 @@ public sealed class Settings
     public bool HideOtherPets { get; set; }
     /// <summary>隐藏主角底栏（计数条/工具栏/手部压条），角色本体仍完整显示。</summary>
     public bool HideMainBar { get; set; }
+    /// <summary>底栏显示本地时间 HH:mm 代替点击数；冒号每 1000ms 闪烁。默认关闭。</summary>
+    public bool BarShowClock { get; set; }
     /// <summary>隐藏联机角色昵称条与手部压条，角色本体和表情气泡仍显示。</summary>
     public bool HideRemoteBars { get; set; }
     /// <summary>拖动桌宠到屏幕/任务栏边缘时自动贴边；关闭后完全按拖动落点保存。</summary>
@@ -389,6 +395,7 @@ public static class ConfigStore
                     cfg.RemoteOpacity = Math.Clamp(cfg.RemoteOpacity, 0.2, 1.0);
                     cfg.RemoteNameScale = Math.Clamp(cfg.RemoteNameScale, 0.5, 2.0);
                     cfg.GridSpacing = Math.Clamp(cfg.GridSpacing, 0, 48);
+                    cfg.KeyBubbleSize = Math.Clamp(cfg.KeyBubbleSize, 50, 200);
                     cfg.AnimationFps = Settings.NormalizeAnimationFps(cfg.AnimationFps);
                     cfg.GameModeRules = GameModeRules.Normalize(cfg.GameModeRules);
                     cfg.GameModeOpacity = Math.Clamp(cfg.GameModeOpacity, 0.2, 1.0);

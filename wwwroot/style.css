@@ -154,7 +154,9 @@ body.panel-maximized .shell { border-radius: 0; border-width: 0; }
   flex: 1; min-width: 0; height: 36px; border-radius: 18px; background: var(--cream-4);
   border: 1.5px solid var(--border); display: flex; align-items: center; padding: 0 12px;
   font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  cursor: pointer;
 }
+.user-chip:hover { background: var(--cream-2); border-color: var(--theme-accent); }
 .close-btn { width: 36px; height: 36px; border-radius: 50%; background: var(--cream-4); border: 1.5px solid var(--border); font-size: 20px; line-height: 1; color: var(--ink); }
 .close-btn:hover { background: var(--danger-soft); }
 

@@ -279,14 +279,20 @@ public sealed partial class KeyboardWindow : Form
         else VisualChanged?.Invoke();
     }
 
-    /// <summary>键盘需要上移多少像素才能塞进屏幕（用于优先上移角色）。</summary>
-    public int ComputeLift(Rectangle petBounds, double scale)
+    /// <summary>
+    /// 键盘需要上移多少像素才能塞进屏幕（用于优先上移角色）。
+    /// mainBarHidden=true 时键盘按隐藏底栏后的位置上移到原底栏顶部，溢出按该位置计算。
+    /// </summary>
+    public int ComputeLift(Rectangle petBounds, double scale, bool mainBarHidden = false)
     {
         if (_mode == Mode.Hidden) return 0;
         float s = (float)scale;
         var screen = Screen.FromPoint(new Point(petBounds.Left + petBounds.Width / 2, petBounds.Top + petBounds.Height / 2)).WorkingArea;
-        int gap = (int)(4 * s);
-        int overflow = petBounds.Bottom + gap + Height - screen.Bottom;
+        // 底栏显示时键盘在桌宠窗口下方 4px；隐藏底栏时键盘上移，顶部对齐原底栏位置。
+        int keyboardBottom = mainBarHidden
+            ? petBounds.Top + (int)Math.Round(PetComposer.InfoY * s) + Height
+            : petBounds.Bottom + (int)(4 * s) + Height;
+        int overflow = keyboardBottom - screen.Bottom;
         if (overflow <= 0) return 0;
         int availableAbove = petBounds.Top - screen.Top;
         return Math.Min(overflow, Math.Max(0, availableAbove));
@@ -305,7 +311,7 @@ public sealed partial class KeyboardWindow : Form
         return petLeft + infoLeft + (infoRight - infoLeft - keyboardWidth) / 2;
     }
 
-    public void FollowPet(Point petLocation, Size petSize, double scale)
+    public void FollowPet(Point petLocation, Size petSize, double scale, bool mainBarHidden = false)
     {
         if (_mode == Mode.Hidden || petSize.Width <= 0) return;
         float s = (float)Math.Clamp(scale, 0.25, 3.0);
@@ -316,8 +322,11 @@ public sealed partial class KeyboardWindow : Form
         if (resized) Size = target;
         var screen = Screen.FromPoint(new Point(petLocation.X + petSize.Width / 2, petLocation.Y)).WorkingArea;
         int x = AlignedLeftForPet(petLocation.X, petSize.Width, Width);
-        int y = petLocation.Y + petSize.Height + (int)(4 * s);
-        // 始终在角色下方；放不下就贴住屏幕底边（弹回），不再自动放到上方
+        // 隐藏主角底栏时键盘上移，顶部对齐原底栏的 InfoY 位置；显示底栏时仍在桌宠窗口下方 4px。
+        int y = mainBarHidden
+            ? petLocation.Y + (int)Math.Round(PetComposer.InfoY * s)
+            : petLocation.Y + petSize.Height + (int)(4 * s);
+        // 始终在角色下方/底栏位置；放不下就贴住屏幕底边（弹回），不再自动放到上方
         if (y + Height > screen.Bottom) y = screen.Bottom - Height;
         if (y < screen.Top) y = screen.Top;
         if (x < screen.Left) x = screen.Left;
