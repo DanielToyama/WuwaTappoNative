@@ -1,0 +1,1532 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>桌宠底栏调参器 · 272 × 331</title>
+<style>
+  :root {
+    --cream: #fdf9ed;
+    --paper: #fffaf0;
+    --paper-strong: #fffdf6;
+    --ink: #8e5e43;
+    --ink-strong: #6e452d;
+    --muted: #a58a73;
+    --border: #e7b77c;
+    --line: #e7d5be;
+    --line-soft: #efe1cf;
+    --accent: #b9794d;
+    --accent-soft: #f3e3cf;
+    --danger: #b34a3f;
+    --shadow: 0 10px 28px rgba(110, 69, 45, 0.08);
+    --radius: 18px;
+  }
+
+  * { box-sizing: border-box; }
+
+  html { color-scheme: light; }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    color: var(--ink-strong);
+    font-family: "Microsoft YaHei UI", "PingFang SC", "Segoe UI", "Noto Sans SC", sans-serif;
+    background:
+      radial-gradient(circle at 10% 0%, rgba(231, 183, 124, 0.24), transparent 34%),
+      radial-gradient(circle at 92% 4%, rgba(142, 94, 67, 0.11), transparent 30%),
+      linear-gradient(180deg, #f9f2e4 0%, #f5ebda 100%);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button, input, select, textarea { font: inherit; }
+  button { color: inherit; }
+
+  .topbar {
+    max-width: 1460px;
+    margin: 0 auto;
+    padding: 26px clamp(18px, 4vw, 52px) 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    flex-wrap: wrap;
+  }
+
+  .brand { display: flex; align-items: center; gap: 14px; min-width: 0; }
+
+  .brand-mark {
+    width: 52px;
+    height: 52px;
+    flex: 0 0 auto;
+    display: grid;
+    place-items: center;
+    border-radius: 16px;
+    border: 1px solid #e2c8a7;
+    background: linear-gradient(145deg, var(--paper-strong), #f3ddc0);
+    box-shadow: 0 6px 16px rgba(110, 69, 45, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  }
+  .brand-mark svg { width: 32px; height: 32px; display: block; }
+
+  .brand h1 {
+    margin: 0;
+    font-size: clamp(21px, 2.4vw, 28px);
+    line-height: 1.15;
+    letter-spacing: 0.02em;
+    font-weight: 800;
+  }
+  .brand p {
+    margin: 5px 0 0;
+    color: var(--muted);
+    font-size: 12.5px;
+    letter-spacing: 0.02em;
+  }
+
+  .header-meta { display: flex; gap: 8px; flex-wrap: wrap; }
+  .header-meta span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 11px;
+    border: 1px solid #e2c9aa;
+    border-radius: 999px;
+    background: rgba(255, 250, 240, 0.7);
+    color: var(--ink);
+    font-size: 11.5px;
+    letter-spacing: 0.03em;
+  }
+  .header-meta span::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--border);
+  }
+
+  main {
+    max-width: 1460px;
+    margin: 0 auto;
+    padding: 0 clamp(18px, 4vw, 52px) 46px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+
+  .instructions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    padding: 10px 16px;
+    border: 1px solid var(--line);
+    border-radius: 13px;
+    background: rgba(255, 250, 240, 0.72);
+    box-shadow: 0 4px 14px rgba(110, 69, 45, 0.04);
+    color: var(--ink);
+    font-size: 12px;
+  }
+  .instructions .tip { display: inline-flex; align-items: center; gap: 7px; }
+  .instructions strong { color: var(--ink-strong); font-weight: 700; }
+  .instructions .tip-dot {
+    width: 5px; height: 5px; border-radius: 50%;
+    background: var(--accent); opacity: 0.55; flex: 0 0 auto;
+  }
+
+  .workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 364px;
+    gap: 18px;
+    align-items: start;
+  }
+
+  .panel {
+    border: 1px solid #e6cfb4;
+    border-radius: var(--radius);
+    background: rgba(255, 250, 240, 0.93);
+    box-shadow: var(--shadow);
+  }
+
+  .canvas-panel { padding: 16px 18px 18px; min-width: 0; }
+
+  .canvas-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding-bottom: 12px;
+    border-bottom: 1px dashed #e8d6bf;
+  }
+
+  .canvas-title { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .canvas-title h2, .side-panel h2 {
+    margin: 0;
+    font-size: 14px;
+    letter-spacing: 0.06em;
+    font-weight: 800;
+  }
+  .canvas-title .sub { color: var(--muted); font-size: 11.5px; }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    border: 1px solid #e6cda9;
+    background: #f8ead5;
+    color: var(--ink);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+  }
+  .badge.live::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #6f9254;
+    box-shadow: 0 0 0 3px rgba(111, 146, 84, 0.16);
+  }
+
+  .canvas-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .checkline {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--ink);
+    font-size: 11.5px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .checkline input { accent-color: var(--ink); width: 14px; height: 14px; }
+
+  .stage-viewport {
+    margin-top: 14px;
+    padding: 32px;
+    border: 1px solid #d8c4aa;
+    border-radius: 14px;
+    background-color: #c9d5e2;
+    background-image:
+      radial-gradient(circle at 30% 20%, rgba(255, 255, 255, 0.5), transparent 48%),
+      linear-gradient(180deg, #dde6f0 0%, #c3d0de 100%);
+    overflow: auto;
+    scrollbar-color: #a9b8c7 transparent;
+    scrollbar-width: thin;
+    transition: background-color 160ms ease;
+  }
+
+  body.bg-dark .stage-viewport {
+    border-color: #3a444f;
+    background-color: #161b21;
+    background-image:
+      radial-gradient(circle at 50% 8%, rgba(86, 104, 122, 0.28), transparent 58%),
+      linear-gradient(180deg, #212932 0%, #12171c 100%);
+  }
+
+  body.bg-light .stage-viewport {
+    border-color: #c3cfdc;
+    background-color: #d8e1ec;
+    background-image:
+      radial-gradient(circle at 50% 8%, rgba(255, 255, 255, 0.55), transparent 60%),
+      linear-gradient(180deg, #e4ebf3 0%, #c6d3e1 100%);
+  }
+
+  body.bg-checker .stage-viewport {
+    border-color: #b7c2ce;
+    background-color: #cbd5df;
+    background-image:
+      linear-gradient(45deg, #e6ebf1 25%, transparent 25%, transparent 75%, #e6ebf1 75%),
+      linear-gradient(45deg, #e6ebf1 25%, transparent 25%, transparent 75%, #e6ebf1 75%);
+    background-size: 20px 20px;
+    background-position: 0 0, 10px 10px;
+  }
+
+  .stage-wrap {
+    width: max-content;
+    margin: 0 auto;
+    position: relative;
+  }
+
+  .stage-caption {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    margin-bottom: 8px;
+    color: #5d7185;
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+  body.bg-dark .stage-caption { color: #a9bacb; }
+
+  .stage {
+    line-height: 0;
+    border: 2px solid #5e7183;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #fffdf7;
+    box-shadow:
+      0 18px 38px rgba(32, 48, 63, 0.30),
+      0 2px 0 rgba(255, 255, 255, 0.7) inset;
+  }
+  body.bg-dark .stage {
+    border-color: #c2cdd8;
+    box-shadow:
+      0 22px 48px rgba(0, 0, 0, 0.58),
+      0 0 0 1px rgba(255, 255, 255, 0.10) inset;
+  }
+
+  #preview {
+    display: block;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: default;
+  }
+  #preview.dragging { cursor: grabbing !important; }
+
+  .stage-status {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 18px;
+    flex-wrap: wrap;
+    margin-top: 12px;
+    padding: 9px 12px;
+    border: 1px dashed #e4d0b6;
+    border-radius: 10px;
+    background: rgba(255, 253, 246, 0.65);
+    color: #9c7d62;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+  .stage-status strong { color: var(--ink-strong); font-weight: 700; }
+  .stage-status .derived { color: var(--ink); }
+
+  .sidebar {
+    position: sticky;
+    top: 16px;
+    align-self: start;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    min-width: 0;
+    max-height: calc(100vh - 32px);
+    overflow: auto;
+    padding-right: 3px;
+    scrollbar-color: #d8bd9d transparent;
+    scrollbar-width: thin;
+  }
+
+  .side-panel { padding: 15px 15px 16px; }
+  .side-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .side-head .count {
+    color: var(--muted);
+    font-size: 10.5px;
+    font-weight: 600;
+  }
+
+  .control { margin-bottom: 14px; }
+  .control:last-child { margin-bottom: 0; }
+  .control-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .control-name {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 7px;
+    color: var(--ink-strong);
+    font-size: 12px;
+    font-weight: 700;
+  }
+  .control-name em {
+    color: var(--muted);
+    font-size: 10px;
+    font-style: normal;
+    font-weight: 500;
+  }
+  .control-head output {
+    color: var(--ink-strong);
+    font-size: 12.5px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+  }
+
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    display: block;
+    width: 100%;
+    height: 6px;
+    margin: 9px 0 4px;
+    padding: 0;
+    border: 1px solid #e2c8a7;
+    border-radius: 999px;
+    background: linear-gradient(
+      90deg,
+      #c08a5e 0%,
+      #c08a5e var(--p, 50%),
+      #eddcc2 var(--p, 50%),
+      #eddcc2 100%
+    );
+    outline: none;
+    cursor: pointer;
+  }
+  input[type="range"]::-webkit-slider-runnable-track {
+    height: 4px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 16px;
+    height: 16px;
+    margin-top: -6px;
+    border-radius: 50%;
+    border: 2px solid var(--ink);
+    background: var(--paper-strong);
+    box-shadow: 0 1px 4px rgba(110, 69, 45, 0.28);
+  }
+  input[type="range"]::-moz-range-track {
+    height: 4px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+  }
+  input[type="range"]::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 2px solid var(--ink);
+    background: var(--paper-strong);
+    box-shadow: 0 1px 4px rgba(110, 69, 45, 0.28);
+  }
+  input[type="range"]:focus-visible {
+    box-shadow: 0 0 0 3px rgba(185, 121, 77, 0.22);
+  }
+
+  .control-scale {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: #b29a84;
+    font-size: 9.5px;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.02em;
+  }
+
+  .seg {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 3px;
+    padding: 3px;
+    border: 1px solid #e6d2b7;
+    border-radius: 10px;
+    background: #f6ead8;
+  }
+  .seg button {
+    appearance: none;
+    border: 0;
+    border-radius: 7px;
+    padding: 7px 4px;
+    background: transparent;
+    color: #9b7c63;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 120ms ease, color 120ms ease, box-shadow 120ms ease;
+  }
+  .seg button:hover { color: var(--ink-strong); }
+  .seg button[aria-pressed="true"] {
+    background: var(--paper-strong);
+    color: var(--ink-strong);
+    box-shadow: 0 1px 3px rgba(110, 69, 45, 0.16);
+  }
+
+  .text-input {
+    width: 100%;
+    height: 32px;
+    margin-top: 8px;
+    padding: 0 10px;
+    border: 1px solid #dfc4a3;
+    border-radius: 9px;
+    background: #fffdf7;
+    color: var(--ink-strong);
+    font-size: 12px;
+    outline: none;
+  }
+  .text-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(185, 121, 77, 0.14); }
+  .text-input:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  .zoom-row { display: flex; align-items: center; gap: 12px; }
+  .zoom-row input[type="range"] { margin: 0; }
+  .zoom-row output {
+    min-width: 42px;
+    text-align: right;
+    color: var(--ink-strong);
+    font-size: 12.5px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .preset-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 9px; }
+  .preset-btn {
+    appearance: none;
+    min-height: 29px;
+    border: 1px solid #dfc4a3;
+    border-radius: 8px;
+    background: var(--paper-strong);
+    color: var(--ink);
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease;
+  }
+  .preset-btn:hover { background: #f9edda; border-color: #d4ad80; }
+  .preset-btn.active {
+    border-color: var(--ink);
+    background: var(--ink);
+    color: #fffaf0;
+  }
+
+  .zoom-note {
+    margin: 7px 0 0;
+    color: #b29a84;
+    font-size: 9.5px;
+    line-height: 1.5;
+  }
+
+  .mini-label {
+    display: block;
+    margin: 13px 0 6px;
+    color: var(--muted);
+    font-size: 9.5px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+  }
+
+  .result-box {
+    margin: 0;
+    padding: 12px 14px;
+    border: 1px solid #e1c9ab;
+    border-radius: 11px;
+    background: #fffdf7;
+    color: #5c3c28;
+    font-family: "Cascadia Mono", Consolas, "Courier New", monospace;
+    font-size: 12.5px;
+    line-height: 1.85;
+    font-variant-numeric: tabular-nums;
+    white-space: pre;
+    overflow: auto;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  .result-box:focus { outline: 2px solid rgba(185, 121, 77, 0.35); outline-offset: 2px; }
+
+  .button-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 11px; }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 33px;
+    padding: 0 13px;
+    border: 1px solid #dfc4a3;
+    border-radius: 9px;
+    background: var(--paper-strong);
+    color: var(--ink-strong);
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease, transform 80ms ease;
+  }
+  .btn:hover { background: #f9edda; border-color: #d4ad80; }
+  .btn:active { transform: translateY(1px); }
+  .btn.primary {
+    border-color: var(--ink);
+    background: var(--ink);
+    color: #fffaf0;
+  }
+  .btn.primary:hover { background: var(--ink-strong); border-color: var(--ink-strong); }
+  .btn.grow { flex: 1 1 auto; }
+
+  .copy-status {
+    min-height: 16px;
+    margin: 8px 0 0;
+    color: var(--muted);
+    font-size: 10.5px;
+    line-height: 1.5;
+  }
+  .copy-status.ok { color: #5d7a42; font-weight: 700; }
+
+  .note {
+    margin: 9px 0 0;
+    color: var(--muted);
+    font-size: 10px;
+    line-height: 1.6;
+  }
+  .note strong { color: var(--ink); }
+
+  @media (max-width: 1180px) {
+    .workspace { grid-template-columns: 1fr; }
+    .sidebar {
+      position: static;
+      max-height: none;
+      overflow: visible;
+      padding-right: 0;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      align-items: start;
+    }
+    .sidebar .side-panel:last-child { grid-column: 1 / -1; }
+  }
+  @media (max-width: 720px) {
+    .sidebar { grid-template-columns: 1fr; }
+    .sidebar .side-panel:last-child { grid-column: auto; }
+    .stage-viewport { padding: 14px; }
+  }
+</style>
+</head>
+<body class="bg-dark">
+
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 32 32" fill="none" stroke="#8e5e43" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="17" width="24" height="10" rx="5" fill="#fdf9ed"/>
+        <path d="M8 22h5.5"/>
+        <path d="M21 19.5v5M24 22h.01"/>
+      </svg>
+    </div>
+    <div>
+      <h1>桌宠底栏调参器</h1>
+      <p>数字 / 时间显示位置 · 272 × 331 逻辑窗口 · 单文件离线工具</p>
+    </div>
+  </div>
+  <div class="header-meta">
+    <span>1 逻辑像素 = 1 CSS 像素</span>
+    <span>纯 file:// 可用</span>
+    <span>只调参，不改源码</span>
+  </div>
+</header>
+
+<main>
+  <div class="instructions">
+    <span class="tip"><span class="tip-dot"></span>拖动底栏<strong>左边缘</strong>调整 <strong>CounterX</strong></span>
+    <span class="tip"><span class="tip-dot"></span>拖动<strong>数字文字</strong>调整 <strong>TextPaddingX / TextOffsetY</strong></span>
+    <span class="tip"><span class="tip-dot"></span>调好后点「复制参数」，把四行值发给我们改 <strong>PetComposer.cs</strong> 常量</span>
+  </div>
+
+  <div class="workspace">
+    <section class="panel canvas-panel">
+      <div class="canvas-head">
+        <div class="canvas-title">
+          <h2>实时预览</h2>
+          <span class="sub">底栏与文字的精确坐标</span>
+        </div>
+        <div class="canvas-tools">
+          <span class="badge live">实时</span>
+          <label class="checkline"><input type="checkbox" id="guidesToggle" checked>坐标标注</label>
+          <label class="checkline"><input type="checkbox" id="barGuidesToggle" checked>底栏参考线</label>
+          <label class="checkline"><input type="checkbox" id="strokeToggle" checked>底栏描边</label>
+        </div>
+      </div>
+
+      <div class="stage-viewport">
+        <div class="stage-wrap">
+          <div class="stage-caption">
+            <span>窗口 272 × 331</span>
+            <span id="zoomCaption">深色桌面 · 1.0x</span>
+          </div>
+          <div class="stage">
+            <canvas id="preview" width="272" height="331" aria-label="桌宠底栏坐标预览"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <div class="stage-status">
+        <span class="derived" id="derivedReadout">底栏 202 × 32 · 右边缘 226 · 底边 331 · 文字起点 (35, 316)</span>
+        <span>角色区 <strong>24, 120 · 200 × 200</strong></span>
+      </div>
+    </section>
+
+    <aside class="sidebar">
+      <section class="panel side-panel">
+        <div class="side-head">
+          <h2>布局参数</h2>
+          <span class="count">当前 C# 值 · 24 / 299 / 18 / 2</span>
+        </div>
+
+        <div class="control">
+          <div class="control-head">
+            <span class="control-name">CounterX <em>底栏左边缘</em></span>
+            <output id="counterXVal" for="counterX">24</output>
+          </div>
+          <input type="range" id="counterX" min="0" max="80" step="1" value="24">
+          <div class="control-scale"><span>0</span><span>80 px</span></div>
+        </div>
+
+        <div class="control">
+          <div class="control-head">
+            <span class="control-name">InfoY <em>底栏顶部；越大越矮</em></span>
+            <output id="infoYVal" for="infoY">299</output>
+          </div>
+          <input type="range" id="infoY" min="270" max="330" step="1" value="299">
+          <div class="control-scale"><span>270</span><span>330 px</span></div>
+        </div>
+
+        <div class="control">
+          <div class="control-head">
+            <span class="control-name">TextPaddingX <em>文字左内边距</em></span>
+            <output id="textPaddingXVal" for="textPaddingX">11</output>
+          </div>
+          <input type="range" id="textPaddingX" min="0" max="40" step="1" value="11">
+          <div class="control-scale"><span>0</span><span>40 px</span></div>
+        </div>
+
+        <div class="control">
+          <div class="control-head">
+            <span class="control-name">TextOffsetY <em>文字整体下移</em></span>
+            <output id="textOffsetYVal" for="textOffsetY">1</output>
+          </div>
+          <input type="range" id="textOffsetY" min="-10" max="12" step="1" value="1">
+          <div class="control-scale"><span>−10</span><span>+12 px</span></div>
+        </div>
+      </section>
+
+      <section class="panel side-panel">
+        <div class="side-head">
+          <h2>预览设置</h2>
+          <span class="count">仅影响预览</span>
+        </div>
+
+        <div class="zoom-row">
+          <input type="range" id="zoom" min="0.5" max="2" step="0.1" value="1" aria-label="预览缩放">
+          <output id="zoomVal" for="zoom">1.0x</output>
+        </div>
+        <div class="preset-row">
+          <button type="button" class="preset-btn active" data-zoom="1">1x</button>
+          <button type="button" class="preset-btn" data-zoom="2">2x</button>
+          <button type="button" class="preset-btn" data-zoom="3">3x</button>
+        </div>
+        <p class="zoom-note">滑块范围 0.5x–2x；3x 预设便于放大检查，逻辑坐标不变。</p>
+
+        <span class="mini-label">预览背景</span>
+        <div class="seg" role="group" aria-label="预览背景">
+          <button type="button" data-bg="light" aria-pressed="false">浅色桌面</button>
+          <button type="button" data-bg="dark" aria-pressed="true">深色桌面</button>
+          <button type="button" data-bg="checker" aria-pressed="false">棋盘格</button>
+        </div>
+
+        <span class="mini-label">文本模式</span>
+        <div class="seg" role="group" aria-label="文本模式">
+          <button type="button" data-mode="number" aria-pressed="true">数字</button>
+          <button type="button" data-mode="clock" aria-pressed="false">时间</button>
+          <button type="button" data-mode="loggedOut" aria-pressed="false">未登录</button>
+        </div>
+        <input class="text-input" id="numberText" type="text" value="123456" maxlength="40"
+               autocomplete="off" spellcheck="false" aria-label="数字文本">
+
+        <p class="note">字体：Microsoft YaHei UI，18px，Bold。时间示例固定为 <strong>12:34</strong>。<br>描边、渐变与投影仅用于预览辨认；实际底栏为纯色奶油填充。</p>
+      </section>
+
+      <section class="panel side-panel">
+        <div class="side-head">
+          <h2>参数结果</h2>
+          <span class="count">发给助手即可</span>
+        </div>
+
+        <pre class="result-box" id="paramResult" tabindex="0">CounterX = 24
+InfoY = 299
+TextPaddingX = 11
+TextOffsetY = 1</pre>
+
+        <div class="button-row">
+          <button type="button" class="btn primary grow" id="copyBtn">复制参数</button>
+          <button type="button" class="btn" id="resetBtn">恢复当前值</button>
+        </div>
+        <p class="copy-status" id="copyStatus" role="status" aria-live="polite"></p>
+      </section>
+    </aside>
+  </div>
+</main>
+
+<script>
+(() => {
+  "use strict";
+
+  // ---- 与 src/Pet/PetComposer.cs 对齐的真实参数 ----
+  const W = 272;
+  const H = 331;
+  const CAT = { x: 24, y: 120, w: 200, h: 200 };
+  const BAR_RIGHT = 226;          // ToolbarX 165 + ToolbarW 61
+  const TOOLBAR_X = 165;
+  const TOOLBAR_W = 61;
+  const KEYBOARD = { x: 167, w: 24 };   // y = InfoY, h = 32
+  const MENU = { x: 194, w: 26 };      // y = InfoY, h = 32
+  const ZONE_H = 32;
+  const RADIUS = 16;
+
+  const CREAM = "#fdf9ed";
+  const INK = "#8e5e43";
+  const INK_STRONG = "#6e452d";
+  const BORDER = "#e7b77c";
+  const LOGGED_OUT = "#b34a3f";
+
+  const DEFAULTS = Object.freeze({
+    counterX: 24,
+    infoY: 299,
+    textPaddingX: 11,
+    textOffsetY: 1
+  });
+  const LIMITS = Object.freeze({
+    counterX: [0, 80],
+    infoY: [270, 330],
+    textPaddingX: [0, 40],
+    textOffsetY: [-10, 12],
+    zoom: [0.5, 2]
+  });
+  const PARAM_KEYS = ["counterX", "infoY", "textPaddingX", "textOffsetY"];
+
+  const state = {
+    ...DEFAULTS,
+    zoom: 1,
+    mode: "number",
+    numberText: "123456",
+    guides: true,
+    barGuides: true,
+    barStroke: true,
+    background: "dark"
+  };
+
+  const BACKGROUND_LABELS = { light: "浅色桌面", dark: "深色桌面", checker: "棋盘格" };
+
+  const canvas = document.getElementById("preview");
+  const ctx = canvas.getContext("2d");
+  const stageCaption = document.getElementById("zoomCaption");
+  const derivedReadout = document.getElementById("derivedReadout");
+  const resultBox = document.getElementById("paramResult");
+  const copyStatus = document.getElementById("copyStatus");
+  const numberInput = document.getElementById("numberText");
+  const zoomInput = document.getElementById("zoom");
+  const zoomVal = document.getElementById("zoomVal");
+  const presetBtns = Array.from(document.querySelectorAll("[data-zoom]"));
+  const modeBtns = Array.from(document.querySelectorAll("[data-mode]"));
+  const bgBtns = Array.from(document.querySelectorAll("[data-bg]"));
+
+  const controlEls = {
+    counterX: document.getElementById("counterX"),
+    infoY: document.getElementById("infoY"),
+    textPaddingX: document.getElementById("textPaddingX"),
+    textOffsetY: document.getElementById("textOffsetY")
+  };
+  const outputEls = {
+    counterX: document.getElementById("counterXVal"),
+    infoY: document.getElementById("infoYVal"),
+    textPaddingX: document.getElementById("textPaddingXVal"),
+    textOffsetY: document.getElementById("textOffsetYVal")
+  };
+
+  let textBox = null;
+  let hover = null;
+  let drag = null;
+  let statusTimer = 0;
+
+  // ---- 小工具 ----
+  const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+
+  function roundRectPath(c, x, y, w, h, r) {
+    const rr = Math.max(0, Math.min(r, w / 2, h / 2));
+    c.beginPath();
+    c.moveTo(x + rr, y);
+    c.arcTo(x + w, y, x + w, y + h, rr);
+    c.arcTo(x + w, y + h, x, y + h, rr);
+    c.arcTo(x, y + h, x, y, rr);
+    c.arcTo(x, y, x + w, y, rr);
+    c.closePath();
+  }
+
+  function paintRange(input) {
+    const min = Number(input.min);
+    const max = Number(input.max);
+    const val = Number(input.value);
+    const p = max === min ? 0 : ((val - min) / (max - min)) * 100;
+    input.style.setProperty("--p", `${clamp(p, 0, 100)}%`);
+  }
+
+  function currentText() {
+    if (state.mode === "clock") return "12:34";
+    if (state.mode === "loggedOut") return "未登录";
+    return state.numberText;
+  }
+
+  function textPoint() {
+    const barH = H - state.infoY;
+    return {
+      x: state.counterX + state.textPaddingX,
+      y: state.infoY + barH / 2 + state.textOffsetY,
+      barH
+    };
+  }
+
+  function setStatus(message, ok) {
+    copyStatus.textContent = message;
+    copyStatus.classList.toggle("ok", !!ok);
+    window.clearTimeout(statusTimer);
+    if (message) {
+      statusTimer = window.setTimeout(() => {
+        copyStatus.textContent = "";
+        copyStatus.classList.remove("ok");
+      }, 3200);
+    }
+  }
+
+  // ---- 渲染 ----
+  function render() {
+    const zoom = state.zoom;
+    const dpr = window.devicePixelRatio || 1;
+    const cssW = W * zoom;
+    const cssH = H * zoom;
+    const bw = Math.max(1, Math.round(cssW * dpr));
+    const bh = Math.max(1, Math.round(cssH * dpr));
+
+    if (canvas.width !== bw || canvas.height !== bh) {
+      canvas.width = bw;
+      canvas.height = bh;
+    }
+    canvas.style.width = `${cssW}px`;
+    canvas.style.height = `${cssH}px`;
+
+    ctx.setTransform(bw / W, 0, 0, bh / H, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    ctx.imageSmoothingEnabled = true;
+
+    drawDesktop();
+
+    const bar = {
+      x: state.counterX,
+      y: state.infoY,
+      w: BAR_RIGHT - state.counterX,
+      h: H - state.infoY
+    };
+    const tp = textPoint();
+
+    drawCharacterArea();
+    if (bar.w > 0 && bar.h > 0) {
+      drawBar(bar);
+      if (state.barGuides) drawBarGuides(bar, tp);
+    }
+
+    const text = currentText();
+    const fontPx = 18;
+    ctx.font = `bold ${fontPx}px "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", sans-serif`;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+
+    textBox = null;
+    if (text) {
+      const metrics = ctx.measureText(text);
+      const ascent = Number.isFinite(metrics.actualBoundingBoxAscent)
+        ? metrics.actualBoundingBoxAscent : fontPx * 0.8;
+      const descent = Number.isFinite(metrics.actualBoundingBoxDescent)
+        ? metrics.actualBoundingBoxDescent : fontPx * 0.2;
+      textBox = {
+        x1: tp.x - 2,
+        x2: tp.x + metrics.width + 2,
+        y1: tp.y - ascent - 2,
+        y2: tp.y + descent + 2
+      };
+
+      ctx.fillStyle = state.mode === "loggedOut" ? LOGGED_OUT : INK_STRONG;
+      ctx.fillText(text, tp.x, tp.y);
+    }
+
+    drawKeyboardIcon();
+    drawMenuIcon();
+
+    if (state.guides) drawGuides(bar, tp);
+
+    const hoverColor = state.background === "dark" ? "#ffb37e" : "#a44a1f";
+
+    if (hover === "left" || (drag && drag.kind === "left")) {
+      ctx.save();
+      ctx.strokeStyle = hoverColor;
+      ctx.lineWidth = 2 / zoom;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(state.counterX, Math.max(0, state.infoY - 2));
+      ctx.lineTo(state.counterX, H);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (textBox && (hover === "text" || (drag && drag.kind === "text"))) {
+      ctx.save();
+      const pad = 3 / zoom;
+      ctx.strokeStyle = hoverColor;
+      ctx.lineWidth = 1 / zoom;
+      ctx.setLineDash([4 / zoom, 3 / zoom]);
+      roundRectPath(ctx, textBox.x1 - pad, textBox.y1 - pad,
+        textBox.x2 - textBox.x1 + pad * 2, textBox.y2 - textBox.y1 + pad * 2, 4 / zoom);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    updateReadout(bar, tp);
+  }
+
+  function drawDesktop() {
+    const bg = state.background;
+    const zoom = state.zoom;
+
+    if (bg === "dark") {
+      const grad = ctx.createLinearGradient(0, 0, 0, H);
+      grad.addColorStop(0, "#2a333e");
+      grad.addColorStop(0.55, "#1b222a");
+      grad.addColorStop(1, "#10151a");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+      drawDeskGrid("rgba(255, 255, 255, 0.045)", zoom);
+    } else if (bg === "light") {
+      const grad = ctx.createLinearGradient(0, 0, 0, H);
+      grad.addColorStop(0, "#e8eef5");
+      grad.addColorStop(1, "#c6d3e2");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+      drawDeskGrid("rgba(52, 78, 104, 0.075)", zoom);
+    } else {
+      const tile = 10;
+      for (let y = 0; y < H; y += tile) {
+        for (let x = 0; x < W; x += tile) {
+          const even = ((x / tile) + (y / tile)) % 2 === 0;
+          ctx.fillStyle = even ? "#e5eaf0" : "#c6d1dd";
+          ctx.fillRect(x, y, tile, tile);
+        }
+      }
+    }
+  }
+
+  function drawDeskGrid(color, zoom) {
+    const step = 16;
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1 / zoom;
+    ctx.beginPath();
+    for (let x = step; x < W; x += step) {
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, H);
+    }
+    for (let y = step; y < H; y += step) {
+      ctx.moveTo(0, y);
+      ctx.lineTo(W, y);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawCharacterArea() {
+    const cx = CAT.x + CAT.w / 2;
+    const cy = CAT.y + CAT.h / 2;
+    const dark = state.background === "dark";
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, CAT.w / 2, 0, Math.PI * 2);
+    ctx.fillStyle = dark ? "rgba(255, 255, 255, 0.055)" : "rgba(255, 255, 255, 0.34)";
+    ctx.fill();
+    ctx.strokeStyle = dark ? "rgba(186, 204, 220, 0.36)" : "rgba(58, 88, 114, 0.34)";
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([6, 5]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = dark ? "#a7b9c9" : "#566d81";
+    ctx.font = 'bold 13px "Microsoft YaHei UI", "Microsoft YaHei", sans-serif';
+    ctx.fillText("角色区域", cx, cy - 7);
+    ctx.fillStyle = dark ? "#8296a9" : "#72879a";
+    ctx.font = '10px "Microsoft YaHei UI", "Microsoft YaHei", sans-serif';
+    ctx.fillText("24, 120 · 200 × 200", cx, cy + 12);
+    ctx.restore();
+  }
+
+  function drawBar(bar) {
+    const dark = state.background === "dark";
+
+    // 轻微投影 + 竖向奶油渐变，保证底栏不和大面积背景糊在一起。
+    ctx.save();
+    roundRectPath(ctx, bar.x, bar.y, bar.w, bar.h, RADIUS);
+    ctx.shadowColor = dark ? "rgba(0, 0, 0, 0.58)" : "rgba(26, 45, 64, 0.30)";
+    ctx.shadowBlur = dark ? 15 : 11;
+    ctx.shadowOffsetY = dark ? 5 : 4;
+    const grad = ctx.createLinearGradient(0, bar.y, 0, bar.y + bar.h);
+    grad.addColorStop(0, "#fffdf8");
+    grad.addColorStop(0.52, CREAM);
+    grad.addColorStop(1, "#f5ecd9");
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.restore();
+
+    if (state.barStroke) {
+      ctx.save();
+      roundRectPath(ctx, bar.x, bar.y, bar.w, bar.h, RADIUS);
+      ctx.strokeStyle = dark ? "#e3b57e" : "#9a6238";
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  function drawBarGuides(bar, tp) {
+    if (bar.w < 4 || bar.h < 4) return;
+    const zoom = state.zoom;
+
+    ctx.save();
+    roundRectPath(ctx, bar.x, bar.y, bar.w, bar.h, RADIUS);
+    ctx.clip();
+    ctx.lineWidth = 1 / zoom;
+
+    // 文字左内边距参考线
+    ctx.strokeStyle = "rgba(112, 72, 45, 0.30)";
+    ctx.setLineDash([3 / zoom, 3 / zoom]);
+    ctx.beginPath();
+    ctx.moveTo(tp.x, bar.y);
+    ctx.lineTo(tp.x, bar.y + bar.h);
+    ctx.stroke();
+
+    // 底栏水平 / 垂直中心线（冷色，和奶油底区分）
+    ctx.strokeStyle = "rgba(61, 94, 122, 0.30)";
+    ctx.beginPath();
+    ctx.moveTo(bar.x, bar.y + bar.h / 2);
+    ctx.lineTo(bar.x + bar.w, bar.y + bar.h / 2);
+    ctx.moveTo(bar.x + bar.w / 2, bar.y);
+    ctx.lineTo(bar.x + bar.w / 2, bar.y + bar.h);
+    ctx.stroke();
+
+    // 文字实际垂直中心（含 TextOffsetY）
+    ctx.strokeStyle = "rgba(176, 82, 55, 0.34)";
+    ctx.setLineDash([2 / zoom, 4 / zoom]);
+    ctx.beginPath();
+    ctx.moveTo(bar.x, tp.y);
+    ctx.lineTo(bar.x + bar.w, tp.y);
+    ctx.stroke();
+
+    ctx.setLineDash([]);
+    ctx.fillStyle = "rgba(61, 94, 122, 0.42)";
+    ctx.beginPath();
+    ctx.arc(bar.x + bar.w / 2, bar.y + bar.h / 2, 1.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawKeyboardIcon() {
+    const y = state.infoY;
+    const pad = 3.2;
+    const iconH = 10;
+    const stroke = 2.2;
+    const r = {
+      x: KEYBOARD.x + pad,
+      y: y + (ZONE_H - iconH) / 2,
+      w: KEYBOARD.w - pad * 2,
+      h: iconH
+    };
+
+    ctx.save();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = stroke;
+    ctx.lineJoin = "round";
+    roundRectPath(ctx, r.x, r.y, r.w, r.h, 2.6);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(r.x + r.w * 0.34, r.y + r.h / 2);
+    ctx.lineTo(r.x + r.w * 0.66, r.y + r.h / 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawMenuIcon() {
+    const y = state.infoY;
+    const stroke = 2.2;
+    const cx = MENU.x + MENU.w / 2;
+    const cy = y + ZONE_H / 2;
+    const half = MENU.w * 0.34;
+
+    ctx.save();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = stroke;
+    ctx.lineCap = "round";
+    for (let i = -1; i <= 1; i++) {
+      ctx.beginPath();
+      ctx.moveTo(cx - half, cy + i * 5);
+      ctx.lineTo(cx + half, cy + i * 5);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawGuides(bar, tp) {
+    const zoom = state.zoom;
+    const inv = 1 / zoom;
+    const lineW = 1 * inv;
+    const dash = [5 * inv, 4 * inv];
+    const dark = state.background === "dark";
+    const checker = state.background === "checker";
+    const guideStroke = dark ? "rgba(126, 202, 235, 0.82)" : "rgba(36, 94, 124, 0.78)";
+    const guideFill = dark ? "#a5ddf4" : "#1e5f7c";
+    const halo = dark ? "rgba(12, 18, 24, 0.92)" : checker ? "rgba(238, 243, 249, 0.94)" : "rgba(252, 250, 244, 0.95)";
+    const originColor = dark ? "#ff9b6b" : "#b44d25";
+
+    ctx.save();
+    ctx.strokeStyle = guideStroke;
+    ctx.lineWidth = lineW;
+    ctx.setLineDash(dash);
+
+    ctx.beginPath();
+    // 底栏左边缘
+    ctx.moveTo(state.counterX, Math.max(0, state.infoY - 10 * inv));
+    ctx.lineTo(state.counterX, H);
+    // 底栏顶部
+    ctx.moveTo(0, state.infoY);
+    ctx.lineTo(W, state.infoY);
+    // 底栏右边缘（固定 226）
+    ctx.moveTo(BAR_RIGHT, state.infoY);
+    ctx.lineTo(BAR_RIGHT, H);
+    // 窗口底边
+    ctx.moveTo(0, H);
+    ctx.lineTo(W, H);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.font = `700 ${9.5 * inv}px "Microsoft YaHei UI", "Microsoft YaHei", sans-serif`;
+    ctx.lineWidth = 3 * inv;
+    ctx.strokeStyle = halo;
+    ctx.fillStyle = guideFill;
+
+    drawGuideLabel(`CounterX ${state.counterX}`, state.counterX + 4 * inv, state.infoY - 4 * inv, "left", "bottom");
+    drawGuideLabel(`InfoY ${state.infoY}`, W - 4 * inv, state.infoY - 4 * inv, "right", "bottom");
+    drawGuideLabel("226", BAR_RIGHT + 4 * inv, state.infoY + Math.max(bar.h / 2, 12 * inv), "left", "middle");
+    drawGuideLabel("331", W - 4 * inv, H - 4 * inv, "right", "bottom");
+    drawGuideLabel("0,0", 4 * inv, 4 * inv, "left", "top");
+
+    // 文字起点十字
+    ctx.strokeStyle = originColor;
+    ctx.fillStyle = originColor;
+    ctx.lineWidth = 1.4 * inv;
+    const arm = 4 * inv;
+    ctx.beginPath();
+    ctx.moveTo(tp.x - arm, tp.y);
+    ctx.lineTo(tp.x + arm, tp.y);
+    ctx.moveTo(tp.x, tp.y - arm);
+    ctx.lineTo(tp.x, tp.y + arm);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(tp.x, tp.y, 2 * inv, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+
+    function drawGuideLabel(text, x, y, align, baseline) {
+      ctx.textAlign = align;
+      ctx.textBaseline = baseline;
+      ctx.strokeText(text, x, y);
+      ctx.fillText(text, x, y);
+    }
+  }
+
+  function updateReadout(bar, tp) {
+    const ty = Number.isInteger(tp.y) ? tp.y : tp.y.toFixed(1);
+    derivedReadout.textContent =
+      `底栏 ${bar.w} × ${bar.h} · 右边缘 ${BAR_RIGHT} · 底边 ${H} · 文字起点 (${tp.x}, ${ty})`;
+  }
+
+  // ---- UI 同步 ----
+  function syncControls() {
+    for (const key of PARAM_KEYS) {
+      const input = controlEls[key];
+      input.value = String(state[key]);
+      outputEls[key].textContent = String(state[key]);
+      paintRange(input);
+    }
+
+    zoomInput.value = String(clamp(state.zoom, LIMITS.zoom[0], LIMITS.zoom[1]));
+    zoomVal.textContent = `${state.zoom.toFixed(1)}x`;
+    stageCaption.textContent = `${BACKGROUND_LABELS[state.background]} · ${state.zoom.toFixed(1)}x`;
+    paintRange(zoomInput);
+
+    document.body.classList.remove("bg-light", "bg-dark", "bg-checker");
+    document.body.classList.add(`bg-${state.background}`);
+    for (const btn of bgBtns) {
+      btn.setAttribute("aria-pressed", btn.dataset.bg === state.background ? "true" : "false");
+    }
+
+    for (const btn of presetBtns) {
+      btn.classList.toggle("active", Number(btn.dataset.zoom) === state.zoom);
+    }
+
+    resultBox.textContent =
+      `CounterX = ${state.counterX}\n` +
+      `InfoY = ${state.infoY}\n` +
+      `TextPaddingX = ${state.textPaddingX}\n` +
+      `TextOffsetY = ${state.textOffsetY}`;
+  }
+
+  function updateModeUI() {
+    for (const btn of modeBtns) {
+      const on = btn.dataset.mode === state.mode;
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    }
+    numberInput.disabled = state.mode !== "number";
+  }
+
+  // ---- 画布坐标与拖动 ----
+  function toLogical(event) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: ((event.clientX - rect.left) / rect.width) * W,
+      y: ((event.clientY - rect.top) / rect.height) * H
+    };
+  }
+
+  function hitTest(p) {
+    const tol = 6 / state.zoom;
+    if (Math.abs(p.x - state.counterX) <= tol &&
+        p.y >= state.infoY - tol && p.y <= H + tol) {
+      return "left";
+    }
+    if (textBox) {
+      const pad = 4 / state.zoom;
+      if (p.x >= textBox.x1 - pad && p.x <= textBox.x2 + pad &&
+          p.y >= textBox.y1 - pad && p.y <= textBox.y2 + pad) {
+        return "text";
+      }
+    }
+    return null;
+  }
+
+  canvas.addEventListener("pointerdown", (event) => {
+    const p = toLogical(event);
+    const hit = hitTest(p);
+    if (!hit) return;
+
+    drag = {
+      kind: hit,
+      startX: p.x,
+      startY: p.y,
+      base: {
+        counterX: state.counterX,
+        textPaddingX: state.textPaddingX,
+        textOffsetY: state.textOffsetY
+      }
+    };
+    hover = hit;
+    canvas.setPointerCapture(event.pointerId);
+    canvas.classList.add("dragging");
+    render();
+    event.preventDefault();
+  });
+
+  canvas.addEventListener("pointermove", (event) => {
+    if (drag) {
+      const p = toLogical(event);
+      const dx = p.x - drag.startX;
+      const dy = p.y - drag.startY;
+
+      if (drag.kind === "left") {
+        state.counterX = clamp(
+          Math.round(drag.base.counterX + dx),
+          LIMITS.counterX[0], LIMITS.counterX[1]
+        );
+      } else {
+        state.textPaddingX = clamp(
+          Math.round(drag.base.textPaddingX + dx),
+          LIMITS.textPaddingX[0], LIMITS.textPaddingX[1]
+        );
+        state.textOffsetY = clamp(
+          Math.round(drag.base.textOffsetY + dy),
+          LIMITS.textOffsetY[0], LIMITS.textOffsetY[1]
+        );
+      }
+      syncControls();
+      render();
+      event.preventDefault();
+      return;
+    }
+
+    const hit = hitTest(toLogical(event));
+    if (hit !== hover) {
+      hover = hit;
+      canvas.style.cursor = hit === "left" ? "ew-resize" : hit === "text" ? "move" : "default";
+      render();
+    }
+  });
+
+  function endDrag(event) {
+    if (!drag) return;
+    try {
+      canvas.releasePointerCapture(event.pointerId);
+    } catch (_) { /* 指针可能已释放 */ }
+    drag = null;
+    canvas.classList.remove("dragging");
+    const hit = hitTest(toLogical(event));
+    hover = hit;
+    canvas.style.cursor = hit === "left" ? "ew-resize" : hit === "text" ? "move" : "default";
+    render();
+  }
+
+  canvas.addEventListener("pointerup", endDrag);
+  canvas.addEventListener("pointercancel", (event) => {
+    if (!drag) return;
+    drag = null;
+    canvas.classList.remove("dragging");
+    hover = null;
+    canvas.style.cursor = "default";
+    render();
+  });
+  canvas.addEventListener("pointerleave", () => {
+    if (drag) return;
+    if (hover !== null) {
+      hover = null;
+      canvas.style.cursor = "default";
+      render();
+    }
+  });
+
+  // ---- 控件事件 ----
+  for (const key of PARAM_KEYS) {
+    controlEls[key].addEventListener("input", (event) => {
+      state[key] = Number(event.target.value);
+      syncControls();
+      render();
+    });
+  }
+
+  numberInput.addEventListener("input", () => {
+    state.numberText = numberInput.value;
+    render();
+  });
+
+  for (const btn of modeBtns) {
+    btn.addEventListener("click", () => {
+      state.mode = btn.dataset.mode;
+      updateModeUI();
+      render();
+    });
+  }
+
+  zoomInput.addEventListener("input", () => {
+    setZoom(Number(zoomInput.value), true);
+  });
+
+  for (const btn of presetBtns) {
+    btn.addEventListener("click", () => {
+      setZoom(Number(btn.dataset.zoom), false);
+    });
+  }
+
+  for (const btn of bgBtns) {
+    btn.addEventListener("click", () => {
+      state.background = btn.dataset.bg;
+      syncControls();
+      render();
+    });
+  }
+
+  function setZoom(value, fromSlider) {
+    state.zoom = clamp(value, 0.5, 3);
+    if (!fromSlider) {
+      // 滑块上限 2x；3x 预设时滑块停在 2x，但预览按 3x 绘制。
+      zoomInput.value = String(clamp(state.zoom, LIMITS.zoom[0], LIMITS.zoom[1]));
+    }
+    syncControls();
+    render();
+  }
+
+  document.getElementById("guidesToggle").addEventListener("change", (event) => {
+    state.guides = event.target.checked;
+    render();
+  });
+
+  document.getElementById("barGuidesToggle").addEventListener("change", (event) => {
+    state.barGuides = event.target.checked;
+    render();
+  });
+
+  document.getElementById("strokeToggle").addEventListener("change", (event) => {
+    state.barStroke = event.target.checked;
+    render();
+  });
+
+  document.getElementById("resetBtn").addEventListener("click", () => {
+    Object.assign(state, DEFAULTS);
+    syncControls();
+    render();
+    setStatus("已恢复当前值：24 / 299 / 18 / 2", true);
+  });
+
+  // ---- 复制参数（clipboard 不可用时选中文本回退） ----
+  document.getElementById("copyBtn").addEventListener("click", async () => {
+    const text = resultBox.textContent;
+    try {
+      if (!navigator.clipboard || !navigator.clipboard.writeText) {
+        throw new Error("clipboard unavailable");
+      }
+      const write = navigator.clipboard.writeText(text);
+      write.catch(() => {});
+      // 某些浏览器/内嵌环境里 writeText 会一直挂起等权限，超时后走选中文本回退。
+      await Promise.race([
+        write,
+        new Promise((_, reject) => window.setTimeout(() => reject(new Error("clipboard timeout")), 900))
+      ]);
+      setStatus("已复制，可直接粘贴给我们。", true);
+      return;
+    } catch (_) {
+      // file:// 或权限受限时回退：选中文本 + execCommand。
+    }
+
+    const selection = window.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(resultBox);
+    selection.removeAllRanges();
+    selection.addRange(range);
+
+    let copied = false;
+    try {
+      copied = document.execCommand("copy");
+    } catch (_) {
+      copied = false;
+    }
+    setStatus(
+      copied ? "已复制（回退方式），可直接粘贴。" : "已选中参数文本，请按 Ctrl+C 复制。",
+      copied
+    );
+  });
+
+  // ---- 初始化 ----
+  syncControls();
+  updateModeUI();
+  render();
+
+  window.addEventListener("resize", render);
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => render()).catch(() => {});
+  }
+})();
+</script>
+</body>
+</html>
