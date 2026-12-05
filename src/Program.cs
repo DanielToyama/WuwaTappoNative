@@ -49,6 +49,7 @@ static class Program
             }
         }
         CleanupObsoleteUpdatePackages();
+        BundleCacheCleaner.CleanupObsoleteExtractionsAsync();
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);

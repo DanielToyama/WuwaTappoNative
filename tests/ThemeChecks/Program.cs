@@ -47,6 +47,7 @@ internal static class Program
             CheckCompatibilityGate();
             CheckUpdateVersionOrdering();
             CheckUpdateCacheCleanup();
+            CheckBundleCacheCleanup();
             CheckReleaseNotesLocalization();
             CheckControllerProtocolExtensionWiring();
             CheckAuthStateBasics();
@@ -1715,6 +1716,37 @@ internal static class Program
                !UpdateChecker.IsBetaVersion("0.3.1+abc"),
             "Update channel must distinguish beta and stable display versions.");
         Console.WriteLine("PASS: beta/stable update version ordering and channel detection.");
+    }
+
+    static void CheckBundleCacheCleanup()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "wuwa-bundle-" + Guid.NewGuid().ToString("N"));
+        string app = Path.Combine(root, ".net", "WuwatappoNative");
+        string current = Path.Combine(app, "current-hash");
+        string old1 = Path.Combine(app, "old-hash-1");
+        string old2 = Path.Combine(app, "old-hash-2");
+        try
+        {
+            Directory.CreateDirectory(current);
+            Directory.CreateDirectory(old1);
+            Directory.CreateDirectory(old2);
+            File.WriteAllText(Path.Combine(old1, "payload.bin"), "x");
+            File.WriteAllText(Path.Combine(app, "keep.txt"), "x");
+
+            Assert(BundleCacheCleaner.CleanupObsoleteExtractions(current + Path.DirectorySeparatorChar) == 2,
+                "Only sibling bundle extraction directories may be deleted.");
+            Assert(Directory.Exists(current) && !Directory.Exists(old1) && !Directory.Exists(old2),
+                "The current extraction directory must be preserved while old ones are removed.");
+            Assert(File.Exists(Path.Combine(app, "keep.txt")),
+                "Files outside extraction hash directories must be preserved.");
+            Assert(BundleCacheCleaner.CleanupObsoleteExtractions(Path.Combine(root, "bin")) == 0,
+                "Non-single-file directories must not be scanned.");
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
+        }
+        Console.WriteLine("PASS: single-file bundle extraction cleanup removes stale version directories.");
     }
 
     static void CheckUpdateCacheCleanup()
