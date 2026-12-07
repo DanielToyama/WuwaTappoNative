@@ -102,8 +102,9 @@ public sealed class App : ApplicationContext
         Leaderboard = new LeaderboardService(
             Cfg, Catalog, LoadBagArrayAsync, () => Auth.TotalClickConsume);
         ServerChan = new ServerChanService();
-        // 未登录/游客时不再自动发送 start/exit/chest；登录后恢复。
-        ServerChan.AccountActive = () => Auth.IsLoggedIn;
+        // 未登录/游客/登录态异常时不再自动发送 start/exit/chest；正常登录后恢复。
+        ServerChan.AccountActive = () => !Cfg.GuestMode && Auth.IsLoggedIn
+            && Auth.State is not (AuthState.Conflict or AuthState.Invalid or AuthState.NetworkUnknown);
         SystemEvents.SessionEnding += OnSessionEnding;
         _clickUserId = Auth.UserId;
         Room = new RoomManager(Auth, Cfg, () => OnlineBlockedReason);
@@ -725,12 +726,19 @@ public sealed class App : ApplicationContext
         catch (Exception ex) { Log.Write("自动敲击失败 " + ex.Message); }
     }
 
-    /// <summary>每次本地敲击（真实或自动）按每滚动一秒上限发送一个自动表情。</summary>
+    /// <summary>
+    /// 每次本地敲击（真实或自动）按概率触发自动表情，并按每滚动一秒上限发送。
+    /// 未登录/游客没有房间：只在本机冒出表情气泡，不联网。
+    /// </summary>
     void OnLocalClick()
     {
         try
         {
-            if (!Cfg.AutoEmoteEnabled || !Auth.CanUseOnline || !Room.IsConnected) return;
+            if (!Cfg.AutoEmoteEnabled) return;
+            // 在线但尚未进房时保持原行为；未登录/游客则只做本地气泡。
+            if (Auth.CanUseOnline && !Room.IsConnected) return;
+            int chance = Math.Clamp(Cfg.AutoEmoteChancePercent, 1, 100);
+            if (chance < 100 && Random.Shared.Next(100) >= chance) return;
             int max = Math.Clamp(Cfg.AutoEmoteMaxPerSecond, 1, 20);
             long now = Environment.TickCount64;
             lock (_autoEmoteGate)

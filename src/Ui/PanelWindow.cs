@@ -739,6 +739,7 @@ public sealed class PanelWindow : Form
             autoSynthUp = _app.Cfg.AutoSynthUp,
             autoEmoteEnabled = _app.Cfg.AutoEmoteEnabled,
             autoEmoteMaxPerSecond = _app.Cfg.AutoEmoteMaxPerSecond,
+            autoEmoteChancePercent = _app.Cfg.AutoEmoteChancePercent,
             autoEmoteMode = _app.Cfg.AutoEmoteMode,
             autoEmoteId = _app.Cfg.AutoEmoteId,
             autoClickEnabled = _app.Cfg.AutoClickEnabled,
@@ -1739,6 +1740,7 @@ public sealed class PanelWindow : Form
                             break;
                         case "autoEmoteEnabled": cfg.AutoEmoteEnabled = ApiClient.ReadBool(kv.Value); break;
                         case "autoEmoteMaxPerSecond": cfg.AutoEmoteMaxPerSecond = Math.Clamp((int)ApiClient.ReadLong(kv.Value), 1, 20); break;
+                        case "autoEmoteChancePercent": cfg.AutoEmoteChancePercent = Math.Clamp((int)ApiClient.ReadLong(kv.Value), 1, 100); break;
                         case "autoEmoteMode":
                         {
                             string mode = ApiClient.ReadString(kv.Value);
@@ -2811,9 +2813,9 @@ public sealed class PanelWindow : Form
 
     async Task<object> LoadAtlasAsync(string requested)
     {
-        // 游客模式没有可用的账号请求（Gate 会拦截），图鉴直接由本地外观目录生成，
-        // 保证未登录时也能浏览全部条目并应用到本地。
-        if (!_app.Auth.IsLoggedIn) return LoadLocalAtlas(requested);
+        // 游客模式/账号异常（冲突、失效、网络暂停）没有可用的账号请求，
+        // 图鉴直接由本地外观目录生成，保证离线也能浏览全部条目并应用到本地。
+        if (!_app.Auth.CanUseOnline) return LoadLocalAtlas(requested);
 
         var data = await _app.Catalog.FetchAtlasAsync(_app.Auth.Api, _app.Cfg.Locale);
         var items = new List<object>();

@@ -284,9 +284,11 @@
     if (state.boot?.auth?.loggedIn === false) return false;
     return DEMO || !!(state.boot && state.boot.auth && state.boot.auth.loggedIn);
   }
-  /** 游客模式：用户在登录页主动选择，仅本次运行有效。 */
+  /** 游客模式：登录页主动选择，或登录态异常时临时启用；正常登录后自动退出。 */
   function isGuest() {
-    return state.guestMode === true && !isLogged();
+    if (state.guestMode !== true) return false;
+    // 正常登录且账号可用时立即退出游客；冲突/失效/网络暂停/检测中允许临时游客。
+    return !(isLogged() && !authPaused());
   }
   const GUEST_HIDDEN_PAGES = new Set(['bag', 'synth', 'room', 'leaderboard']);
   function guestBlockedPage(key) {
@@ -1213,8 +1215,8 @@
       const prevRegion = state.boot?.settings?.serverRegion || 'cn';
       adoptBootThemeBackground(b);
       state.boot = b;
-      // 游客模式持久化：重启后若上次是游客，继续进入离线模式；登录后清除游客标记。
-      if (isLogged()) {
+      // 游客模式持久化：重启后若上次是游客，继续进入离线模式；正常登录后清除游客标记。
+      if (isLogged() && !authPaused()) {
         state.guestMode = false;
         if (b.settings?.guestMode) tryCall('guest.set', { enabled: false }).catch(() => { });
       } else {
@@ -1521,7 +1523,7 @@
       const prevRoomSig = roomSignature(prev?.room);
       adoptBootThemeBackground(data);
       state.boot = data;
-      if (isLogged()) {
+      if (isLogged() && !authPaused()) {
         state.guestMode = false;
         if (data.settings?.guestMode) tryCall('guest.set', { enabled: false }).catch(() => { });
       } else {
@@ -1797,16 +1799,16 @@
 
   function renderPage() {
     resetDocumentScroll();
-    if (isLogged() && state.guestMode) {
+    if (isLogged() && !authPaused() && state.guestMode) {
       state.guestMode = false;
       tryCall('guest.set', { enabled: false }).catch(() => { });
     }
-    if (isLogged()) state.showGuestLogin = false;
+    if (isLogged() && !authPaused()) state.showGuestLogin = false;
     if (guestBlockedPage(state.page)) state.page = 'atlas';
     if (state.page === 'leaderboard' && (!isLogged() || leaderboardDeclined()))
       state.page = isGuest() ? 'atlas' : 'settings';
     const host = document.getElementById('pageHost');
-    if (!isLogged() && state.showGuestLogin) {
+    if (state.showGuestLogin && (!isLogged() || authPaused())) {
       host.innerHTML = renderLogin();
       bindLogin();
       return;
@@ -1819,7 +1821,7 @@
     }
     // 账号 HTTP 已暂停时不要触发背包/图鉴/合成等页面自动请求。
     // 房间页仍渲染，让用户看到“联机已暂停”和上次房间号；设置/伙伴页始终可进。
-    if (authPaused() && state.page !== 'settings' && state.page !== 'room' && state.page !== 'companion') {
+    if (authPaused() && !isGuest() && state.page !== 'settings' && state.page !== 'room' && state.page !== 'companion') {
       renderAuthPaused();
       return;
     }
@@ -1842,7 +1844,7 @@
       if (host) { host.innerHTML = renderLogin(); bindLogin(); }
       return true;
     }
-    if (authPaused()) { renderAuthPaused(); return true; }
+    if (authPaused() && !isGuest()) { renderAuthPaused(); return true; }
     return false;
   }
 
@@ -1861,6 +1863,7 @@
     const actions = `
       ${s !== 'checking' ? `<button class="btn ghost" data-auth-recheck>${tr('auth.recheck', '重新检测')}</button>` : ''}
       ${canReconnect ? `<button class="btn" data-auth-reconnect>${tr('auth.reconnect', '重新连接')}</button>` : ''}
+      <button class="btn" data-auth-guest>${tr('auth.useGuest', '暂时使用游客模式')}</button>
       <button class="btn ghost" data-auth-account>${tr('auth.viewAccount', '查看账号')}</button>`;
     document.getElementById('pageHost').innerHTML = `<div class="login-wrap"><div class="login-card auth-paused-card">
       <h2>${esc(authPausedTitle())}</h2>
@@ -1928,6 +1931,12 @@
     });
     root?.querySelectorAll('[data-auth-login]').forEach(el => {
       el.onclick = () => navigate('bag');
+    });
+    root?.querySelectorAll('[data-auth-guest]').forEach(el => {
+      el.onclick = () => enterGuestMode();
+    });
+    root?.querySelectorAll('[data-auth-exit-guest]').forEach(el => {
+      el.onclick = () => exitGuestMode();
     });
   }
 
@@ -2007,10 +2016,22 @@
 
   /** 左下角账号入口：游客/未登录打开登录界面，已登录跳到账号设置。 */
   function openAccountLogin() {
+    if (isGuest()) {
+      state.showGuestLogin = true;
+      renderPage();
+      return;
+    }
     if (isLogged()) {
       navigate('settings');
+      // 只滚动设置页自己的滚动容器，禁止 scrollIntoView 把整个窗口/标题栏带偏。
       setTimeout(() => {
-        document.querySelector('[data-section-id="account"]')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        const scroller = document.querySelector('.settings-scroll');
+        const account = document.querySelector('[data-section-id="account"]');
+        if (scroller && account) {
+          const top = account.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+          scroller.scrollTo({ top: Math.max(0, top - 8), behavior: 'smooth' });
+        }
+        resetDocumentScroll();
       }, 80);
       return;
     }
@@ -2025,6 +2046,14 @@
     tryCall('guest.set', { enabled: true }).catch(() => { });
     toast(tr('login.guestEntered', '已进入游客模式'));
     navigate('atlas');
+  }
+
+  /** 退出游客模式：账号暂停时回到账号状态页，未登录时回到登录页。 */
+  function exitGuestMode() {
+    state.guestMode = false;
+    state.showGuestLogin = false;
+    tryCall('guest.set', { enabled: false }).catch(() => { });
+    navigate(authPaused() ? 'settings' : 'bag');
   }
 
   function bindLogin() {
@@ -3381,8 +3410,16 @@
           });
           h.querySelector('#mLocal').onclick = async () => {
             try {
-              if (accessoryEquipped && bagItem) {
-                await equip(bagItem, false);
+              // 未拥有的配饰也要能取消本地装扮：直接清空本地配饰，而不是重新应用。
+              if (accessoryEquipped) {
+                if (bagItem) {
+                  await equip(bagItem, false);
+                } else {
+                  await tryCall('appearance.set', { type: 'accessory', id: 0 });
+                  state.boot = await call('boot');
+                  renderChrome();
+                  toast(tr('bag.unequippedLocal', '已取消头饰（本地显示）'));
+                }
                 closeModal();
                 return;
               }
@@ -4102,25 +4139,29 @@
     // 云端预设可能完全不包含表情：这时绝不写入 0，避免把本地 5 个表情槽静默清空。
     const writeEmotes = hasEmotes && !ignoreEmotes;
     try {
-      await ensureBag();
+      // 本地预设 / 游客模式完全本地化：不读背包、不上传云端。
+      const localOnlyMode = isLocal || isGuest();
+      if (!localOnlyMode) await ensureBag();
       if (charId > 0) await tryCall('appearance.set', { type: 'character_skin', id: charId });
       await tryCall('appearance.set', { type: 'accessory', id: accId });
       if (writeEmotes) {
         for (let i = 0; i < 5; i++) await tryCall('appearance.setSlot', { slot: i, id: emoteSlots[i] || 0 });
       }
-      const owned = new Set((state.bag || []).map(x => Number(x.id)));
+      const owned = localOnlyMode ? new Set() : new Set((state.bag || []).map(x => Number(x.id)));
       const charOwned = charId > 0 && owned.has(charId);
       const accOwned = accId === 0 || owned.has(accId);
       let uploaded = false;
-      if (!isLocal && charOwned && accOwned) {
+      if (!localOnlyMode && charOwned && accOwned) {
         try { await tryCall('appearance.sync'); uploaded = true; } catch { }
       }
       state.boot = await call('boot');
       renderChrome();
       renderPreset();
       const localOnly = [];
-      if (!charOwned) localOnly.push(tr('preset.localRole', '角色 {name}', { name: catalogName('character_skin', charId) }));
-      if (!accOwned) localOnly.push(tr('preset.localAccessory', '配件 {name}', { name: catalogName('accessory', accId) }));
+      if (!localOnlyMode) {
+        if (!charOwned) localOnly.push(tr('preset.localRole', '角色 {name}', { name: catalogName('character_skin', charId) }));
+        if (!accOwned) localOnly.push(tr('preset.localAccessory', '配件 {name}', { name: catalogName('accessory', accId) }));
+      }
       const suffix = !hasEmotes
         ? tr('preset.keepEmotesSuffix', '（预设不含表情，已保留本地表情栏）')
         : (ignoreEmotes ? tr('preset.ignoreEmotesSuffix', '（已忽略预设表情，本地表情栏未变）') : '');
@@ -5498,6 +5539,11 @@
     if (s === 'invalid') actions.push(a.credentialValid
       ? `<button class="btn" data-auth-reconnect>${tr('auth.reconnect', '重新连接')}</button>`
       : `<button class="btn" data-auth-login>${tr('auth.loginAgain', '重新登录')}</button>`);
+    if (isGuest()) {
+      actions.push(`<button class="btn ghost" data-auth-exit-guest>${tr('auth.exitGuest', '恢复账号模式')}</button>`);
+    } else {
+      actions.push(`<button class="btn" data-auth-guest>${tr('auth.useGuest', '暂时使用游客模式')}</button>`);
+    }
     actions.push(`<button class="btn ghost" data-auth-account>${tr('auth.viewAccount', '查看账号')}</button>`);
     return `<section class="official-notice ${meta.cls} auth-notice">
       <div class="official-notice-main">
@@ -6706,6 +6752,11 @@
       if (loginHost) { loginHost.innerHTML = renderLogin(); bindLogin(); }
       return;
     }
+    if (authPaused() && state.showGuestLogin) {
+      const loginHost = document.getElementById('pageHost');
+      if (loginHost) { loginHost.innerHTML = renderLogin(); bindLogin(); }
+      return;
+    }
     const viewState = captureSettingsViewState();
     const s = state.boot?.settings || {};
     const currentLocale = (window.I18N?.locale) || s.locale || 'zh';
@@ -6828,10 +6879,13 @@
           <div class="panel-box" style="display:flex;flex-direction:column;gap:12px">
             <div>
               <div class="setting-title">${tr('settings.guest.title', '游客模式')}</div>
-              <div class="setting-sub">${tr('settings.guest.hint', '未登录 · 图鉴全部点亮，可应用到本地；登录后可同步背包、合成、联机与排行榜。')}</div>
+              <div class="setting-sub">${authPaused()
+                ? tr('settings.guest.pausedHint', '账号功能暂时不可用；可先使用游客模式看图鉴。登录状态恢复后会自动回到正常模式，也可随时手动恢复。')
+                : tr('settings.guest.hint', '未登录 · 图鉴全部点亮，可应用到本地；登录后可同步背包、合成、联机与排行榜。')}</div>
             </div>
             <div style="display:flex;gap:10px;flex-wrap:wrap">
               <button class="btn" id="guestRelogin">${tr('settings.guest.relogin', '重新登录')}</button>
+              ${authPaused() ? `<button class="btn ghost" id="guestExit">${tr('settings.guest.resume', '恢复账号模式')}</button>` : ''}
             </div>
           </div>` : `
           <div class="panel-box" style="display:flex;flex-direction:column;gap:12px">
@@ -7088,8 +7142,10 @@
             <div class="switch ${s.hideMainBar ? 'on' : ''}" data-switch="hideMainBar"></div>
           </div>
           <div class="setting-item">
-            <div><div class="setting-title">${tr('settings.window.barClock.title', '底栏显示时间')}</div><div class="setting-sub">${tr('settings.window.barClock.sub', '把底栏的点击数字换成时间，冒号会闪烁')}</div></div>
-            <div class="switch ${s.barShowClock ? 'on' : ''}" data-switch="barShowClock"></div>
+            <div><div class="setting-title">${tr('settings.window.barClock.title', '底栏显示时间')}</div><div class="setting-sub">${isGuest()
+              ? tr('settings.window.barClock.guestSub', '游客模式固定显示时间；登录后恢复为你保存的设置')
+              : tr('settings.window.barClock.sub', '把底栏的点击数字换成时间，冒号会闪烁')}</div></div>
+            <div class="switch ${isGuest() ? 'on locked' : (s.barShowClock ? 'on' : '')}" ${isGuest() ? '' : 'data-switch="barShowClock"'}></div>
           </div>
           <div class="setting-item">
             <div><div class="setting-title">${tr('settings.window.hideRemoteBars.title', '隐藏远程角色底栏')}</div><div class="setting-sub">${tr('settings.window.hideRemoteBars.sub', '只隐藏联机角色的昵称条和手部压条，角色本体与表情气泡保持显示；隐藏后仍可通过快捷键恢复')}</div></div>
@@ -7415,6 +7471,13 @@
           <div class="setting-item">
             <div><div class="setting-title">${tr('settings.auto.emoteRate.title', '自动表情频率上限')}</div><div class="setting-sub">${tr('settings.auto.emoteRate.sub', '滚动一秒内最多发送数量，范围 1–20')}</div></div>
             <div class="setting-content"><input class="input" id="autoEmoteRate" type="number" min="1" max="20" step="1" value="${s.autoEmoteMaxPerSecond ?? 20}" style="width:86px" /><span class="muted">${tr('settings.unit.perSecond', '个/秒')}</span></div>
+          </div>
+          <div class="setting-item">
+            <div><div class="setting-title">${tr('settings.auto.emoteChance.title', '自动表情触发概率')}</div><div class="setting-sub">${tr('settings.auto.emoteChance.sub', '每次敲击触发自动表情的概率，1–100%')}</div></div>
+            <div class="setting-content">
+              <input type="range" min="1" max="100" step="1" value="${Math.max(1, Math.min(100, Math.round(Number(s.autoEmoteChancePercent ?? 100))))}" id="setAutoEmoteChance" style="width:180px" />
+              <span id="autoEmoteChanceVal">${Math.max(1, Math.min(100, Math.round(Number(s.autoEmoteChancePercent ?? 100))))}%</span>
+            </div>
           </div>
           <div class="setting-item">
             <div><div class="setting-title">${tr('settings.auto.emoteSource.title', '表情来源')}</div><div class="setting-sub">${tr('settings.auto.emoteSource.sub', '快捷栏随机：只从自己的 5 个快捷表情中挑选')}</div></div>
@@ -8575,6 +8638,14 @@
       el.addEventListener('blur', save);
     };
     bindAutoRate('autoEmoteRate', 20, 'autoEmoteMaxPerSecond', 20);
+    const aec = document.getElementById('setAutoEmoteChance');
+    aec?.addEventListener('input', () => {
+      const label = document.getElementById('autoEmoteChanceVal');
+      if (label) label.textContent = aec.value + '%';
+    });
+    aec?.addEventListener('change', async () => {
+      try { await tryCall('settings.set', { autoEmoteChancePercent: Number(aec.value) }); await syncBoot(); } catch { }
+    });
     document.getElementById('autoEmoteMode')?.addEventListener('change', async e => {
       try { await tryCall('settings.set', { autoEmoteMode: e.target.value }); await syncBoot(); renderSettings(); } catch { }
     });
@@ -8924,6 +8995,7 @@
       state.showGuestLogin = true;
       renderPage();
     });
+    document.getElementById('guestExit')?.addEventListener('click', exitGuestMode);
     document.getElementById('logoutBtn')?.addEventListener('click', async () => {
       try {
         await tryCall('logout');
@@ -9179,6 +9251,7 @@
         autoChest: true,
         autoSynthUp: false,
         autoEmoteEnabled: false,
+        autoEmoteChancePercent: 100,
         autoClickEnabled: false,
         notifyChestClaimed: false,
         chestNotifyRules: {

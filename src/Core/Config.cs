@@ -193,6 +193,8 @@ public sealed class Settings
     public bool AutoEmoteEnabled { get; set; }
     /// <summary>自动表情每秒最多发送数量，范围 1-20。</summary>
     public int AutoEmoteMaxPerSecond { get; set; } = 20;
+    /// <summary>每次敲击触发自动表情的概率（百分比，1-100，默认 100）。</summary>
+    public int AutoEmoteChancePercent { get; set; } = 100;
     /// <summary>自动表情来源：quickbar / specific / library。</summary>
     public string AutoEmoteMode { get; set; } = "quickbar";
     /// <summary>自动表情指定表情 id（mode=specific 时使用）。</summary>
@@ -389,6 +391,7 @@ public static class ConfigStore
                     if (cfg.RhythmMode && cfg.KeyboardMode == "wuwa") cfg.KeyboardMode = "rhythm";
                     else if (!cfg.RhythmMode && cfg.KeyboardMode == "rhythm") cfg.KeyboardMode = "wuwa";
                     cfg.AutoEmoteMaxPerSecond = Math.Clamp(cfg.AutoEmoteMaxPerSecond, 1, 20);
+                    cfg.AutoEmoteChancePercent = Math.Clamp(cfg.AutoEmoteChancePercent, 1, 100);
                     cfg.AutoClickPerSecond = Math.Clamp(cfg.AutoClickPerSecond, 1, 10);
                     cfg.HoverFadeOpacity = Math.Clamp(cfg.HoverFadeOpacity, 0.1, 1.0);
                     cfg.RemoteScale = Math.Clamp(cfg.RemoteScale, 0.25, 2.0);

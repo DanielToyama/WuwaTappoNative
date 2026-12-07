@@ -227,6 +227,11 @@ public sealed class PetWindow : Form
                 _room.AddClicks(1);
                 _room.NotifyLocalAction();
             }
+            else
+            {
+                // 未登录/游客：只触发本地反馈（自动表情气泡），不计数、不联网。
+                _room.NotifyLocalFeedback();
+            }
             if (!_dragging) HandDown();
         });
         _hook.KeyUp += vk => Safe(() => { if (!_dragging) HandUp(); });
@@ -241,8 +246,8 @@ public sealed class PetWindow : Form
     /// <summary>当前是否隐藏主角底栏；OBS 采集窗口据此把键盘 GUI 上移到原底栏位置。</summary>
     internal bool MainBarHidden => _cfg.HideMainBar;
 
-    /// <summary>游客模式且当前没有登录；用于底栏时钟与“未登录”抑制。</summary>
-    bool GuestActive => _guestMode && !_auth.IsLoggedIn;
+    /// <summary>游客模式且账号当前不可用（未登录、冲突、失效或网络暂停）；用于底栏时钟与“未登录”抑制。</summary>
+    bool GuestActive => _guestMode && !_auth.CanUseOnline;
 
     /// <summary>切换游客模式：底栏改为显示本地时间，不再显示“未登录”；持久化由面板命令负责。</summary>
     public void SetGuestMode(bool enabled)
@@ -315,6 +320,8 @@ public sealed class PetWindow : Form
             ReloadFrames();
         }
         else Compose();
+        // 登录态变化可能让游客底栏时钟生效/失效。
+        SyncClockTimer();
     }
 
     void Compose()
@@ -1304,6 +1311,10 @@ public sealed class PetWindow : Form
             _room.AddClicks(1);
             _room.NotifyLocalAction();
         }
+        else
+        {
+            _room.NotifyLocalFeedback();
+        }
         if (!_dragging) HandDown();
         Compose();
     }
@@ -1439,6 +1450,10 @@ public sealed class PetWindow : Form
         {
             _room.AddClicks(1);
             _room.NotifyLocalAction();
+        }
+        else
+        {
+            _room.NotifyLocalFeedback();
         }
         CancelHoverFadeForDrag();
         HandDown();
