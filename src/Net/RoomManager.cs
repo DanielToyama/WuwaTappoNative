@@ -1145,12 +1145,27 @@ public sealed class RoomManager : IDisposable
     {
         if (!string.IsNullOrEmpty(_blockedReason?.Invoke()) || !_auth.CanUseOnline) return;
         if (_socket?.Connected != true) return;
+        // 本地外观（包括未拥有的试用皮肤）只在本机显示。房间广播必须使用服务器最近确认的
+        // 云端安全值，否则重启/进房瞬间会把试用 id 当成账号皮肤发给服务器。
+        long charId;
+        long accId;
+        if (_cfg.LocalAppearance)
+        {
+            charId = _cfg.CloudCharacterAssetId;
+            accId = _cfg.CloudAccessoryAssetId;
+            if (charId <= 0) return;
+        }
+        else
+        {
+            charId = _cfg.CharacterAssetId;
+            accId = _cfg.AccessoryAssetId;
+        }
         // 原版换装广播会带 {b,c}（数字 id），其他成员用它立即换皮；
         // 不带载荷的 rc 只用于“按键动作”。
         await _socket.EmitNoAckAsync("rc", new JsonObject
         {
-            ["b"] = _cfg.CharacterAssetId,
-            ["c"] = _cfg.AccessoryAssetId
+            ["b"] = charId,
+            ["c"] = accId
         });
     }
 
@@ -1218,6 +1233,12 @@ public sealed class RoomManager : IDisposable
         LocalClick?.Invoke();
         ScheduleClickLedgerSave();
     }
+
+    /// <summary>
+    /// 离线/游客时的一次本地敲击：只触发本地反馈（例如自动表情气泡），
+    /// 不计入点击、不写入账本、不联网。
+    /// </summary>
+    public void NotifyLocalFeedback() => LocalClick?.Invoke();
 
     /// <summary>
     /// 设置页“+10000”：对齐原版 Helper 暴露的本地点击数补充按钮。
