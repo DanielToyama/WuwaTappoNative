@@ -199,7 +199,7 @@ The emote source can be Quick bar random, Specific emote, or Whole emote library
 
 "Check for updates" at the bottom of the settings page reads GitHub Releases. When the current version is several versions behind, the update notes list the changes for those versions from newest to oldest and scroll within the update banner on the settings page. Update notes support Chinese / English / Japanese, and only the section for the current interface language is shown. The program does not install updates automatically; you need to download the new Setup or portable version from the Release page.
 
-Version compatibility status page: <https://code.danieluu.top/WuwaTappoNative/>. Both the page and the client read the same `docs/compatibility.json`, which is used to show whether the current version is still within the safe compatibility range.
+Version compatibility status page: <https://tappo.danieluu.top/>. Both the page and the client read the same `docs/compatibility.json`, which is used to show whether the current version is still within the safe compatibility range.
 
 ## Performance
 

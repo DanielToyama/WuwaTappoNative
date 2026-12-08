@@ -1,9 +1,9 @@
 # 项目主页
 
-`docs/` 通过 GitHub Pages 发布，地址：
+`docs/` 通过 Cloudflare Pages 发布（原 GitHub Pages 地址会 301 跳转到新站），地址：
 
-- 项目主页（含版本状态）：<https://code.danieluu.top/WuwaTappoNative/>
-- 状态 JSON：<https://code.danieluu.top/WuwaTappoNative/compatibility.json>
+- 项目主页（含版本状态）：<https://tappo.danieluu.top/>
+- 状态 JSON：<https://tappo.danieluu.top/compatibility.json>
 
 ## 页面语言
 
@@ -16,7 +16,7 @@
 
 ## 更新状态
 
-直接编辑 `compatibility.json` 并提交到 `main`，GitHub Pages 会自动更新；不需要发布新的 Native 版本。
+直接编辑 `compatibility.json` 并提交到 `main`，Cloudflare Pages 会自动更新；不需要发布新的 Native 版本。
 
 官方 `official.cn.latest` / `official.global.latest` 由 `.github/workflows/update-compatibility.yml` 每 6 小时从官方更新清单同步一次，用于状态页展示；客户端还会直接读取官方 `latest_host.json`，因此不依赖 Actions 的同步延迟。`native.latest`、`native.minSafe` 和兼容性状态仍由发布流程手动维护。官方清单和人工判断不一致时，可用 `messageLocked` / `minOtaLocked` 固定人工维护的值。
 
