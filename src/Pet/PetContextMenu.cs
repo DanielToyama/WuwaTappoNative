@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Runtime.CompilerServices;
 using System.Windows.Forms;
 
 namespace WuwatappoNative.Pet;
@@ -13,12 +14,23 @@ namespace WuwatappoNative.Pet;
 internal static class PetContextMenu
 {
     static readonly object Gate = new();
+    static readonly ConditionalWeakTable<ContextMenuStrip, object> Hooked = new();
     static ContextMenuStrip _open;
     static Control _openDispatcher;
     static int _generation;
     static int _openGeneration;
+    static bool _isOpen;
     // 触发本次弹出的鼠标按下事件可能仍在队列中，这段时间内的按下不参与关闭判断。
     static long _ignorePointerDownUntilMs;
+
+    /// <summary>当前是否有桌宠右键/托盘菜单处于展开状态；游戏模式检测据此避免误判全屏结束。</summary>
+    internal static bool IsOpen
+    {
+        get
+        {
+            lock (Gate) return _isOpen;
+        }
+    }
 
     /// <summary>
     /// 显示菜单。会先收起上一个由本类打开的菜单；
@@ -32,6 +44,7 @@ internal static class PetContextMenu
         CloseNow();
         try { if (menu.Visible) menu.Close(); } catch { }
 
+        HookClosed(menu);
         int generation;
         lock (Gate)
         {
@@ -39,6 +52,7 @@ internal static class PetContextMenu
             _open = menu;
             _openGeneration = generation;
             _openDispatcher = dispatcher;
+            _isOpen = true;
             _ignorePointerDownUntilMs = Environment.TickCount64 + 250;
         }
 
@@ -57,9 +71,41 @@ internal static class PetContextMenu
                 {
                     _open = null;
                     _openDispatcher = null;
+                    _isOpen = false;
                 }
             }
         }
+    }
+
+    /// <summary>菜单自动关闭（点中菜单项、按 Esc 等）也会触发；只登记一次，避免重复订阅。</summary>
+    static void HookClosed(ContextMenuStrip menu)
+    {
+        lock (Gate)
+        {
+            if (Hooked.TryGetValue(menu, out _)) return;
+            Hooked.Add(menu, new object());
+        }
+        menu.Closed += (s, e) =>
+        {
+            // 旧菜单的延迟 Closed 不能误伤同一实例刚重新弹出的新菜单。
+            if (!menu.Visible)
+            {
+                lock (Gate)
+                {
+                    if (ReferenceEquals(_open, menu)) _isOpen = false;
+                }
+            }
+        };
+        menu.Disposed += (s, e) =>
+        {
+            lock (Gate)
+            {
+                if (!ReferenceEquals(_open, menu)) return;
+                _open = null;
+                _openDispatcher = null;
+                _isOpen = false;
+            }
+        };
     }
 
     /// <summary>
@@ -156,6 +202,7 @@ internal static class PetContextMenu
             if (!ReferenceEquals(_open, menu) || _openGeneration != generation) return;
             _open = null;
             _openDispatcher = null;
+            _isOpen = false;
         }
         CloseMenu(menu);
     }
@@ -169,6 +216,7 @@ internal static class PetContextMenu
             menu = _open;
             _open = null;
             _openDispatcher = null;
+            _isOpen = false;
         }
         if (menu == null) return;
         CloseMenu(menu);

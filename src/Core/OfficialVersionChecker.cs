@@ -20,6 +20,8 @@ public sealed class OfficialVersionInfo
     public string PubDate { get; set; } = "";
     public string CheckedAt { get; set; } = "";
     public string Error { get; set; } = "";
+    /// <summary>官方清单 notes：语言代码 → 更新说明；用于“查看官方更新内容”。</summary>
+    public Dictionary<string, string> Notes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>给客户端 UI 使用的官方版本判断结果。</summary>
@@ -34,6 +36,8 @@ public sealed class OfficialCheckStatus
     [JsonPropertyName("message")] public string Message { get; set; } = "";
     [JsonPropertyName("checkedAt")] public string CheckedAt { get; set; } = "";
     [JsonPropertyName("stale")] public bool Stale { get; set; }
+    /// <summary>官方更新说明，按语言代码保存；前端按当前界面语言选择。</summary>
+    [JsonPropertyName("notes")] public Dictionary<string, string> Notes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>
@@ -97,6 +101,14 @@ public static class OfficialVersionChecker
                 CheckedAt = DateTimeOffset.UtcNow.ToString("O"),
                 Error = "",
             };
+            if (manifest?["notes"] is JsonObject notes)
+            {
+                foreach (var pair in notes)
+                {
+                    string text = ApiClient.ReadString(pair.Value);
+                    if (!string.IsNullOrWhiteSpace(text)) info.Notes[pair.Key] = text;
+                }
+            }
             if (string.IsNullOrWhiteSpace(info.Version))
                 throw new InvalidOperationException("官方版本清单缺少 version");
 
@@ -144,6 +156,7 @@ public static class OfficialVersionChecker
             MinOtaClientVersion = info?.MinOtaClientVersion ?? "",
             CheckedAt = info?.CheckedAt ?? "",
             Stale = info?.Stale ?? false,
+            Notes = info?.Notes ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
         };
 
         if (info == null || !info.Available)

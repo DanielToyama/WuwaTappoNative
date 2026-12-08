@@ -109,6 +109,8 @@ public sealed class PetWindow : Form
     long _lastSkin = -1, _lastAcc = -1;
     Image _chestBtnArt, _chestBgArt;
     ContextMenuStrip _menu;
+    // 菜单展开瞬间的游戏模式状态；即使定时器随后误退出游戏模式，菜单里的尺寸修改仍写回游戏模式配置。
+    bool _mainMenuGameModeProfileActive;
     NotifyIcon _tray;
     ToolStripMenuItem _topmostItem, _passthroughItem, _passthroughOffItem, _hoverItem, _scaleMenuItem, _opacityMenuItem, _mirrorItem;
     ToolStripMenuItem _hideOtherPetsItem;
@@ -119,8 +121,9 @@ public sealed class PetWindow : Form
     Icon _icon;
 
     bool _hiddenByHotkey;
-    bool _autoGameModeActive;
-    bool _autoGameModeCustomApplied;
+    // 游戏模式规则在定时器线程读取；写入发生在 UI 线程，必须保证跨线程可见性。
+    volatile bool _autoGameModeActive;
+    volatile bool _autoGameModeCustomApplied;
     bool _autoGameModeClickThroughOwned;
     AutoGameModeSnapshot _autoGameModeSnapshot;
     readonly object _gameModeSaveGate = new();
@@ -134,6 +137,7 @@ public sealed class PetWindow : Form
         public double Opacity { get; init; }
         public bool ClickThrough { get; init; }
         public bool RemoteFollowMainScale { get; init; }
+        public double RemoteScale { get; init; }
         public bool RemoteFollowMainOpacity { get; init; }
         public bool HideOtherPets { get; init; }
         public bool HideMainBar { get; init; }
@@ -264,6 +268,7 @@ public sealed class PetWindow : Form
     double EffectiveRemoteScale => _cfg.RemoteFollowMainScale ? _cfg.Scale : _cfg.RemoteScale;
     double EffectiveRemoteOpacity => _cfg.RemoteFollowMainOpacity ? _cfg.Opacity : _cfg.RemoteOpacity;
     float RemoteScaleFactor => DpiScale * (float)EffectiveRemoteScale;
+    bool MainGridAlignmentActive => _cfg.AlignPetsToGrid && _cfg.MainAlignToGrid;
 
     Size WindowSize()
     {
@@ -934,7 +939,7 @@ public sealed class PetWindow : Form
         {
             // 只有真正移动过才贴边；整组共用一个偏移，避免各吸各的拆散队形。
             SnapGroupToWorkingArea(Cursor.Position);
-            // 网格模式下再按各自最近格子吸附；主角色不参与整组，故不会被移动。
+            // 网格模式下再按各自最近格子吸附；主角选中且参与网格时会先于联机角色落格。
             SnapSelectedPetsToGrid();
             if (_selfSelected)
             {
@@ -1640,6 +1645,7 @@ public sealed class PetWindow : Form
                     _dragOrigin.Y + (Cursor.Position.Y - _dragCursor.Y));
                 if (finalTarget != Location) Location = finalTarget;
                 Location = SnapToWorkingArea(Location, Cursor.Position);
+                SnapMainToGrid();
                 _moveReset.Stop();
                 SetBody(1);
             }
@@ -1712,6 +1718,26 @@ public sealed class PetWindow : Form
         else ExitAutoGameMode();
     }
 
+    /// <summary>自定义游戏模式当前是否覆盖了主角/联机角色尺寸；托盘和设置页据此改为编辑游戏模式配置。</summary>
+    public bool IsGameModeProfileActive => _autoGameModeActive && _autoGameModeCustomApplied;
+
+    /// <summary>
+    /// 设置页修改游戏模式配置时立即同步到当前生效值，避免游戏模式期间改了滑杆却看不到变化。
+    /// 只同步会被游戏模式临时覆盖的尺寸/不透明度字段，其他普通设置仍按原逻辑落盘。
+    /// </summary>
+    public void SyncGameModeProfileLive()
+    {
+        lock (_gameModeSaveGate)
+        {
+            if (!_autoGameModeActive || !_autoGameModeCustomApplied) return;
+            _cfg.Opacity = Math.Clamp(_cfg.GameModeOpacity, 0.2, 1.0);
+            _cfg.Scale = Math.Clamp(_cfg.GameModeScale, 0.25, 2.0);
+            _cfg.RemoteFollowMainScale = _cfg.GameModeRemoteFollowMainScale;
+            if (!_cfg.RemoteFollowMainScale)
+                _cfg.RemoteScale = Math.Clamp(_cfg.GameModeRemoteScale, 0.25, 2.0);
+        }
+    }
+
     void EnterAutoGameMode()
     {
         if (_autoGameModeActive) return;
@@ -1730,8 +1756,10 @@ public sealed class PetWindow : Form
                 _cfg.Opacity = Math.Clamp(_cfg.GameModeOpacity, 0.2, 1.0);
                 _cfg.ClickThrough = _cfg.GameModeClickThrough;
                 _cfg.Scale = Math.Clamp(_cfg.GameModeScale, 0.25, 2.0);
-                // 自定义项明确作用于主角；不要让联机角色/伙伴因“跟随主角”被一起改变。
-                _cfg.RemoteFollowMainScale = false;
+                // 游戏模式可以单独指定联机角色大小；默认仍跟随游戏模式下的主角大小。
+                _cfg.RemoteFollowMainScale = _cfg.GameModeRemoteFollowMainScale;
+                if (!_cfg.RemoteFollowMainScale)
+                    _cfg.RemoteScale = Math.Clamp(_cfg.GameModeRemoteScale, 0.25, 2.0);
                 _cfg.RemoteFollowMainOpacity = false;
                 if (_cfg.GameModeShowKeyboard)
                 {
@@ -1802,7 +1830,7 @@ public sealed class PetWindow : Form
         ApplyAutoGameModeState(appliedProfile);
         if (appliedProfile)
         {
-            lock (_gameModeSaveGate) RestoreAutoGameModePositions();
+            lock (_gameModeSaveGate) RestoreAutoGameModePositions(restoreConfig: false);
             // 最终位置可能覆盖了 ApplySettings 期间的中间锚点，通知键盘等跟随窗口重新贴合。
             GeometryChanged?.Invoke();
         }
@@ -1818,6 +1846,7 @@ public sealed class PetWindow : Form
             Opacity = cfg.Opacity,
             ClickThrough = cfg.ClickThrough,
             RemoteFollowMainScale = cfg.RemoteFollowMainScale,
+            RemoteScale = cfg.RemoteScale,
             RemoteFollowMainOpacity = cfg.RemoteFollowMainOpacity,
             HideOtherPets = cfg.HideOtherPets,
             HideMainBar = cfg.HideMainBar,
@@ -1837,6 +1866,7 @@ public sealed class PetWindow : Form
         cfg.Opacity = snapshot.Opacity;
         cfg.ClickThrough = snapshot.ClickThrough;
         cfg.RemoteFollowMainScale = snapshot.RemoteFollowMainScale;
+        cfg.RemoteScale = snapshot.RemoteScale;
         cfg.RemoteFollowMainOpacity = snapshot.RemoteFollowMainOpacity;
         cfg.HideOtherPets = snapshot.HideOtherPets;
         cfg.HideMainBar = snapshot.HideMainBar;
@@ -1853,10 +1883,24 @@ public sealed class PetWindow : Form
     void RestoreAutoGameModeConfig()
         => ApplyAutoGameModeConfigTo(_cfg, _autoGameModeSnapshot);
 
-    void RestoreAutoGameModePositions()
+    /// <summary>
+    /// 恢复进入游戏模式前的位置。restoreConfig=false 时只回滚位置，
+    /// 保留 ApplySettings 刚完成的尺寸调整（例如退出后重新执行的主角/联机尺寸约束）。
+    /// </summary>
+    void RestoreAutoGameModePositions(bool restoreConfig = true)
     {
         Location = _autoGameModeSnapshot.PetLocation;
-        ApplyAutoGameModeConfigTo(_cfg, _autoGameModeSnapshot);
+        if (restoreConfig)
+        {
+            ApplyAutoGameModeConfigTo(_cfg, _autoGameModeSnapshot);
+        }
+        else
+        {
+            _cfg.PetX = _autoGameModeSnapshot.PetLocation.X;
+            _cfg.PetY = _autoGameModeSnapshot.PetLocation.Y;
+            _cfg.MemberPositions = ClonePositions(_autoGameModeSnapshot.MemberPositions);
+            _cfg.CompanionPositions = ClonePositions(_autoGameModeSnapshot.CompanionPositions);
+        }
         // 缩放/布局可能已经移动过成员窗口；恢复快照时窗口和配置要一起回到进入前的位置。
         foreach (var pair in _cats)
             if (_cfg.MemberPositions.TryGetValue(CatKey(pair.Key), out var point))
@@ -1969,6 +2013,17 @@ public sealed class PetWindow : Form
         }
         AnimationTimer.FrameRate = Settings.NormalizeAnimationFps(_cfg.AnimationFps);
         _keyBubbles.SizeScale = _cfg.KeyBubbleSize / 100f;
+        // 主角参与网格对齐时，与联机角色保持同一尺寸；游戏模式自定义临时覆盖主角尺寸期间解禁。
+        bool parityChanged = false;
+        if (MainGridAlignmentActive && !IsGameModeProfileActive && !_cfg.RemoteFollowMainScale)
+        {
+            double remoteScale = Math.Clamp(_cfg.RemoteScale, 0.25, 2.0);
+            if (Math.Abs(_cfg.Scale - remoteScale) > 0.0005)
+            {
+                _cfg.Scale = remoteScale;
+                parityChanged = true;
+            }
+        }
         // 缩放前记录窗口矩形：主角色/整组桌宠按屏幕锚点重新落位，避免左上角固定造成角落留空或队形错乱。
         var mainOldBounds = Bounds;
         var otherScaleSnapshot = SnapshotOtherPetBounds();
@@ -1991,7 +2046,7 @@ public sealed class PetWindow : Form
         RefreshCompanions(applyPlacement: false);
         ApplyPlacementRules();
         // 面板/右键菜单是先 Save 再 ApplySettings，缩放后的新锚点要在这里补一次落盘。
-        if (layoutChanged) Save();
+        if (layoutChanged || parityChanged) Save();
         RefreshMenu();
         // 底栏开关/可见性或时钟开关可能在本次设置中变化，统一校正 1000ms 时钟。
         SyncClockTimer();
@@ -3311,14 +3366,7 @@ public sealed class PetWindow : Form
         {
             var item = new ToolStripMenuItem((int)(v * 100) + "%") { Tag = v };
             double value = v;
-            item.Click += (s, e) =>
-            {
-                _cfg.Scale = value;
-                Save();
-                ApplySettings();
-                // 面板里的滑条要跟着右键菜单的预设档位更新。
-                NotifySettingsChanged();
-            };
+            item.Click += (s, e) => ApplyMainScalePreset(value);
             _scaleMenuItem.DropDownItems.Add(item);
         }
         _menu.Items.Add(_scaleMenuItem);
@@ -3328,13 +3376,7 @@ public sealed class PetWindow : Form
         {
             var item = new ToolStripMenuItem((int)(v * 100) + "%") { Tag = v };
             double value = v;
-            item.Click += (s, e) =>
-            {
-                _cfg.Opacity = value;
-                Save();
-                ApplySettings();
-                NotifySettingsChanged();
-            };
+            item.Click += (s, e) => ApplyMainOpacityPreset(value);
             _opacityMenuItem.DropDownItems.Add(item);
         }
         _menu.Items.Add(_opacityMenuItem);
@@ -3346,11 +3388,11 @@ public sealed class PetWindow : Form
         layout.DropDownItems.Add(_layoutVerticalItem);
         _menu.Items.Add(layout);
 
-        _alignGridItem = new ToolStripMenuItem(Localization.T("tray.alignGrid", "将桌宠与网格对齐"))
+        _alignGridItem = new ToolStripMenuItem(Localization.T("tray.mainAlignGrid", "将主角对齐到网格"))
         {
-            Checked = _cfg.AlignPetsToGrid,
+            Checked = _cfg.AlignPetsToGrid && _cfg.MainAlignToGrid,
         };
-        _alignGridItem.Click += (s, e) => ToggleGridAlignment();
+        _alignGridItem.Click += (s, e) => ToggleMainGridAlignment();
         _menu.Items.Add(_alignGridItem);
 
         _snapEdgesItem = new ToolStripMenuItem(Localization.T("tray.snapEdges", "贴边吸附"))
@@ -3401,7 +3443,11 @@ public sealed class PetWindow : Form
         _menu.Items.Add(Localization.T("tray.resetPosition", "重置位置"), null, (s, e) => { Location = DefaultLocation(); _cfg.PetX = Left; _cfg.PetY = Top; Save(); GeometryChanged?.Invoke(); });
         _menu.Items.Add(Localization.T("tray.restart", "重启桌宠"), null, (s, e) => RestartPetApp());
         _menu.Items.Add(Localization.T("tray.exit", "退出"), null, (s, e) => Close());
-        _menu.Opening += (s, e) => RefreshMenu();
+        _menu.Opening += (s, e) =>
+        {
+            _mainMenuGameModeProfileActive = IsGameModeProfileActive;
+            RefreshMenu();
+        };
     }
 
     void RefreshMenu()
@@ -3417,10 +3463,13 @@ public sealed class PetWindow : Form
         }
         _passthroughOffItem.Visible = _cfg.ClickThrough;
         _passthroughItem.Enabled = !_cfg.ClickThrough;
+        string gameModeSuffix = IsGameModeProfileActive
+            ? Localization.T("tray.gameModeSuffix", "（游戏模式）")
+            : "";
         if (_scaleMenuItem != null)
         {
             int scalePct = (int)Math.Round(Math.Clamp(_cfg.Scale, 0.25, 2.0) * 100);
-            _scaleMenuItem.Text = Localization.F("tray.petScalePct", "桌宠大小（{0}%）", scalePct);
+            _scaleMenuItem.Text = Localization.F("tray.petScalePct", "桌宠大小（{0}%）", scalePct) + gameModeSuffix;
             foreach (ToolStripItem sub in _scaleMenuItem.DropDownItems)
             {
                 if (sub is ToolStripMenuItem scaleItem && scaleItem.Tag is double preset)
@@ -3430,7 +3479,7 @@ public sealed class PetWindow : Form
         if (_opacityMenuItem != null)
         {
             int opacityPct = (int)Math.Round(Math.Clamp(_cfg.Opacity, 0.2, 1.0) * 100);
-            _opacityMenuItem.Text = Localization.F("tray.petOpacityPct", "桌宠透明度（{0}%）", opacityPct);
+            _opacityMenuItem.Text = Localization.F("tray.petOpacityPct", "桌宠透明度（{0}%）", opacityPct) + gameModeSuffix;
             foreach (ToolStripItem sub in _opacityMenuItem.DropDownItems)
             {
                 if (sub is ToolStripMenuItem opacityItem && opacityItem.Tag is double preset)
@@ -3440,7 +3489,7 @@ public sealed class PetWindow : Form
         bool verticalLayout = string.Equals(_cfg.CatLayout, "vertical", StringComparison.OrdinalIgnoreCase);
         if (_layoutHorizontalItem != null) _layoutHorizontalItem.Checked = !verticalLayout;
         if (_layoutVerticalItem != null) _layoutVerticalItem.Checked = verticalLayout;
-        if (_alignGridItem != null) _alignGridItem.Checked = _cfg.AlignPetsToGrid;
+        if (_alignGridItem != null) _alignGridItem.Checked = _cfg.AlignPetsToGrid && _cfg.MainAlignToGrid;
         if (_snapEdgesItem != null) _snapEdgesItem.Checked = _cfg.SnapToScreenEdges;
         if (_keyboardMenuItem != null)
         {
@@ -3583,6 +3632,7 @@ public sealed class PetWindow : Form
             {
                 var cat = new RemoteCatWindow(m, _loader, _catalog, _store);
                 cat.SetScale(RemoteScaleFactor);
+                cat.GameModeProfileActive = IsGameModeProfileActive;
                 cat.SetMirrored(IsMemberMirrored(id));
                 cat.SetWindowOptions(EffectiveRemoteOpacity, _cfg.HoverFade, _cfg.ClickThrough, _cfg.Topmost, _cfg.HoverFadeOpacity);
                 cat.SetRemoteStyle(EffectiveRemoteScale, EffectiveRemoteOpacity, _cfg.RemoteNameScale);
@@ -3590,7 +3640,7 @@ public sealed class PetWindow : Form
                 cat.SetBlinkEnabled(_cfg.BlinkOtherPets);
                 var theme = ThemeBarColors();
                 cat.SetTheme(theme.bar, theme.text);
-                cat.RemoteScaleRequested += ApplyRemoteScale;
+                cat.RemoteScaleRequested += (value, gameModeProfile) => ApplyRemoteScale(value, gameModeProfile);
                 cat.RemoteOpacityRequested += ApplyRemoteOpacity;
                 cat.HideRequested += OnCatHideRequested;
                 cat.MirrorRequested += (id, mirrored) => SetMemberMirrored(id, mirrored);
@@ -3726,6 +3776,7 @@ public sealed class PetWindow : Form
             };
             var cat = new RemoteCatWindow(member, _loader, _catalog, _store, localCompanion: true);
             cat.SetScale(RemoteScaleFactor);
+            cat.GameModeProfileActive = IsGameModeProfileActive;
             cat.SetMirrored(IsMemberMirrored(id));
             cat.SetWindowOptions(EffectiveRemoteOpacity, _cfg.HoverFade, _cfg.ClickThrough, _cfg.Topmost, _cfg.HoverFadeOpacity);
             cat.SetRemoteStyle(EffectiveRemoteScale, EffectiveRemoteOpacity, _cfg.RemoteNameScale);
@@ -3733,7 +3784,7 @@ public sealed class PetWindow : Form
             cat.SetBlinkEnabled(_cfg.BlinkOtherPets);
             var theme = ThemeBarColors();
             cat.SetTheme(theme.bar, theme.text);
-            cat.RemoteScaleRequested += ApplyRemoteScale;
+            cat.RemoteScaleRequested += (value, gameModeProfile) => ApplyRemoteScale(value, gameModeProfile);
             cat.RemoteOpacityRequested += ApplyRemoteOpacity;
             cat.MirrorRequested += (memberId, mirrored) => SetMemberMirrored(memberId, mirrored);
             cat.LocalHideRequested += OnCompanionHideRequested;
@@ -3890,6 +3941,7 @@ public sealed class PetWindow : Form
         {
             if (companion == null || !_companionCats.TryGetValue(companion.SyntheticId, out var cat)) continue;
             cat.SetScale(RemoteScaleFactor);
+            cat.GameModeProfileActive = IsGameModeProfileActive;
             cat.SetWindowOptions(EffectiveRemoteOpacity, _cfg.HoverFade, _cfg.ClickThrough, _cfg.Topmost, _cfg.HoverFadeOpacity);
             cat.SetRemoteStyle(EffectiveRemoteScale, EffectiveRemoteOpacity, _cfg.RemoteNameScale);
             cat.SetBarVisible(CompanionBarVisible(companion));
@@ -4311,6 +4363,17 @@ public sealed class PetWindow : Form
         return new Rectangle(cat.Left, cat.Top + head, side, side);
     }
 
+    /// <summary>主角参与网格时只对齐 200×200 的角色本体；气泡留白和底栏不参与格子计算。</summary>
+    Rectangle MainCatGridRect()
+    {
+        float s = Width / (float)PetComposer.WindowW;
+        return new Rectangle(
+            Left + (int)Math.Round(PetComposer.CatX * s),
+            Top + (int)Math.Round(PetComposer.CatY * s),
+            (int)Math.Round(PetComposer.CatSize * s),
+            (int)Math.Round(PetComposer.CatSize * s));
+    }
+
     Rectangle LocalVisibleRect()
     {
         if (!Visible || _hiddenByHotkey) return Rectangle.Empty;
@@ -4383,11 +4446,42 @@ public sealed class PetWindow : Form
         if (cat.Location != target) cat.Location = target;
     }
 
-    /// <summary>把全部非主角桌宠吸附到网格；save=false 时由调用方统一落盘。</summary>
+    /// <summary>把主角角色本体吸附到虚拟网格；先于联机角色计算，避免它们抢同一格。</summary>
+    bool SnapMainToGrid()
+    {
+        if (!_cfg.AlignPetsToGrid || !_cfg.MainAlignToGrid) return false;
+        if (!Visible || _hiddenByHotkey || IsDisposed) return false;
+        var box = MainCatGridRect();
+        var wa = Screen.FromRectangle(box).WorkingArea;
+        float s = Width / (float)PetComposer.WindowW;
+        int gap = Math.Max(0, (int)Math.Round(Math.Clamp(_cfg.GridSpacing, 0, 48) * s));
+        int catX = (int)Math.Round(PetComposer.CatX * s);
+        int catY = (int)Math.Round(PetComposer.CatY * s);
+        var cell = PetGridLogic.CellSize(box.Size, gap);
+        var obstacles = new List<Rectangle>();
+        foreach (var cat in AllPetWindows())
+            if (cat != null && cat.Visible && !cat.IsDisposed)
+                obstacles.Add(CatGridRect(cat));
+        var target = PetGridLogic.SnapVisibleRect(box, wa, cell, catY, obstacles, _cfg.GridAlignRight);
+        // 网格坐标以角色本体为准；窗口左侧还有 CatX 的透明留白，转换回窗口左上角。
+        target.X -= catX;
+        if (Location == target) return false;
+        Location = target;
+        return true;
+    }
+
+    /// <summary>把全部桌宠（含参与吸附的主角）整理到网格；save=false 时由调用方统一落盘。</summary>
     public void SnapPetsToGrid(bool save = true)
     {
         if (!_cfg.AlignPetsToGrid) return;
         bool changed = false;
+        bool mainMoved = SnapMainToGrid();
+        if (mainMoved)
+        {
+            _cfg.PetX = Left;
+            _cfg.PetY = Top;
+            changed = true;
+        }
         foreach (var cat in AllPetWindows())
         {
             if (cat == null || cat.IsDisposed || !cat.Visible) continue;
@@ -4398,37 +4492,74 @@ public sealed class PetWindow : Form
             changed = true;
         }
         if (changed && save) Save();
+        // 键盘/底栏跟随主角位置；主角被网格移动后必须通知这些窗口重新贴合。
+        if (mainMoved) GeometryChanged?.Invoke();
     }
 
     /// <summary>整组拖动结束前只吸附本次选中的桌宠，保持未选中桌宠不动。</summary>
     void SnapSelectedPetsToGrid()
     {
         if (!_cfg.AlignPetsToGrid) return;
+        if (_selfSelected) SnapMainToGrid();
         foreach (var id in _selectedCatIds)
             if (TryGetPetWindow(id, out var cat)) SnapPetToGrid(cat);
     }
 
     /// <summary>
     /// 托盘/右键菜单和设置页共用：切换网格对齐，启用时立即整理现有桌宠。
-    /// 主角色不在 AllPetWindows 中，因此不会被移动。
+    /// 主角是否参与由 MainAlignToGrid 决定；两者同时开启时 ApplySettings 会先统一主角尺寸。
     /// </summary>
     public void SetPetsGridAlignment(bool enabled, bool snapExisting)
     {
         bool changed = _cfg.AlignPetsToGrid != enabled;
         _cfg.AlignPetsToGrid = enabled;
         if (changed) Save();
-        if (_alignGridItem != null) _alignGridItem.Checked = enabled;
         foreach (var cat in AllPetWindows())
         {
             cat.SetGridAlignment(enabled);
             cat.EdgeSnapEnabled = _cfg.SnapToScreenEdges;
         }
-        if (enabled && snapExisting) SnapPetsToGrid();
+        if (enabled && snapExisting)
+        {
+            // 开启网格时可能需要把主角尺寸同步到联机角色，必须走完整 ApplySettings 而不是只吸附。
+            if (_cfg.MainAlignToGrid) ApplySettings();
+            else SnapPetsToGrid();
+            NotifySettingsChanged();
+            return;
+        }
+        RefreshMenu();
         NotifySettingsChanged();
     }
 
     void ToggleGridAlignment()
         => SetPetsGridAlignment(!_cfg.AlignPetsToGrid, snapExisting: true);
+
+    /// <summary>
+    /// 主角右键菜单：开启后主角也吸附网格；若网格原本关闭则一并开启。
+    /// 尺寸统一由 ApplySettings 处理（关闭网格或游戏模式自定义期间不做强制）。
+    /// </summary>
+    void ToggleMainGridAlignment()
+    {
+        bool active = _cfg.AlignPetsToGrid && _cfg.MainAlignToGrid;
+        if (active)
+        {
+            _cfg.MainAlignToGrid = false;
+            Save();
+            RefreshMenu();
+            NotifySettingsChanged();
+            return;
+        }
+        _cfg.MainAlignToGrid = true;
+        _cfg.AlignPetsToGrid = true;
+        foreach (var cat in AllPetWindows())
+        {
+            cat.SetGridAlignment(true);
+            cat.EdgeSnapEnabled = _cfg.SnapToScreenEdges;
+        }
+        Save();
+        ApplySettings();
+        NotifySettingsChanged();
+    }
 
     /// <summary>网格对齐优先于自动避让；关闭网格后才执行重叠挪位。</summary>
     void ApplyPlacementRules()
@@ -4445,6 +4576,7 @@ public sealed class PetWindow : Form
         {
             var c = pair.Value;
             c.SetScale(s);
+            c.GameModeProfileActive = IsGameModeProfileActive;
             topmostChanged |= c.SetWindowOptions(EffectiveRemoteOpacity, _cfg.HoverFade, _cfg.ClickThrough, _cfg.Topmost, _cfg.HoverFadeOpacity);
             c.SetRemoteStyle(EffectiveRemoteScale, EffectiveRemoteOpacity, _cfg.RemoteNameScale);
             c.SetBarVisible(!_cfg.HideRemoteBars);
@@ -4632,13 +4764,109 @@ public sealed class PetWindow : Form
         if (RepositionScaledPets(Rectangle.Empty, snapshot)) Save();
     }
 
-    void ApplyRemoteScale(double value)
+    /// <summary>
+    /// 主角大小入口。游戏模式自定义生效期间改的是游戏模式配置，避免和临时覆盖值互相打架；
+    /// 正常模式下若主角参与网格且联机角色使用自定义大小，则同步联机尺寸保持一格一致。
+    /// </summary>
+    void ApplyMainScalePreset(double value)
     {
+        value = Math.Clamp(value, 0.25, 2.0);
+        bool gameModeProfile = IsGameModeProfileActive || _mainMenuGameModeProfileActive;
+        if (gameModeProfile)
+        {
+            _cfg.GameModeScale = value;
+            if (IsGameModeProfileActive)
+            {
+                _cfg.Scale = value;
+                Save();
+                ApplySettings();
+            }
+            else
+            {
+                // 菜单打开后游戏模式被意外结束：只保存游戏模式配置，绝不把尺寸写进普通模式。
+                Save();
+            }
+        }
+        else
+        {
+            _cfg.Scale = value;
+            if (MainGridAlignmentActive && !_cfg.RemoteFollowMainScale)
+                _cfg.RemoteScale = value;
+            Save();
+            ApplySettings();
+        }
+        _mainMenuGameModeProfileActive = IsGameModeProfileActive;
+        // 面板里的滑条要跟着右键菜单的预设档位更新。
+        NotifySettingsChanged();
+    }
+
+    void ApplyMainOpacityPreset(double value)
+    {
+        value = Math.Clamp(value, 0.2, 1.0);
+        bool gameModeProfile = IsGameModeProfileActive || _mainMenuGameModeProfileActive;
+        if (gameModeProfile)
+        {
+            _cfg.GameModeOpacity = value;
+            if (IsGameModeProfileActive)
+            {
+                _cfg.Opacity = value;
+                Save();
+                ApplySettings();
+            }
+            else
+            {
+                Save();
+            }
+        }
+        else
+        {
+            _cfg.Opacity = value;
+            Save();
+            ApplySettings();
+        }
+        _mainMenuGameModeProfileActive = IsGameModeProfileActive;
+        NotifySettingsChanged();
+    }
+
+    void ApplyRemoteScale(double value, bool gameModeProfileAtOpen = false)
+    {
+        value = Math.Clamp(value, 0.25, 2.0);
+        if (IsGameModeProfileActive || gameModeProfileAtOpen)
+        {
+            // 游戏模式托盘：写入游戏模式配置并立即应用，退出游戏模式时恢复普通设置。
+            _cfg.GameModeRemoteFollowMainScale = false;
+            _cfg.GameModeRemoteScale = value;
+            if (IsGameModeProfileActive)
+            {
+                _cfg.RemoteFollowMainScale = false;
+                _cfg.RemoteScale = value;
+                Save();
+                UpdateOtherPetScalesWithLayout();
+                ApplyPlacementRules();
+            }
+            else
+            {
+                // 菜单打开后游戏模式被意外结束：只改游戏模式配置，保持普通模式的同步开关不变。
+                Save();
+            }
+            NotifySettingsChanged();
+            return;
+        }
+
         _cfg.RemoteFollowMainScale = false;
-        _cfg.RemoteScale = Math.Clamp(value, 0.25, 2.0);
+        _cfg.RemoteScale = value;
+        bool mainChanged = MainGridAlignmentActive && Math.Abs(_cfg.Scale - value) > 0.0005;
+        if (mainChanged) _cfg.Scale = value;
         Save();
-        UpdateOtherPetScalesWithLayout();
-        ApplyPlacementRules();
+        if (mainChanged)
+        {
+            ApplySettings();
+        }
+        else
+        {
+            UpdateOtherPetScalesWithLayout();
+            ApplyPlacementRules();
+        }
         NotifySettingsChanged();
     }
 

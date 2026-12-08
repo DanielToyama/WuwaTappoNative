@@ -67,6 +67,7 @@ internal static class Program
             CheckCatOrderScreenSelection();
             CheckPetMultiSelectBehavior();
             CheckPetGridLogic();
+            CheckMainGridAndGameModeScale();
             CheckPetScalePlacement();
             CheckPetBarClickDragRegression();
             CheckRoomProtocol105();
@@ -77,6 +78,7 @@ internal static class Program
             CheckHiddenMemberVisibility();
             CheckForeignSessionCallback();
             CheckI18n();
+            CheckAtlasRoleLabels();
             CheckCompanionPets();
             CheckAppearanceRotation();
             CheckTrayHideOtherPets();
@@ -2764,11 +2766,105 @@ internal static class Program
                web.Contains("setGridSpacing", StringComparison.Ordinal) &&
                i18n.Contains("settings.window.gridSpacing.title", StringComparison.Ordinal),
             "Grid cells must use the uniform selection-box size with a configurable spacing.");
-        Assert(pet.Contains("tray.alignGrid", StringComparison.Ordinal) &&
-               pet.Contains("_alignGridItem", StringComparison.Ordinal),
-            "The pet/tray context menu must expose the grid-alignment toggle.");
+        Assert(pet.Contains("tray.mainAlignGrid", StringComparison.Ordinal) &&
+               pet.Contains("_alignGridItem", StringComparison.Ordinal) &&
+               pet.Contains("ToggleMainGridAlignment", StringComparison.Ordinal),
+            "The main pet tray menu must expose a main-specific grid-alignment toggle.");
 
-        Console.WriteLine("PASS: non-main pets snap to a top-left anchored grid based on the uniform selection box.");
+        Console.WriteLine("PASS: grid cells use the uniform selection box and the main pet has a dedicated tray toggle.");
+    }
+
+    static void CheckMainGridAndGameModeScale()
+    {
+        var defaults = new Settings();
+        Assert(defaults.MainAlignToGrid,
+            "Main pet must join grid snapping by default.");
+        Assert(defaults.GameModeRemoteFollowMainScale && Math.Abs(defaults.GameModeRemoteScale - 1.0) < 0.0001,
+            "Game-mode remote size must follow the game-mode main size by default.");
+
+        var cfg = new Settings
+        {
+            MainAlignToGrid = false,
+            GameModeRemoteFollowMainScale = false,
+            GameModeRemoteScale = 9.0,
+        };
+        ConfigStore.Save(cfg);
+        var loaded = ConfigStore.Load();
+        Assert(!loaded.MainAlignToGrid && !loaded.GameModeRemoteFollowMainScale,
+            "Main-grid participation and game-mode remote-follow flags must persist.");
+        Assert(Math.Abs(loaded.GameModeRemoteScale - 2.0) < 0.0001,
+            "Game-mode remote size must be clamped to the supported 25%–200% range.");
+
+        string pet = ReadRepoSource("src", "Pet", "PetWindow.cs");
+        string config = ReadRepoSource("src", "Core", "Config.cs");
+        string panel = ReadRepoSource("src", "Ui", "PanelWindow.cs");
+        string web = ReadRepoSource("wwwroot", "app.js");
+        string i18n = ReadRepoSource("wwwroot", "i18n.js");
+        string en = ReadRepoSource("wwwroot", "locales", "native-en.json");
+        Assert(config.Contains("MainAlignToGrid", StringComparison.Ordinal) &&
+               config.Contains("GameModeRemoteFollowMainScale", StringComparison.Ordinal) &&
+               config.Contains("GameModeRemoteScale", StringComparison.Ordinal),
+            "Config must persist main-grid and game-mode remote size options.");
+        Assert(pet.Contains("MainGridAlignmentActive", StringComparison.Ordinal) &&
+               pet.Contains("SnapMainToGrid", StringComparison.Ordinal) &&
+               pet.Contains("MainCatGridRect", StringComparison.Ordinal) &&
+               pet.Contains("IsGameModeProfileActive", StringComparison.Ordinal) &&
+               pet.Contains("SyncGameModeProfileLive", StringComparison.Ordinal),
+            "PetWindow must implement main grid snapping, size parity and game-mode profile routing.");
+        string mainScaleBody = Regex.Match(pet, @"void ApplyMainScalePreset\(double value\)[\s\S]*?\n    \}").Value;
+        string remoteScaleBody = Regex.Match(pet, @"void ApplyRemoteScale\(double value, bool gameModeProfileAtOpen = false\)[\s\S]*?\n    \}").Value;
+        Assert(mainScaleBody.Contains("_mainMenuGameModeProfileActive", StringComparison.Ordinal) &&
+               mainScaleBody.Contains("只保存游戏模式配置", StringComparison.Ordinal) &&
+               remoteScaleBody.Contains("gameModeProfileAtOpen", StringComparison.Ordinal) &&
+               remoteScaleBody.Contains("保持普通模式的同步开关不变", StringComparison.Ordinal),
+            "Tray size handlers must stick to the game-mode profile captured at menu open and never write normal config after a mode race.");
+        Assert(panel.Contains("mainAlignToGrid", StringComparison.Ordinal) &&
+               panel.Contains("gameModeRemoteFollowMain", StringComparison.Ordinal) &&
+               panel.Contains("gameModeRemoteScale", StringComparison.Ordinal),
+            "Boot/settings.set must expose the new main-grid and game-mode remote size fields.");
+        Assert(web.Contains("data-switch=\"mainAlignToGrid\"", StringComparison.Ordinal) &&
+               web.Contains("setGameModeRemoteScale", StringComparison.Ordinal) &&
+               web.Contains("gameModeRemoteFollowMain", StringComparison.Ordinal) &&
+               i18n.Contains("settings.window.mainAlignGrid.title", StringComparison.Ordinal) &&
+               i18n.Contains("settings.window.gameModeCustom.remoteScale.title", StringComparison.Ordinal),
+            "Settings UI and i18n must expose main-grid participation and game-mode remote size.");
+        Assert(pet.Contains("tray.gameModeSuffix", StringComparison.Ordinal) &&
+               en.Contains("tray.gameModeSuffix", StringComparison.Ordinal) &&
+               en.Contains("tray.mainAlignGrid", StringComparison.Ordinal),
+            "Tray menus must label game-mode size controls and the main-specific grid action.");
+
+        Console.WriteLine("PASS: main grid participation, size parity and game-mode remote size profile.");
+    }
+
+    static void CheckAtlasRoleLabels()
+    {
+        var catalog = new Catalog();
+        catalog.DictCharacter["1402"] = "秧秧";
+        catalog.DictCharacter["1610"] = "秧秧・玄翎";
+        Assert(catalog.RoleName("character_skin", "role_1402_1001.png") == "秧秧",
+            "Normal character role labels must come from the character dictionary.");
+        Assert(catalog.RoleName("character_skin", "role_1610_1001.png") == "秧秧・玄翎",
+            "SP character names that contain a middle dot must not be truncated.");
+        Assert(catalog.RoleName("emote", "emote_1610_happy.png") == "秧秧・玄翎",
+            "Emote role labels must use the full SP character name too.");
+        Assert(catalog.RoleNameByRoleId(1610) == "秧秧・玄翎" && catalog.RoleNameByRoleId(0) == "",
+            "Role-name lookup by gameRoleId must handle valid and missing ids.");
+
+        string web = ReadRepoSource("wwwroot", "app.js");
+        int start = web.IndexOf("function roleLabelInfo", StringComparison.Ordinal);
+        int end = web.IndexOf("function roleLabelOf", start, StringComparison.Ordinal);
+        string body = start >= 0 && end > start ? web.Substring(start, end - start) : "";
+        Assert(body.Contains("roleName", StringComparison.Ordinal) &&
+               body.Contains("lastIndexOf", StringComparison.Ordinal) &&
+               body.Contains("series", StringComparison.Ordinal),
+            "Atlas role labels must prefer the native roleName and only strip a confirmed skin-series suffix.");
+
+        string panel = ReadRepoSource("src", "Ui", "PanelWindow.cs");
+        Assert(panel.Contains("roleName", StringComparison.Ordinal) &&
+               panel.Contains("RoleNameByRoleId", StringComparison.Ordinal),
+            "Atlas/bag payloads must carry the untruncated role name for the filter dropdown.");
+
+        Console.WriteLine("PASS: atlas role labels preserve SP character names.");
     }
 
     static void CheckPetScalePlacement()
@@ -2934,9 +3030,24 @@ internal static class Program
             "A normal window must not be treated as fullscreen.");
 
         string app = ReadRepoSource("src", "App.cs");
+        string menu = ReadRepoSource("src", "Pet", "PetContextMenu.cs");
+        string remote = ReadRepoSource("src", "Pet", "RemoteCatWindow.cs");
         Assert(app.Contains("IsForegroundFullscreen", StringComparison.Ordinal)
                 && app.Contains("AutoGameModeOnFullscreen", StringComparison.Ordinal),
             "App must combine foreground fullscreen detection with the auto game-mode setting.");
+        Assert(!PetContextMenu.IsOpen,
+            "No pet context menu should be registered as open during headless checks.");
+        Assert(app.Contains("PetContextMenu.IsOpen", StringComparison.Ordinal) &&
+               app.Contains("IsForegroundOwnProcess", StringComparison.Ordinal) &&
+               app.Contains("Pet.IsGameModeProfileActive", StringComparison.Ordinal),
+            "Auto game mode must not exit while its own context menu or panel temporarily owns the foreground.");
+        Assert(menu.Contains("internal static bool IsOpen", StringComparison.Ordinal) &&
+               menu.Contains("menu.Closed", StringComparison.Ordinal) &&
+               menu.Contains("_isOpen = false", StringComparison.Ordinal),
+            "PetContextMenu must expose a reliable open state cleared by the Closed/Disposed events.");
+        Assert(remote.Contains("Action<double, bool> RemoteScaleRequested", StringComparison.Ordinal) &&
+               remote.Contains("GameModeProfileAtOpen", StringComparison.Ordinal),
+            "Remote size requests must carry the game-mode state captured when the menu opened.");
         string config = ReadRepoSource("src", "Core", "Config.cs");
         Assert(config.Contains("AutoGameModeOnFullscreen", StringComparison.Ordinal),
             "Settings must persist autoGameModeOnFullscreen.");

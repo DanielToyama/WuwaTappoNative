@@ -2499,7 +2499,31 @@
         ? { label: tr('role.generic', '通用'), fallback: true }
         : { label: tr('role.prefix', '角色 ') + (item?.roleId || r), fallback: true };
     };
+    // 后端会按角色字典给出基础角色名；它可能是“秧秧・玄翎”这种官方名称本身带中点的 SP 角色，
+    // 优先直接使用，不能在前端再按中点截断。
+    const nativeRole = String(item?.roleName || '').trim();
+    if (nativeRole) return { label: nativeRole, fallback: false };
     if (!raw || /^#?\d+$/.test(raw) || /^role_\d+/i.test(raw) || /^emote_\d+/i.test(raw)) return fallbackLabel();
+    const type = String(item?.type || '').toLowerCase();
+    const assetName = String(item?.assetName || '').replace(/\.png$/i, '');
+    const cutIndex = Math.max(raw.lastIndexOf('・'), raw.lastIndexOf('·'));
+    if (type === 'emote' || (!type && /^emote_/i.test(assetName))) {
+      // 表情名是“角色・表情名”；只去掉最后一个中点后的表情名，保留 SP 角色名里的中点。
+      if (cutIndex > 0) {
+        const head = raw.slice(0, cutIndex).trim();
+        if (head) return { label: head, fallback: false };
+      }
+      return { label: raw, fallback: false };
+    }
+    if (type === 'character_skin' || (!type && /^role_/i.test(assetName))) {
+      const series = String(item?.series || '').trim();
+      // 只有确认末尾是皮肤系列时才截断；没有系列的基础角色名必须完整保留。
+      if (series && cutIndex > 0 && raw.slice(cutIndex + 1).trim() === series) {
+        const head = raw.slice(0, cutIndex).trim();
+        if (head) return { label: head, fallback: false };
+      }
+      return { label: raw, fallback: false };
+    }
     const first = raw.split(/[・·]/)[0].trim();
     return first ? { label: first, fallback: false } : fallbackLabel();
   }
@@ -6057,6 +6081,49 @@
     </section>`;
   }
 
+  function hasOfficialNotes(notes) {
+    if (!notes || typeof notes !== 'object') return false;
+    return Object.values(notes).some(v => typeof v === 'string' && v.trim().length > 0);
+  }
+
+  function officialNotesText(notes) {
+    if (!notes || typeof notes !== 'object') return '';
+    const raw = String(window.I18N?.locale || state.boot?.settings?.locale || 'zh').toLowerCase();
+    const keys = raw.startsWith('ja') || raw.startsWith('jp') ? ['jp', 'ja', 'en', 'zh']
+      : raw.startsWith('en') ? ['en', 'zh']
+        : ['zh', 'en'];
+    for (const key of keys) {
+      const value = notes[key];
+      if (typeof value === 'string' && value.trim()) return value;
+    }
+    const first = Object.values(notes).find(v => typeof v === 'string' && v.trim());
+    return first || '';
+  }
+
+  function showOfficialNotes() {
+    const oc = state.compatibility?.officialCheck;
+    const text = officialNotesText(oc?.notes);
+    const version = oc?.officialVersion || '';
+    modal(`<div class="about official-notes-dialog">
+      <div class="about-title">${tr('official.notesTitle', '官方 {version} 更新内容', { version: esc(version || tr('official.newVersion', '新版本')) })}</div>
+      <div class="official-notes-body">${text
+        ? esc(text)
+        : tr('official.notesEmpty', '官方客户端没有提供更新说明。')}</div>
+      <div class="modal-actions" style="display:flex;justify-content:flex-end;margin-top:10px">
+        <button class="btn" id="officialNotesClose">${tr('common.close', '关闭')}</button>
+      </div>
+    </div>`, host => {
+      host.querySelector('#officialNotesClose').onclick = closeModal;
+    });
+  }
+
+  document.addEventListener('click', e => {
+    const btn = e.target.closest?.('[data-official-notes]');
+    if (!btn) return;
+    e.preventDefault();
+    showOfficialNotes();
+  });
+
   /// 官方版本提醒固定在内容区顶部；公告只在设置页显示，避免打扰其他功能。
   function renderNotices() {
     const host = document.getElementById('noticeHost');
@@ -6089,6 +6156,7 @@
               <button class="official-notice-close" data-official-dismiss title="${tr('common.close', '关闭')}">×</button>
             </div>
             <div class="official-notice-actions">
+              ${hasOfficialNotes(oc.notes) ? `<button class="btn ghost" data-official-notes>${tr('official.viewNotes', '查看官方更新内容')}</button>` : ''}
               <a class="btn ghost" href="https://github.com/DanielToyama/WuwaTappoNative/releases/latest" target="_blank" rel="noreferrer">${tr('official.viewStatus', '查看项目状态')}</a>
             </div>
           </section>`;
@@ -6104,6 +6172,7 @@
               <button class="official-notice-close" data-official-dismiss title="${tr('common.close', '关闭')}">×</button>
             </div>
             <div class="official-notice-actions">
+              ${hasOfficialNotes(oc.notes) ? `<button class="btn ghost" data-official-notes>${tr('official.viewNotes', '查看官方更新内容')}</button>` : ''}
               <a class="btn ghost" href="https://github.com/DanielToyama/WuwaTappoNative/releases/latest" target="_blank" rel="noreferrer">${tr('official.viewStatus', '查看项目状态')}</a>
               ${danger
                 ? (forcedOnlineCanOptIn()
@@ -6280,6 +6349,7 @@
         <span class="compat-badge"><span>${meta.icon}</span>${meta.label}</span>
         <span class="compat-title">${tr('compat.title', '版本状态：{title}', { title: meta.title })}</span>
         <a class="btn ghost compat-link" href="https://code.danieluu.top/WuwaTappoNative/" target="_blank" rel="noreferrer">${tr('compat.statusPage', '状态页')}</a>
+        ${hasOfficialNotes(officialCheck?.notes) ? `<button class="btn ghost compat-link" data-official-notes>${tr('official.viewNotes', '查看官方更新内容')}</button>` : ''}
       </div>
       <div class="compat-sub">${esc(c.message || tr('compat.noMessage', '暂无说明'))}</div>
       <div class="compat-meta">${bits.join(' · ')}</div>
@@ -7284,6 +7354,11 @@
     const remoteCustomPct = Math.max(25, Math.min(200, Math.round((Number(s.remoteScale) || 1) * 100)));
     const remoteScalePct = remoteFollowMain ? scalePct : remoteCustomPct;
     const remoteScalePreset = [25, 50, 75, 100, 125, 150, 200].includes(remoteScalePct);
+    const gameModeScalePct = Math.max(25, Math.min(200, Math.round((Number(s.gameModeScale) || 1) * 100)));
+    const gameModeRemoteFollowMain = s.gameModeRemoteFollowMain !== false;
+    const gameModeRemoteCustomPct = Math.max(25, Math.min(200, Math.round((Number(s.gameModeRemoteScale) || 1) * 100)));
+    const gameModeRemotePct = gameModeRemoteFollowMain ? gameModeScalePct : gameModeRemoteCustomPct;
+    const gameModeRemotePreset = [25, 50, 75, 100, 125, 150, 200].includes(gameModeRemotePct);
     const opacityPct = Math.max(20, Math.min(100, Math.round((Number(s.opacity) || 1) * 100)));
     const remoteFollowMainOpacity = s.remoteFollowMainOpacity !== false;
     const remoteCustomOpacityPct = Math.max(20, Math.min(100, Math.round((Number(s.remoteOpacity) || 1) * 100)));
@@ -7587,8 +7662,23 @@
           <div class="setting-item">
             <div><div class="setting-title">${tr('settings.window.gameModeCustom.scale.title', '游戏模式下主角大小')}</div><div class="setting-sub">${tr('settings.window.gameModeCustom.scale.sub', '进入游戏模式时临时调整主角大小')}</div></div>
             <div class="setting-content">
-              <input type="range" min="25" max="200" step="1" value="${Math.max(25, Math.min(200, Math.round((s.gameModeScale ?? 1) * 100)))}" id="setGameModeScale" style="width:180px" />
-              <span id="gameModeScaleVal">${Math.max(25, Math.min(200, Math.round((s.gameModeScale ?? 1) * 100)))}%</span>
+              <input type="range" min="25" max="200" step="1" value="${gameModeScalePct}" id="setGameModeScale" style="width:180px" />
+              <span id="gameModeScaleVal">${gameModeScalePct}%</span>
+            </div>
+          </div>
+          <div class="setting-item">
+            <div><div class="setting-title">${tr('settings.window.gameModeCustom.remoteScale.title', '游戏模式下联机角色大小')}</div><div class="setting-sub">${tr('settings.window.gameModeCustom.remoteScale.sub', '默认跟随游戏模式主角大小；取消勾选后可单独调整所有联机角色')}</div></div>
+            <div class="setting-content">
+              <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--ink);cursor:pointer;white-space:nowrap">
+                <input type="checkbox" id="gameModeRemoteFollowMain" ${gameModeRemoteFollowMain ? 'checked' : ''} style="width:16px;height:16px;accent-color:#e3a765" />
+                ${tr('settings.followMain', '跟随主角')}
+              </label>
+              <select class="select" id="setGameModeRemoteScale" style="width:96px" ${gameModeRemoteFollowMain ? 'disabled' : ''}>
+                ${[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2].map(v => `<option value="${v}" ${Math.abs(gameModeRemotePct / 100 - v) < 0.005 ? 'selected' : ''}>${Math.round(v * 100)}%</option>`).join('')}
+                <option value="custom" disabled ${gameModeRemotePreset ? '' : 'selected'}>${tr('settings.custom', '自定义')}</option>
+              </select>
+              <input type="range" min="25" max="200" step="1" value="${gameModeRemotePct}" id="setGameModeRemoteScaleRange" style="width:150px" ${gameModeRemoteFollowMain ? 'disabled' : ''} />
+              <span id="gameModeRemoteScaleVal">${gameModeRemotePct}%</span>
             </div>
           </div>
           <div class="setting-item">
@@ -7624,8 +7714,12 @@
             </div>
           </div>
           <div class="setting-item">
-            <div><div class="setting-title">${tr('settings.window.alignGrid.title', '将桌宠与网格对齐')}</div><div class="setting-sub">${tr('settings.window.alignGrid.sub', '开启后，联机角色和自定义伙伴移动后会吸附到虚拟网格；主角色不受影响')}</div></div>
+            <div><div class="setting-title">${tr('settings.window.alignGrid.title', '将桌宠与网格对齐')}</div><div class="setting-sub">${tr('settings.window.alignGrid.sub', '开启后，联机角色和自定义伙伴移动后会吸附到虚拟网格；主角是否参与由下方开关控制')}</div></div>
             <div class="switch ${s.alignPetsToGrid ? 'on' : ''}" data-switch="alignPetsToGrid"></div>
+          </div>
+          <div class="setting-item">
+            <div><div class="setting-title">${tr('settings.window.mainAlignGrid.title', '主角参与网格吸附')}</div><div class="setting-sub">${tr('settings.window.mainAlignGrid.sub', '默认开启；主角移动后也会吸附到网格。网格开启时主角与联机角色保持相同大小（游戏模式中临时解除）；直接打开本项也会启用网格对齐')}</div></div>
+            <div class="switch ${s.mainAlignToGrid !== false ? 'on' : ''}" data-switch="mainAlignToGrid"></div>
           </div>
           <div class="setting-item">
             <div><div class="setting-title">${tr('settings.window.gridAlignSide.title', '网格对齐点')}</div><div class="setting-sub">${tr('settings.window.gridAlignSide.sub', '虚拟网格从屏幕左侧还是右侧开始；默认右侧')}</div></div>
@@ -8418,7 +8512,19 @@
       }
       try {
         const boot = await tryCall('settings.set', { scale: pct / 100 });
-        if (boot?.settings) state.boot = boot;
+        if (boot?.settings) {
+          state.boot = boot;
+          // 主角参与网格且联机角色自定义大小时，后端会把两者同步到同一尺寸。
+          if (boot.settings.mainAlignToGrid && boot.settings.alignPetsToGrid && !boot.settings.remoteFollowMain) {
+            const rp = Math.max(25, Math.min(200, Math.round((Number(boot.settings.remoteScale) || 1) * 100)));
+            const rr = document.getElementById('setRemoteScaleRange');
+            const rv = document.getElementById('remoteScaleVal');
+            const rs = document.getElementById('setRemoteScale');
+            if (rr) rr.value = String(rp);
+            if (rv) rv.textContent = rp + '%';
+            if (rs) rs.value = scalePresets.includes(rp) ? String(rp / 100) : 'custom';
+          }
+        }
         if (final) renderChrome();
       } catch { }
     };
@@ -8877,7 +8983,16 @@
       }
       try {
         const boot = await tryCall('settings.set', { remoteScale: pct / 100, remoteFollowMain: false });
-        if (boot?.settings) state.boot = boot;
+        if (boot?.settings) {
+          state.boot = boot;
+          // 主角参与网格时，联机角色大小是权威值，主角会同步到同一尺寸。
+          if (boot.settings.mainAlignToGrid && boot.settings.alignPetsToGrid) {
+            const mp = Math.max(25, Math.min(200, Math.round((Number(boot.settings.scale) || 1) * 100)));
+            if (scaleVal) scaleVal.textContent = mp + '%';
+            if (scaleRange) scaleRange.value = String(mp);
+            syncScaleSelect(mp);
+          }
+        }
         if (final) renderChrome();
       } catch { }
     };
@@ -9055,12 +9170,97 @@
       try { await tryCall('settings.set', { gameModeOpacity: Number(gmo.value) / 100 }); await syncBoot(); } catch { }
     });
     const gms = document.getElementById('setGameModeScale');
+    const syncGameModeRemoteFollowUi = (pct) => {
+      if (!document.getElementById('gameModeRemoteFollowMain')?.checked) return;
+      const rr = document.getElementById('setGameModeRemoteScaleRange');
+      const rv = document.getElementById('gameModeRemoteScaleVal');
+      const rs = document.getElementById('setGameModeRemoteScale');
+      if (rr) rr.value = String(pct);
+      if (rv) rv.textContent = pct + '%';
+      if (rs) rs.value = [25, 50, 75, 100, 125, 150, 200].includes(pct) ? String(pct / 100) : 'custom';
+    };
     gms?.addEventListener('input', () => {
+      const pct = Number(gms.value);
       const label = document.getElementById('gameModeScaleVal');
-      if (label) label.textContent = gms.value + '%';
+      if (label) label.textContent = pct + '%';
+      syncGameModeRemoteFollowUi(pct);
     });
     gms?.addEventListener('change', async () => {
-      try { await tryCall('settings.set', { gameModeScale: Number(gms.value) / 100 }); await syncBoot(); } catch { }
+      try {
+        const boot = await tryCall('settings.set', { gameModeScale: Number(gms.value) / 100 });
+        if (boot?.settings) state.boot = boot;
+        syncGameModeRemoteFollowUi(Number(gms.value));
+        await syncBoot();
+      } catch { }
+    });
+    const gmrFollow = document.getElementById('gameModeRemoteFollowMain');
+    const gmrSel = document.getElementById('setGameModeRemoteScale');
+    const gmrRange = document.getElementById('setGameModeRemoteScaleRange');
+    const gmrVal = document.getElementById('gameModeRemoteScaleVal');
+    const gmrPresets = [25, 50, 75, 100, 125, 150, 200];
+    let lastGmrSent = 0;
+    const syncGmrSelect = (pct) => {
+      if (gmrSel) gmrSel.value = gmrPresets.includes(pct) ? String(pct / 100) : 'custom';
+    };
+    const setGmrControlsEnabled = (follow) => {
+      if (gmrSel) gmrSel.disabled = follow;
+      if (gmrRange) gmrRange.disabled = follow;
+    };
+    const applyGmr = async (pct, final = false) => {
+      pct = Math.max(25, Math.min(200, Math.round(Number(pct) || 100)));
+      if (gmrVal) gmrVal.textContent = pct + '%';
+      if (gmrRange) gmrRange.value = String(pct);
+      syncGmrSelect(pct);
+      if (state.boot?.settings) {
+        state.boot.settings.gameModeRemoteScale = pct / 100;
+        state.boot.settings.gameModeRemoteFollowMain = false;
+      }
+      try {
+        const boot = await tryCall('settings.set', { gameModeRemoteScale: pct / 100, gameModeRemoteFollowMain: false });
+        if (boot?.settings) state.boot = boot;
+        if (final) renderChrome();
+      } catch { }
+    };
+    gmrFollow?.addEventListener('change', async () => {
+      const follow = !!gmrFollow.checked;
+      setGmrControlsEnabled(follow);
+      if (follow) {
+        try {
+          const boot = await tryCall('settings.set', { gameModeRemoteFollowMain: true });
+          if (boot?.settings) state.boot = boot;
+          renderSettings();
+        } catch { }
+        return;
+      }
+      const mainPct = Math.max(25, Math.min(200, Math.round((Number(state.boot?.settings?.gameModeScale) || 1) * 100)));
+      // 从“跟随主角”切到自定义时，以游戏模式主角大小作为起点。
+      if (gmrRange) gmrRange.value = String(mainPct);
+      if (gmrVal) gmrVal.textContent = mainPct + '%';
+      syncGmrSelect(mainPct);
+      try {
+        const boot = await tryCall('settings.set', { gameModeRemoteFollowMain: false, gameModeRemoteScale: mainPct / 100 });
+        if (boot?.settings) state.boot = boot;
+        renderSettings();
+      } catch { }
+    });
+    gmrSel?.addEventListener('change', e => {
+      if (e.target.value === 'custom') return;
+      lastGmrSent = performance.now();
+      applyGmr(Number(e.target.value) * 100, true);
+    });
+    gmrRange?.addEventListener('input', () => {
+      const pct = Number(gmrRange.value);
+      if (gmrVal) gmrVal.textContent = pct + '%';
+      syncGmrSelect(pct);
+      const now = performance.now();
+      if (now - lastGmrSent >= 80) {
+        lastGmrSent = now;
+        applyGmr(pct, false);
+      }
+    });
+    gmrRange?.addEventListener('change', () => {
+      lastGmrSent = performance.now();
+      applyGmr(Number(gmrRange.value), true);
     });
     const gameRuleInput = document.getElementById('gameRuleInput');
     const saveGameRules = async (rules) => {
@@ -9094,9 +9294,13 @@
       el.classList.toggle('on', next);
       if (key === 'runAsAdmin' && next) toast(tr('toast.adminRequesting', '正在请求管理员权限…'));
       try {
-        await tryCall('settings.set', { [key]: next });
+        const payload = { [key]: next };
+        // 主角参与网格吸附离不开网格本身：直接打开本项时同时启用网格对齐。
+        if (key === 'mainAlignToGrid' && next && !state.boot?.settings?.alignPetsToGrid)
+          payload.alignPetsToGrid = true;
+        await tryCall('settings.set', payload);
         await syncBoot();
-        if (key === 'rhythmMode' || key === 'autoEmoteEnabled' || key === 'autoClickEnabled' || key === 'themeBarFollowStandard' || key === 'separateBarHotkeys') { renderSettings(); return; }
+        if (key === 'rhythmMode' || key === 'autoEmoteEnabled' || key === 'autoClickEnabled' || key === 'themeBarFollowStandard' || key === 'separateBarHotkeys' || key === 'mainAlignToGrid' || key === 'alignPetsToGrid') { renderSettings(); return; }
         if (key === 'runAsAdmin') {
           const saved = !!state.boot?.settings?.runAsAdmin;
           const elevated = !!state.boot?.settings?.isElevated;
@@ -9748,6 +9952,7 @@
         separateBarHotkeys: false,
         allowOverlap: true,
         alignPetsToGrid: false,
+        mainAlignToGrid: true,
         gridAlignRight: true,
         gridSpacing: 8,
         keyBubbleSize: 100,
@@ -9782,6 +9987,8 @@
         gameModeOpacity: 1,
         gameModeClickThrough: true,
         gameModeScale: 1,
+        gameModeRemoteFollowMain: true,
+        gameModeRemoteScale: 1,
         gameModeShowKeyboard: false,
         gameModeHideBars: false,
         gameModeKeyBubbles: true,

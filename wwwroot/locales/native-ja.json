@@ -15,6 +15,8 @@
   "tray.layoutHorizontal": "横並び",
   "tray.layoutVertical": "縦並び",
   "tray.alignGrid": "ペットをグリッドに整列",
+  "tray.mainAlignGrid": "メインをグリッドに整列",
+  "tray.gameModeSuffix": "（ゲームモード）",
   "tray.snapEdges": "画面端に吸着",
   "tray.keyboard": "デスクトップキーボード",
   "tray.keyboardHidden": "非表示",

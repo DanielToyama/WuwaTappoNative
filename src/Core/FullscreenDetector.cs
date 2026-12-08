@@ -45,6 +45,22 @@ internal static class FullscreenDetector
         public uint Flags;
     }
 
+    /// <summary>
+    /// 当前前台窗口是否属于本进程。桌宠右键菜单或设置面板会暂时成为前台，
+    /// 自定义游戏模式生效期间不能把这种前台切换当成“全屏游戏已退出”。
+    /// </summary>
+    public static bool IsForegroundOwnProcess()
+    {
+        try
+        {
+            IntPtr hwnd = GetForegroundWindow();
+            if (hwnd == IntPtr.Zero || !IsWindowVisible(hwnd)) return false;
+            GetWindowThreadProcessId(hwnd, out uint pid);
+            return pid != 0 && pid == (uint)Environment.ProcessId;
+        }
+        catch { return false; }
+    }
+
     /// <summary>当前前台窗口是否全屏；processName 仅用于日志，不参与判断。</summary>
     public static bool IsForegroundFullscreen(out string processName)
     {

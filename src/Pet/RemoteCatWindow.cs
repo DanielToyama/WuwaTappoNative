@@ -34,14 +34,18 @@ public sealed class RemoteCatWindow : Form
     ContextMenuStrip _menu;
     ToolStripMenuItem _hideItem, _scaleMenu, _opacityMenu, _mirrorItem, _gridItem;
     double _remoteScale = 1.0, _remoteOpacity = 1.0, _remoteNameScale = 1.0;
-    public event Action<double> RemoteScaleRequested;
+    public event Action<double, bool> RemoteScaleRequested;
     public event Action<double> RemoteOpacityRequested;
+    /// <summary>菜单展开瞬间游戏模式自定义是否生效；用于避免定时器误退出后把尺寸写进普通配置。</summary>
+    public bool GameModeProfileAtOpen { get; private set; }
     System.Windows.Forms.Timer _handReset, _hoverFadeTimer, _hoverFadeAnimTimer;
     int _bodyFrame = 1;
     int _headFrame = 1;
     bool _blinkEnabled = true;
     /// <summary>拖动松手时是否吸附到屏幕/任务栏边缘；由设置页统一控制。</summary>
     public bool EdgeSnapEnabled { get; set; } = true;
+    /// <summary>游戏模式自定义是否生效；生效时托盘改的是游戏模式配置而不是普通大小设置。</summary>
+    public bool GameModeProfileActive { get; set; }
     bool _headNeedsRepaintOnShow;
     string _lastAction = "";
     long _lastSkin = -1, _lastPart = -1;
@@ -200,7 +204,7 @@ public sealed class RemoteCatWindow : Form
         {
             var item = new ToolStripMenuItem((int)(v * 100) + "%") { Tag = v };
             double value = v;
-            item.Click += (s, e) => RemoteScaleRequested?.Invoke(value);
+            item.Click += (s, e) => RemoteScaleRequested?.Invoke(value, GameModeProfileAtOpen);
             _scaleMenu.DropDownItems.Add(item);
         }
         _menu.Items.Add(_scaleMenu);
@@ -216,7 +220,11 @@ public sealed class RemoteCatWindow : Form
             _opacityMenu.DropDownItems.Add(item);
         }
         _menu.Items.Add(_opacityMenu);
-        _menu.Opening += (s, e) => RefreshRemoteMenu();
+        _menu.Opening += (s, e) =>
+        {
+            GameModeProfileAtOpen = GameModeProfileActive;
+            RefreshRemoteMenu();
+        };
     }
 
     /// <summary>同步全局网格对齐开关的勾选状态；实际吸附由 PetWindow 统一处理。</summary>
@@ -258,9 +266,12 @@ public sealed class RemoteCatWindow : Form
         }
         int scalePct = (int)Math.Round(_remoteScale * 100);
         int opacityPct = (int)Math.Round(_remoteOpacity * 100);
-        _scaleMenu.Text = _localCompanion
+        string gameModeSuffix = GameModeProfileActive
+            ? Localization.T("tray.gameModeSuffix", "（游戏模式）")
+            : "";
+        _scaleMenu.Text = (_localCompanion
             ? Localization.F("remote.companionScalePct", "伙伴大小（{0}%）", scalePct)
-            : Localization.F("remote.scalePct", "联机角色大小（{0}%）", scalePct);
+            : Localization.F("remote.scalePct", "联机角色大小（{0}%）", scalePct)) + gameModeSuffix;
         _opacityMenu.Text = _localCompanion
             ? Localization.F("remote.companionOpacityPct", "伙伴透明度（{0}%）", opacityPct)
             : Localization.F("remote.opacityPct", "联机角色透明度（{0}%）", opacityPct);

@@ -92,8 +92,9 @@ public sealed class AnnouncementService
     {
         var handler = new HttpClientHandler { UseCookies = false };
         var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
-        // 不附带 Native 版本或设备信息；只声明客户端类型。
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("WuwatappoNative");
+        // 公告服务器从 User-Agent 中解析 Native 版本；这里必须使用带完整版本的统一 UA，
+        // 否则后台访客统计只能看到 unknown。仍然不附带设备号、Cuid 或 token。
+        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", AppUserAgent.Native);
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         return client;
     }
@@ -122,6 +123,9 @@ public sealed class AnnouncementService
             url = WithLanguage(url, locale);
             using var req = new HttpRequestMessage(HttpMethod.Get, url);
             req.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true };
+            // 与排行榜一致：带公告 schema 和 Native 完整版本，服务端可按客户端版本下发公告。
+            req.Headers.TryAddWithoutValidation("X-Wuwa-Schema", "1");
+            req.Headers.TryAddWithoutValidation("X-Wuwa-Native-Version", AppUserAgent.Version);
             if (!force && !string.IsNullOrEmpty(etag))
                 req.Headers.TryAddWithoutValidation("If-None-Match", etag);
 

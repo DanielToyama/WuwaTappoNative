@@ -136,8 +136,13 @@ public sealed class Settings
     }
     /// <summary>允许角色桌宠互相重叠；关闭后重叠的联机桌宠会自动挪到旁边。</summary>
     public bool AllowOverlap { get; set; } = true;
-    /// <summary>联机角色和自定义伙伴拖动后吸附到虚拟网格；主角色不受影响。</summary>
+    /// <summary>联机角色和自定义伙伴拖动后吸附到虚拟网格。</summary>
     public bool AlignPetsToGrid { get; set; }
+    /// <summary>
+    /// 主角是否也参与网格吸附，默认开启。开启后主角与联机角色必须保持相同大小，
+    /// 仅在游戏模式自定义生效期间临时解除（游戏模式会临时覆盖主角尺寸）。
+    /// </summary>
+    public bool MainAlignToGrid { get; set; } = true;
     /// <summary>网格横向对齐点：true = 从屏幕右侧开始，false = 从左侧开始。</summary>
     public bool GridAlignRight { get; set; } = true;
     /// <summary>网格占位区在选中框之外额外留出的间距（逻辑像素）。</summary>
@@ -228,6 +233,9 @@ public sealed class Settings
     public double GameModeOpacity { get; set; } = 1.0;
     public bool GameModeClickThrough { get; set; } = true;
     public double GameModeScale { get; set; } = 1.0;
+    /// <summary>游戏模式下的联机角色/伙伴大小；默认跟随游戏模式主角大小。</summary>
+    public bool GameModeRemoteFollowMainScale { get; set; } = true;
+    public double GameModeRemoteScale { get; set; } = 1.0;
     public bool GameModeShowKeyboard { get; set; }
     public bool GameModeHideBars { get; set; }
     public bool GameModeKeyBubbles { get; set; } = true;
@@ -403,6 +411,7 @@ public static class ConfigStore
                     cfg.GameModeRules = GameModeRules.Normalize(cfg.GameModeRules);
                     cfg.GameModeOpacity = Math.Clamp(cfg.GameModeOpacity, 0.2, 1.0);
                     cfg.GameModeScale = Math.Clamp(cfg.GameModeScale, 0.25, 2.0);
+                    cfg.GameModeRemoteScale = Math.Clamp(cfg.GameModeRemoteScale, 0.25, 2.0);
                     cfg.GameModeAnimationFps = Settings.NormalizeAnimationFps(cfg.GameModeAnimationFps);
                     cfg.RotationCharacterIds = AppearanceRotation.NormalizeIds(cfg.RotationCharacterIds);
                     cfg.RotationAccessoryIds = AppearanceRotation.NormalizeIds(cfg.RotationAccessoryIds);

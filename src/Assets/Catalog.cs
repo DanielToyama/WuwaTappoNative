@@ -444,6 +444,35 @@ public sealed class Catalog
         return "";
     }
 
+    /// <summary>
+    /// 按素材名取所属角色的官方名称（不含皮肤系列）。角色名本身可能包含“・”
+    /// （例如 SP 角色“秧秧・玄翎”），必须直接查角色字典，不能按中点截断，
+    /// 否则图鉴筛选会把两个不同角色显示成同一个名字。
+    /// </summary>
+    public string RoleName(string assetType, string assetName)
+    {
+        string type = (assetType ?? "").ToLowerInvariant();
+        string n = StripPng(assetName);
+        string roleId = "";
+        if (type.StartsWith("character_skin"))
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(n, @"^role_(\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (m.Success) roleId = m.Groups[1].Value;
+        }
+        else if (type.StartsWith("emote"))
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(n, @"^emote_(\d+)_", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (m.Success) roleId = m.Groups[1].Value;
+        }
+        return roleId.Length > 0 && DictCharacter.TryGetValue(roleId, out var name) ? name : "";
+    }
+
+    /// <summary>按游戏角色 id 取基础角色名；用于条目已经带 gameRoleId、但素材名为空的情况。</summary>
+    public string RoleNameByRoleId(long roleId)
+    {
+        return roleId > 0 && DictCharacter.TryGetValue(roleId.ToString(System.Globalization.CultureInfo.InvariantCulture), out var name) ? name : "";
+    }
+
     static string JoinParts(string a, string b)
     {
         a = (a ?? "").Trim();

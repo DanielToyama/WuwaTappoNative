@@ -708,6 +708,7 @@ public sealed class PanelWindow : Form
             rhythmKeys = _app.Cfg.RhythmKeys,
             allowOverlap = _app.Cfg.AllowOverlap,
             alignPetsToGrid = _app.Cfg.AlignPetsToGrid,
+            mainAlignToGrid = _app.Cfg.MainAlignToGrid,
             gridAlignRight = _app.Cfg.GridAlignRight,
             gridSpacing = _app.Cfg.GridSpacing,
             catLayout = _app.Cfg.CatLayout,
@@ -761,6 +762,8 @@ public sealed class PanelWindow : Form
             gameModeOpacity = _app.Cfg.GameModeOpacity,
             gameModeClickThrough = _app.Cfg.GameModeClickThrough,
             gameModeScale = _app.Cfg.GameModeScale,
+            gameModeRemoteFollowMain = _app.Cfg.GameModeRemoteFollowMainScale,
+            gameModeRemoteScale = _app.Cfg.GameModeRemoteScale,
             gameModeShowKeyboard = _app.Cfg.GameModeShowKeyboard,
             gameModeHideBars = _app.Cfg.GameModeHideBars,
             gameModeKeyBubbles = _app.Cfg.GameModeKeyBubbles,
@@ -1670,11 +1673,16 @@ public sealed class PanelWindow : Form
                 bool themeChanged = false;
                 bool localeChanged = false;
                 bool clickThroughChanged = false;
+                bool scaleChanged = false;
+                bool remoteScaleChanged = false;
                 foreach (var kv in data)
                 {
                     switch (kv.Key)
                     {
-                        case "scale": cfg.Scale = ReadDouble(kv.Value); break;
+                        case "scale":
+                            cfg.Scale = ReadDouble(kv.Value);
+                            scaleChanged = true;
+                            break;
                         case "opacity": cfg.Opacity = ReadDouble(kv.Value); break;
                         case "topmost": cfg.Topmost = ApiClient.ReadBool(kv.Value); break;
                         case "clickThrough":
@@ -1733,6 +1741,7 @@ public sealed class PanelWindow : Form
                             break;
                         case "allowOverlap": cfg.AllowOverlap = ApiClient.ReadBool(kv.Value); break;
                         case "alignPetsToGrid": cfg.AlignPetsToGrid = ApiClient.ReadBool(kv.Value); break;
+                        case "mainAlignToGrid": cfg.MainAlignToGrid = ApiClient.ReadBool(kv.Value); break;
                         case "gridAlignRight": cfg.GridAlignRight = ApiClient.ReadBool(kv.Value); break;
                         case "gridSpacing": cfg.GridSpacing = (int)Math.Clamp(ApiClient.ReadLong(kv.Value), 0, 48); break;
                         case "remoteFollowMain": cfg.RemoteFollowMainScale = ApiClient.ReadBool(kv.Value); break;
@@ -1740,6 +1749,7 @@ public sealed class PanelWindow : Form
                             cfg.RemoteScale = Math.Clamp(ReadDouble(kv.Value), 0.25, 2.0);
                             // 在联机面板/远程菜单主动调整大小时，退出“跟随主角”。
                             cfg.RemoteFollowMainScale = false;
+                            remoteScaleChanged = true;
                             break;
                         case "remoteFollowMainOpacity": cfg.RemoteFollowMainOpacity = ApiClient.ReadBool(kv.Value); break;
                         case "remoteOpacity":
@@ -1900,6 +1910,13 @@ public sealed class PanelWindow : Form
                         case "gameModeScale":
                             cfg.GameModeScale = Math.Clamp(ReadDouble(kv.Value), 0.25, 2.0);
                             break;
+                        case "gameModeRemoteFollowMain":
+                            cfg.GameModeRemoteFollowMainScale = ApiClient.ReadBool(kv.Value);
+                            break;
+                        case "gameModeRemoteScale":
+                            cfg.GameModeRemoteScale = Math.Clamp(ReadDouble(kv.Value), 0.25, 2.0);
+                            cfg.GameModeRemoteFollowMainScale = false;
+                            break;
                         case "gameModeAnimationFps":
                             cfg.GameModeAnimationFps = Settings.NormalizeAnimationFps((int)Math.Clamp(ApiClient.ReadLong(kv.Value), 0, 1000));
                             break;
@@ -1984,8 +2001,19 @@ public sealed class PanelWindow : Form
                     || data.ContainsKey("themeBackgroundOpacity") || data.ContainsKey("themeBackgroundBlur");
                 // 手动改主题后清掉“当前预设”标记，避免 UI 仍显示旧预设为当前。
                 if (themeChanged) _app.ThemePresets.ClearCurrentPreset();
+                // 游戏模式自定义期间，设置页对尺寸/不透明度的修改也立即同步到临时配置，
+                // 避免用户改了滑条却因为临时覆盖看不到变化。
+                _app.Pet.SyncGameModeProfileLive();
                 cfg.Opacity = Math.Clamp(cfg.Opacity, 0.2, 1.0);
                 cfg.Scale = Math.Clamp(cfg.Scale, 0.25, 2.0);
+                cfg.RemoteScale = Math.Clamp(cfg.RemoteScale, 0.25, 2.0);
+                // 主角参与网格时与联机角色保持同尺寸：最近一次主动修改的一侧生效，
+                // 其他情况下联机角色大小为准（与右键菜单开启主角对齐时的行为一致）。
+                if (cfg.AlignPetsToGrid && cfg.MainAlignToGrid && !_app.Pet.IsGameModeProfileActive && !cfg.RemoteFollowMainScale)
+                {
+                    if (scaleChanged && !remoteScaleChanged) cfg.RemoteScale = cfg.Scale;
+                    else cfg.Scale = cfg.RemoteScale;
+                }
                 cfg.CaptureWidth = Math.Clamp(cfg.CaptureWidth, 160, 1600);
                 cfg.CaptureHeight = Math.Clamp(cfg.CaptureHeight, 160, 1600);
                 ConfigStore.Save(cfg);
@@ -2572,6 +2600,9 @@ public sealed class PanelWindow : Form
                 string series = _app.Catalog.SeriesName(type, assetName);
                 string thumb = _app.Catalog.ThumbUrl(type, assetName);
                 var catalogEntry = _app.Catalog.Find(type, id) ?? _app.Catalog.Find(type + "_atlas", id);
+                long gameRoleId = catalogEntry?.GameRoleId ?? 0;
+                string roleName = _app.Catalog.RoleNameByRoleId(gameRoleId);
+                if (string.IsNullOrEmpty(roleName)) roleName = _app.Catalog.RoleName(type, assetName);
                 list.Add(new
                 {
                     id,
@@ -2580,7 +2611,9 @@ public sealed class PanelWindow : Form
                     name = display,
                     series,
                     rarity,
-                    gameRoleId = catalogEntry?.GameRoleId ?? 0,
+                    gameRoleId,
+                    // 筛选下拉框需要用完整官方角色名；SP 角色名本身带“・”，不能在前端截断。
+                    roleName,
                     roleId = ApiClient.ReadString(o["role_id"]),
                     quantity = ApiClient.ReadLong(o["quantity"]),
                     isCollect = ApiClient.ReadBool(o["is_collect"]),
@@ -2914,6 +2947,8 @@ public sealed class PanelWindow : Form
             string series = catalog.Series.TryGetValue(e.Id, out var s) && !string.IsNullOrEmpty(s)
                 ? s
                 : catalog.SeriesName(type, assetName);
+            string roleName = catalog.RoleNameByRoleId(e.GameRoleId);
+            if (string.IsNullOrEmpty(roleName)) roleName = catalog.RoleName(type, assetName);
             return new
             {
                 id = e.Id,
@@ -2928,6 +2963,7 @@ public sealed class PanelWindow : Form
                 offsetX = e.OffsetX,
                 offsetY = e.OffsetY,
                 gameRoleId = e.GameRoleId,
+                roleName,
             };
         }).ToList();
         return new { items, count = items.Count, assetsHost = catalog.AssetsHost };
@@ -2955,6 +2991,9 @@ public sealed class PanelWindow : Form
                 if (string.IsNullOrEmpty(name)) name = StripExt(assetName);
                 long mainId = _app.Catalog.ResolveId(baseType, assetName);
                 var detail = _app.Catalog.Find(baseType, mainId) ?? _app.Catalog.Find(baseType + "_atlas", ApiClient.ReadLong(o["asset_id"]));
+                long gameRoleId = detail?.GameRoleId ?? 0;
+                string roleName = _app.Catalog.RoleNameByRoleId(gameRoleId);
+                if (string.IsNullOrEmpty(roleName)) roleName = _app.Catalog.RoleName(baseType, assetName);
                 items.Add(new
                 {
                     id = ApiClient.ReadLong(o["asset_id"]),
@@ -2964,7 +3003,8 @@ public sealed class PanelWindow : Form
                     name,
                     rarity = ApiClient.ReadString(o["rarity"]).ToLowerInvariant(),
                     series = _app.Catalog.SeriesName(baseType, assetName),
-                    gameRoleId = detail?.GameRoleId ?? 0,
+                    gameRoleId,
+                    roleName,
                     thumb = _app.Catalog.AtlasThumb(atlasType, ApiClient.ReadLong(o["asset_id"])),
                 });
             }
@@ -3001,6 +3041,8 @@ public sealed class PanelWindow : Form
                 string series = catalog.Series.TryGetValue(entry.Id, out var seriesName) && !string.IsNullOrEmpty(seriesName)
                     ? seriesName
                     : catalog.SeriesName(type, assetName);
+                string roleName = catalog.RoleNameByRoleId(entry.GameRoleId);
+                if (string.IsNullOrEmpty(roleName)) roleName = catalog.RoleName(type, assetName);
                 atlasByMain.TryGetValue(entry.Id, out var atlasEntry);
                 items.Add(new
                 {
@@ -3012,6 +3054,7 @@ public sealed class PanelWindow : Form
                     rarity = (catalog.Rarities.TryGetValue(entry.Id, out var rarity) ? rarity : "common").ToLowerInvariant(),
                     series,
                     gameRoleId = entry.GameRoleId,
+                    roleName,
                     thumb = catalog.CdnUrl(atlasEntry?.Url ?? entry.Url),
                 });
             }

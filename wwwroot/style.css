@@ -1326,3 +1326,10 @@ body.theme-has-bg .modal-actions { background-color: color-mix(in srgb, var(--cr
 .login-saved .account-switch-grid { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
 .account-switch-card.stale { opacity: .55; }
 .account-current.account-stale { background: var(--danger-soft); color: var(--danger); }
+
+/* 官方更新说明 */
+.official-notes-body {
+  max-height: 55vh; overflow-y: auto; white-space: pre-wrap; word-break: break-word;
+  padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--cream-2); color: var(--ink); font-size: 13px; line-height: 1.65;
+}

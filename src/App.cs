@@ -772,6 +772,14 @@ public sealed class App : ApplicationContext
                 }
             }
 
+            // 自定义游戏模式期间，桌宠右键菜单/设置面板会暂时成为前台；这时不能误判为全屏结束，
+            // 否则用户在菜单里改游戏模式尺寸的瞬间会恢复普通配置。
+            if (!matched && Pet.IsGameModeProfileActive &&
+                (PetContextMenu.IsOpen || FullscreenDetector.IsForegroundOwnProcess()))
+            {
+                matched = true;
+            }
+
             bool becameMatched, becameUnmatched;
             lock (_gameModeRuleGate)
             {
