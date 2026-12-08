@@ -517,8 +517,12 @@ public sealed class PanelWindow : Form
                     _ = CheckUpdateAsync();
                 }
             };
-            // 带版本号查询串，避免升级后 WebView2 仍使用旧 index.html/app.js 缓存。
-            string panelVersion = typeof(PanelWindow).Assembly.GetName().Version?.ToString(3) ?? "0";
+            // 带完整版本号查询串（含 beta 后缀），避免同一 0.4.5 下的测试版之间
+            // WebView2 继续使用旧的 index.html/app.js 缓存。
+            string panelVersion = typeof(PanelWindow).Assembly
+                .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+            if (string.IsNullOrWhiteSpace(panelVersion))
+                panelVersion = typeof(PanelWindow).Assembly.GetName().Version?.ToString() ?? "0";
             string url = "https://wuwatappo.local/index.html?v=" + Uri.EscapeDataString(panelVersion);
             if (_dwmCorners) url += "&dwm=1";
             if (_app.Cfg.Locale == "en" || _app.Cfg.Locale == "ja")
@@ -1990,6 +1994,12 @@ public sealed class PanelWindow : Form
 
             case "synth.auto":
                 return await _app.RunAutoSynthAsync(manual: true);
+
+            case "synth.activity":
+                return _app.SynthActivityPayload();
+
+            case "synth.log":
+                return _app.SynthLogPayload();
 
             case "favorite":
             {

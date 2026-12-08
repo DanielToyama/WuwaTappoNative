@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -90,6 +91,56 @@ public static class SynthesisLog
     /// <summary>序列化为单行 JSON；测试也通过它验证字段与隐私约束。</summary>
     internal static string Serialize(object snapshot)
         => JsonSerializer.Serialize(snapshot, snapshot?.GetType() ?? typeof(object), JsonOptions);
+
+    /// <summary>
+    /// 读取今天自动合成快照中的每一轮（trigger=auto），供设置页日志浮层展示。
+    /// 只读取当天文件及分卷；任何损坏行都跳过，不影响合成流程。
+    /// </summary>
+    public static List<AutoSynthesisRoundSnapshot> ReadTodayAutoRounds(int maxRounds = 200)
+    {
+        var rounds = new List<AutoSynthesisRoundSnapshot>();
+        string date = DateTime.Now.ToString("yyyy-MM-dd");
+        try
+        {
+            // 只读当天最新的分卷，并限制从文件尾部读取，避免一天的操作日志过大时卡住 UI。
+            string path = null;
+            for (int part = 0; part < 100; part++)
+            {
+                string candidate = Path.Combine(Paths.SynthLogsDir,
+                    "synth-" + date + (part == 0 ? "" : "." + part) + ".jsonl");
+                if (!File.Exists(candidate)) break;
+                path = candidate;
+            }
+            if (path == null) return rounds;
+
+            const long tailBytes = 4L * 1024 * 1024;
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            long start = Math.Max(0, stream.Length - tailBytes);
+            stream.Seek(start, SeekOrigin.Begin);
+            using var reader = new StreamReader(stream);
+            if (start > 0) reader.ReadLine(); // 丢弃被截断的首行
+            string line;
+            while ((line = reader.ReadLine()) != null)
+            {
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                try
+                {
+                    var snap = JsonSerializer.Deserialize<AutoSynthesisSnapshot>(line, JsonOptions);
+                    if (snap == null || !string.Equals(snap.Trigger, "auto", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    foreach (var round in snap.Rounds ?? new List<AutoSynthesisRoundSnapshot>())
+                    {
+                        if (round.Time == default) round.Time = snap.Time;
+                        rounds.Add(round);
+                    }
+                }
+                catch { }
+            }
+        }
+        catch { }
+        if (rounds.Count > maxRounds) rounds = rounds.Skip(rounds.Count - maxRounds).ToList();
+        return rounds;
+    }
 }
 
 public sealed class AutoSynthesisSnapshot
@@ -130,6 +181,7 @@ public sealed class AutoSynthesisItemSnapshot
 public sealed class AutoSynthesisRoundSnapshot
 {
     public int Round { get; set; }
+    public DateTimeOffset Time { get; set; }
     public string GroupKey { get; set; } = "";
     public List<long> ConsumedAssetIds { get; set; } = new();
     public List<AutoSynthesisMaterialSnapshot> Materials { get; set; } = new();
@@ -146,6 +198,7 @@ public sealed class AutoSynthesisMaterialSnapshot
 {
     public long AssetId { get; set; }
     public int Quantity { get; set; }
+    public string Type { get; set; } = "";
 }
 
 public sealed class AutoSynthesisResultSnapshot

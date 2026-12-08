@@ -164,6 +164,12 @@
     synthSlots: [],
     synthCanCraft: false,
     synthBusy: false,
+    synthActivity: null,
+    synthBatchLocal: null,
+    synthLog: null,
+    synthLogAt: 0,
+    synthPopKind: null,
+    synthPopPinned: false,
     presets: null,
     localPresets: null,
     companions: null,
@@ -1685,7 +1691,20 @@
       return;
     }
     // 自动升阶合成发生在后台，面板收到后同步背包并刷新合成/图鉴页
+    if (evt === 'synth.activity') {
+      state.synthActivity = data;
+      renderSynthActionButtons();
+      if (state.synthPopKind === 'batch') renderSynthPopover();
+      return;
+    }
     if (evt === 'synth.auto') {
+      state.synthLog = null;
+      // 自动合成日志在事件之后才落盘，稍等再读，避免漏掉刚完成的一轮。
+      if (state.synthPopKind === 'log') {
+        setTimeout(() => {
+          if (state.synthPopKind === 'log') loadSynthLog(true).then(renderSynthPopover);
+        }, 800);
+      }
       const id = Number(data?.last_asset_id) || 0;
       (async () => {
         if (id) markRecentObtained(id);
@@ -1787,6 +1806,7 @@
   }
 
   function navigate(key) {
+    hideSynthPopover(true);
     state.showGuestLogin = false;
     if (guestBlockedPage(key)) key = 'atlas';
     if (key === 'leaderboard' && (!isLogged() || leaderboardDeclined()))
@@ -3515,6 +3535,262 @@
     return ready;
   }
 
+  // 合成页右侧的小圆按钮：批量合成进度 / 今日自动合成日志。
+  const SYNTH_LOG_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5h12v17H6z"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>';
+
+  function synthTimeText(ms) {
+    const n = Number(ms);
+    if (!n) return '';
+    try {
+      return new Date(n).toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' });
+    } catch { return ''; }
+  }
+
+  function synthMiniCells(materials) {
+    const cells = [];
+    for (const m of materials || []) {
+      const qty = Math.max(1, Math.round(Number(m.quantity) || 1));
+      for (let i = 0; i < qty && cells.length < 10; i++) cells.push(m);
+    }
+    while (cells.length < 10) cells.push(null);
+    return cells;
+  }
+
+  function synthThumbName(m) {
+    return (m?.name || (m?.assetId ? '#' + m.assetId : '')).trim();
+  }
+
+  function synthMiniHtml(m) {
+    if (!m) return '<span class="synth-mini empty"></span>';
+    const qty = Number(m.quantity) > 1 ? ' ×' + m.quantity : '';
+    const name = synthThumbName(m);
+    return `<span class="synth-mini ${rarityClass(m.rarity)}" data-name="${esc(name)}" data-qty="${Math.max(1, Number(m.quantity) || 1)}">${m.thumb ? `<img src="${esc(m.thumb)}" loading="lazy" alt="">` : ''}</span>`;
+  }
+
+  function synthMiniGridHtml(materials) {
+    return `<div class="synth-mini-grid">${synthMiniCells(materials).map(synthMiniHtml).join('')}</div>`;
+  }
+
+  function synthResultHtml(result) {
+    if (!result?.thumb) return '<span class="synth-mini synth-mini-result empty"></span>';
+    const name = synthThumbName(result);
+    return `<span class="synth-mini synth-mini-result ${rarityClass(result.rarity)}" data-name="${esc(name)}" data-qty="1"><img src="${esc(result.thumb)}" loading="lazy" alt=""></span>`;
+  }
+
+  function synthThumbTipEl() {
+    let el = document.getElementById('synthThumbTip');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'synthThumbTip';
+      el.className = 'synth-thumb-tip hidden';
+      document.body.appendChild(el);
+    }
+    return el;
+  }
+
+  function showSynthThumbTip(target) {
+    const name = target?.dataset?.name;
+    if (!name) return;
+    const qty = Math.max(1, Number(target.dataset.qty) || 1);
+    const el = synthThumbTipEl();
+    el.textContent = qty > 1 ? `${name} ×${qty}` : name;
+    el.classList.remove('hidden');
+    const rect = target.getBoundingClientRect();
+    const width = el.offsetWidth;
+    const height = el.offsetHeight;
+    let left = rect.left + rect.width / 2 - width / 2;
+    left = Math.max(8, Math.min(window.innerWidth - width - 8, left));
+    let top = rect.top - height - 6;
+    if (top < 8) top = rect.bottom + 6;
+    el.style.left = left + 'px';
+    el.style.top = top + 'px';
+  }
+
+  function hideSynthThumbTip() {
+    const el = document.getElementById('synthThumbTip');
+    if (el) el.classList.add('hidden');
+  }
+
+  document.addEventListener('mouseover', e => {
+    const mini = e.target.closest?.('.synth-mini[data-name]');
+    if (mini) showSynthThumbTip(mini);
+  });
+  document.addEventListener('mouseout', e => {
+    const mini = e.target.closest?.('.synth-mini[data-name]');
+    if (!mini) return;
+    if (e.relatedTarget && mini.contains(e.relatedTarget)) return;
+    hideSynthThumbTip();
+  });
+  window.addEventListener('scroll', hideSynthThumbTip, true);
+
+  function synthRoundRow(time, materials, result, pending = false) {
+    return `<div class="synth-pop-row">
+      <div class="synth-pop-time">${pending ? tr('synth.pendingShort', '待合成') : synthTimeText(time)}</div>
+      <div class="synth-pop-flow">
+        ${synthMiniGridHtml(materials)}
+        <span class="synth-pop-arrow">→</span>
+        ${synthResultHtml(result)}
+      </div>
+    </div>`;
+  }
+
+  function synthBatchView() {
+    const local = state.synthBatchLocal;
+    const act = state.synthActivity?.manual ? state.synthActivity : null;
+    if (local?.running && !act?.running) return local;
+    return act || local;
+  }
+
+  function renderSynthActionButtons() {
+    const host = document.getElementById('synthActionBtns');
+    if (!host) return;
+    const view = synthBatchView();
+    const completed = view?.completed?.length || 0;
+    const hasBatch = !!(view && (view.running || completed > 0 || view.pending?.length));
+    const running = !!view?.running;
+    const autoOn = !!state.boot?.settings?.autoSynthUp;
+    // 两个按钮始终占位：没有进度/未开启自动时置灰，避免用户以为功能没有生效。
+    host.innerHTML = `
+      <button type="button" class="synth-icon-btn ${running ? 'spinning' : ''} ${hasBatch ? '' : 'idle'}" id="synthBatchBtn" title="${esc(tr('synth.batchButton', '批量合成进度'))}">${ROTATION_ICON}${completed ? `<span class="synth-btn-badge">${completed > 99 ? '99+' : completed}</span>` : ''}</button>
+      <button type="button" class="synth-icon-btn ${autoOn ? '' : 'idle'}" id="synthLogBtn" title="${esc(tr('synth.logButton', '今日自动合成日志'))}">${SYNTH_LOG_ICON}</button>`;
+    const batchBtn = host.querySelector('#synthBatchBtn');
+    if (batchBtn) {
+      batchBtn.onclick = () => toggleSynthPopover('batch', batchBtn);
+      batchBtn.onmouseenter = () => { if (!state.synthPopPinned) showSynthPopover('batch', batchBtn, false); };
+      batchBtn.onmouseleave = () => { if (!state.synthPopPinned) hideSynthPopover(); };
+    }
+    const logBtn = host.querySelector('#synthLogBtn');
+    if (logBtn) {
+      logBtn.onclick = () => toggleSynthPopover('log', logBtn);
+      logBtn.onmouseenter = () => {
+        if (state.synthPopPinned) return;
+        showSynthPopover('log', logBtn, false);
+        loadSynthLog().then(() => { if (state.synthPopKind === 'log') renderSynthPopover(); });
+      };
+      logBtn.onmouseleave = () => { if (!state.synthPopPinned) hideSynthPopover(); };
+    }
+  }
+
+  async function refreshSynthActivity() {
+    // 先用缓存/默认状态渲染按钮，网络或命令慢时也不会让按钮迟迟不出现。
+    renderSynthActionButtons();
+    try { state.synthActivity = await tryCall('synth.activity'); } catch { }
+    renderSynthActionButtons();
+    if (state.synthPopKind === 'batch') renderSynthPopover();
+  }
+
+  async function loadSynthLog(force = false) {
+    const now = Date.now();
+    if (!force && state.synthLog && now - state.synthLogAt < 5000) return;
+    try { state.synthLog = await tryCall('synth.log'); }
+    catch { state.synthLog = { rounds: [] }; }
+    state.synthLogAt = now;
+    if (state.synthPopKind === 'log') renderSynthPopover();
+  }
+
+  function synthPopoverEl() {
+    let el = document.getElementById('synthPopover');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'synthPopover';
+      el.className = 'synth-pop hidden';
+      el.addEventListener('mouseleave', () => { if (!state.synthPopPinned) hideSynthPopover(); });
+      document.body.appendChild(el);
+    }
+    return el;
+  }
+
+  function positionSynthPopover(anchor) {
+    const el = synthPopoverEl();
+    if (!anchor || !el) return;
+    const rect = anchor.getBoundingClientRect();
+    const width = Math.min(420, window.innerWidth - 24);
+    el.style.width = width + 'px';
+    const height = el.offsetHeight || 0;
+    const left = Math.max(12, Math.min(window.innerWidth - width - 12, rect.right - width));
+    let top = rect.bottom + 8;
+    if (top + height > window.innerHeight - 12)
+      top = Math.max(12, rect.top - height - 8);
+    el.style.left = left + 'px';
+    el.style.top = top + 'px';
+  }
+
+  function renderSynthPopover() {
+    hideSynthThumbTip();
+    const el = synthPopoverEl();
+    if (!state.synthPopKind) { el.classList.add('hidden'); return; }
+    const anchor = document.getElementById(state.synthPopKind === 'batch' ? 'synthBatchBtn' : 'synthLogBtn');
+    if (!anchor) { hideSynthPopover(true); return; }
+    el.classList.remove('hidden');
+    if (state.synthPopKind === 'batch') {
+      const view = synthBatchView();
+      const completed = [...(view?.completed || [])].reverse();
+      const pending = view?.pending || [];
+      const running = !!view?.running;
+      let body = '';
+      if (running) {
+        body += `<div class="synth-pop-section">${tr('synth.batchPending', '本轮即将消耗')}</div>`;
+        body += pending.length
+          ? synthRoundRow(null, pending, null, true)
+          : `<div class="synth-pop-empty">${tr('synth.batchPreparing', '正在准备下一批材料…')}</div>`;
+      }
+      if (completed.length) {
+        body += `<div class="synth-pop-section">${tr('synth.batchCompleted', '已完成')}</div>`;
+        body += completed.map(c => synthRoundRow(c.time, c.materials, c)).join('');
+      } else if (!running) {
+        body += `<div class="synth-pop-empty">${tr('synth.batchEmpty', '还没有完成的合成')}</div>`;
+      }
+      if (view?.error) body += `<div class="synth-pop-error">${esc(view.error)}</div>`;
+      el.innerHTML = `<div class="synth-pop-head">
+        <span>${tr('synth.batchTitle', '批量合成')}</span>
+        <span class="synth-pop-meta">${running
+          ? tr('synth.batchRunning', '进行中')
+          : tr('synth.batchDoneCount', '已完成 {count} 次', { count: completed.length })}</span>
+      </div>${body}`;
+    } else {
+      const rounds = state.synthLog?.rounds || [];
+      const loading = !state.synthLog;
+      el.innerHTML = `<div class="synth-pop-head">
+        <span>${tr('synth.autoLogTitle', '今日自动合成')}</span>
+        <span class="synth-pop-meta">${rounds.length ? tr('synth.autoLogCount', '{count} 次', { count: rounds.length }) : ''}</span>
+      </div>` + (loading
+        ? `<div class="synth-pop-empty">${tr('synth.autoLogLoading', '正在读取日志…')}</div>`
+        : (rounds.length
+          ? rounds.map(r => synthRoundRow(r.time, r.materials, r.result)).join('')
+          : `<div class="synth-pop-empty">${tr('synth.autoLogEmpty', '今天还没有自动合成记录')}</div>`));
+    }
+    positionSynthPopover(anchor);
+  }
+
+  function showSynthPopover(kind, anchor, pinned) {
+    state.synthPopKind = kind;
+    state.synthPopPinned = !!pinned;
+    renderSynthPopover();
+  }
+
+  function hideSynthPopover(force = false) {
+    if (!force && state.synthPopPinned) return;
+    state.synthPopKind = null;
+    state.synthPopPinned = false;
+    hideSynthThumbTip();
+    synthPopoverEl().classList.add('hidden');
+  }
+
+  function toggleSynthPopover(kind, anchor) {
+    if (state.synthPopKind === kind && state.synthPopPinned) {
+      hideSynthPopover(true);
+      return;
+    }
+    showSynthPopover(kind, anchor, true);
+    if (kind === 'log') loadSynthLog(true).then(renderSynthPopover);
+  }
+
+  document.addEventListener('click', e => {
+    if (!state.synthPopKind) return;
+    if (e.target.closest?.('#synthPopover, #synthBatchBtn, #synthLogBtn')) return;
+    hideSynthPopover(true);
+  });
+
   async function renderSynth(preserveScroll = false) {
     if (pageAuthBlocked('synth')) return;
     // 点击材料卡片会重建整个合成页；这里保留网格滚动位置，避免选择下方物品时弹回顶部。
@@ -3587,6 +3863,7 @@
             </div>
             <div class="switch ${state.boot?.settings?.autoSynthUp ? 'on' : ''}" id="synthAutoSwitch"></div>
           </div>
+          <div class="synth-card-actions" id="synthActionBtns"></div>
         </div>
       </div>
       <div class="synth-slots">${slotHtml}</div>
@@ -3646,12 +3923,15 @@
         }
       };
     }
+    void refreshSynthActivity();
     const autoAllBtn = document.getElementById('synthAutoAll');
     if (autoAllBtn) {
       autoAllBtn.onclick = async () => {
         if (state.synthBusy) return;
         try {
           state.synthBusy = true;
+          state.synthBatchLocal = { manual: true, running: true, pending: [], completed: [], error: '', startedAt: Date.now() };
+          renderSynthActionButtons();
           toast(tr('synth.autoChecking', '正在检查并执行自动升阶合成…'));
           const res = await tryCall('synth.auto');
           if (res?.busy) {
@@ -3676,6 +3956,8 @@
           toast(tr('synth.autoFailed', '自动升阶合成失败：{error}', { error: e.message || e }), 'err');
         } finally {
           state.synthBusy = false;
+          state.synthBatchLocal = null;
+          void refreshSynthActivity();
         }
       };
     }

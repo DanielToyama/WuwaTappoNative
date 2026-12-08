@@ -4,7 +4,13 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Wuwatappo</title>
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css" id="appStyle" />
+  <script>
+    (() => {
+      const v = new URLSearchParams(location.search).get('v');
+      if (v) document.getElementById('appStyle').href = 'style.css?v=' + encodeURIComponent(v);
+    })();
+  </script>
 </head>
 <body>
   <div class="shell">
@@ -398,7 +404,19 @@
       };
     })();
   </script>
-  <script src="i18n.js"></script>
-  <script src="app.js"></script>
+  <script>
+    // 带上页面版本查询串加载脚本，防止同一版本号下 WebView2 缓存旧 app.js/i18n.js。
+    (() => {
+      const v = new URLSearchParams(location.search).get('v') || String(Date.now());
+      const load = src => new Promise(resolve => {
+        const el = document.createElement('script');
+        el.src = src + '?v=' + encodeURIComponent(v);
+        el.onload = resolve;
+        el.onerror = resolve;
+        document.body.appendChild(el);
+      });
+      load('i18n.js').then(() => load('app.js'));
+    })();
+  </script>
 </body>
 </html>

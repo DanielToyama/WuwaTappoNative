@@ -77,7 +77,32 @@ public sealed class App : ApplicationContext
     CancellationTokenSource _autoSynthCts;
     // 自动升阶连续失败后的冷却：1 → 2 → 5 → 10 → 30 分钟封顶；手动 synth.auto 不受影响。
     readonly RetryBackoff _autoSynthBackoff = new(RetryBackoff.AutoSynthSchedule);
+    // 手动“一键全部升阶”的实时进度：本轮待消耗、已完成产物，用于合成页右侧按钮浮层。
+    readonly object _synthActivityGate = new();
+    readonly SynthActivityState _synthActivity = new();
     System.Threading.Timer _memoryTimer;
+
+    sealed class SynthActItem
+    {
+        public long AssetId;
+        public string Type = "";
+        public string Rarity = "";
+        public string Name = "";
+        public int Quantity = 1;
+        public DateTimeOffset Time;
+        public List<SynthActItem> Materials = new();
+    }
+
+    sealed class SynthActivityState
+    {
+        public bool Running;
+        public bool Manual;
+        public DateTimeOffset StartedAt;
+        public int Round;
+        public string Error = "";
+        public List<SynthActItem> Pending = new();
+        public List<SynthActItem> Completed = new();
+    }
 
     public App()
     {
@@ -1679,6 +1704,7 @@ public sealed class App : ApplicationContext
 
         try
         {
+            if (manual) BeginManualSynthActivity();
             phase = "bag_list";
             snapshotPath = BagListPath;
             var bagOutcome = await FetchBagAsync(session, AutoBagGateWaitMs, cancellationToken);
@@ -1824,18 +1850,29 @@ public sealed class App : ApplicationContext
 
                     if (batchIds.Count != BatchNeed) break;
 
+                    string batchType = selectedGroupKey.Split('|')[0];
+                    var roundMaterials = usedCounts.Select(kv => new SynthActItem
+                    {
+                        AssetId = kv.Key,
+                        Quantity = kv.Value,
+                        Type = batchType,
+                    }).ToList();
                     var roundSnapshot = new AutoSynthesisRoundSnapshot
                     {
                         Round = round + 1,
+                        Time = DateTimeOffset.Now,
                         GroupKey = selectedGroupKey,
                         ConsumedAssetIds = new List<long>(batchIds),
-                        Materials = usedCounts.Select(kv => new AutoSynthesisMaterialSnapshot
+                        Materials = roundMaterials.Select(m => new AutoSynthesisMaterialSnapshot
                         {
-                            AssetId = kv.Key,
-                            Quantity = kv.Value,
+                            AssetId = m.AssetId,
+                            Quantity = m.Quantity,
+                            Type = m.Type,
                         }).ToList(),
                     };
                     snapshot.Rounds.Add(roundSnapshot);
+
+                    if (manual) SetManualSynthPending(roundMaterials, round + 1);
 
                     // 只要请求发出，服务器就可能已经消耗/产出；用于缺失 asset_id 或异常时仍刷新背包。
                     processed++;
@@ -1894,6 +1931,8 @@ public sealed class App : ApplicationContext
                     roundSnapshot.ResponseAssetType = newType ?? "";
                     roundSnapshot.ResponseRarity = nextRarity ?? "";
                     roundSnapshot.ResponseName = newName;
+                    if (manual)
+                        CompleteManualSynthRound(newAssetId, newType, nextRarity, newName, roundMaterials, roundSnapshot.Time);
 
                     Log.Write($"自动升阶合成成功 [{round}]: {selectedGroupKey} -> {newName}({newAssetId})");
 
@@ -1972,12 +2011,208 @@ public sealed class App : ApplicationContext
         }
         finally
         {
+            if (manual) EndManualSynthActivity(cancelled ? "操作已取消" : errorMessage);
             _synthesisGate.Release();
         }
     }
 
-    void PublishAutoSynthResults(List<long> results, string lastType, int processed, bool manual, string errorMessage)
+    void BeginManualSynthActivity()
     {
+        lock (_synthActivityGate)
+        {
+            _synthActivity.Manual = true;
+            _synthActivity.Running = true;
+            _synthActivity.StartedAt = DateTimeOffset.Now;
+            _synthActivity.Round = 0;
+            _synthActivity.Error = "";
+            _synthActivity.Pending = new List<SynthActItem>();
+            _synthActivity.Completed = new List<SynthActItem>();
+        }
+        PushSynthActivity();
+    }
+
+    void SetManualSynthPending(List<SynthActItem> materials, int round)
+    {
+        lock (_synthActivityGate)
+        {
+            _synthActivity.Running = true;
+            _synthActivity.Round = round;
+            _synthActivity.Pending = materials ?? new List<SynthActItem>();
+        }
+        PushSynthActivity();
+    }
+
+    void CompleteManualSynthRound(long assetId, string type, string rarity, string name,
+        List<SynthActItem> materials, DateTimeOffset time)
+    {
+        lock (_synthActivityGate)
+        {
+            _synthActivity.Pending = new List<SynthActItem>();
+            _synthActivity.Completed.Add(new SynthActItem
+            {
+                AssetId = assetId,
+                Type = type ?? "",
+                Rarity = rarity ?? "",
+                Name = name ?? "",
+                Time = time == default ? DateTimeOffset.Now : time,
+                Materials = new List<SynthActItem>(materials ?? new List<SynthActItem>()),
+            });
+            if (_synthActivity.Completed.Count > 100) _synthActivity.Completed.RemoveAt(0);
+        }
+        PushSynthActivity();
+    }
+
+    void EndManualSynthActivity(string error)
+    {
+        lock (_synthActivityGate)
+        {
+            _synthActivity.Running = false;
+            _synthActivity.Pending = new List<SynthActItem>();
+            _synthActivity.Error = error ?? "";
+        }
+        PushSynthActivity();
+    }
+
+    void PushSynthActivity()
+    {
+        try { Panel?.Push("synth.activity", SynthActivityPayload()); } catch { }
+    }
+
+    /// <summary>合成页右侧“批量合成”浮层数据；只含缩略图所需的 id/type/数量。</summary>
+    public object SynthActivityPayload()
+    {
+        lock (_synthActivityGate)
+        {
+            object Material(SynthActItem m) => new
+            {
+                assetId = m.AssetId,
+                type = m.Type,
+                quantity = m.Quantity,
+                name = SynthItemName(m.Type, m.AssetId),
+                rarity = SynthItemRarity(m.Type, m.AssetId, m.Rarity),
+                thumb = SynthThumb(m.Type, m.AssetId),
+            };
+
+            return new
+            {
+                manual = _synthActivity.Manual,
+                running = _synthActivity.Running,
+                startedAt = _synthActivity.StartedAt.ToUnixTimeMilliseconds(),
+                round = _synthActivity.Round,
+                error = _synthActivity.Error,
+                pending = _synthActivity.Pending.Select(Material).ToArray(),
+                completed = _synthActivity.Completed.Select(c => new
+                {
+                    assetId = c.AssetId,
+                    type = c.Type,
+                    name = SynthItemName(c.Type, c.AssetId),
+                    rarity = SynthItemRarity(c.Type, c.AssetId, c.Rarity),
+                    thumb = SynthThumb(c.Type, c.AssetId),
+                    time = c.Time.ToUnixTimeMilliseconds(),
+                    materials = c.Materials.Select(Material).ToArray(),
+                }).ToArray(),
+            };
+        }
+    }
+
+    /// <summary>今天自动合成的每一轮（时间 / 消耗物资 / 产物），供右侧日志浮层使用。</summary>
+    public object SynthLogPayload()
+    {
+        var rounds = SynthesisLog.ReadTodayAutoRounds();
+        var list = new List<object>();
+        foreach (var r in rounds.AsEnumerable().Reverse())
+        {
+            if (list.Count >= 120) break;
+            if (r.ResponseAssetId <= 0) continue;
+            string resultType = string.IsNullOrEmpty(r.ResponseAssetType)
+                ? GuessAssetType(r.ResponseAssetId) : r.ResponseAssetType;
+            var materials = (r.Materials ?? new List<AutoSynthesisMaterialSnapshot>())
+                .Select(m =>
+                {
+                    string type = string.IsNullOrEmpty(m.Type) ? GuessAssetType(m.AssetId) : m.Type;
+                    return new
+                    {
+                        assetId = m.AssetId,
+                        type,
+                        quantity = Math.Max(1, m.Quantity),
+                        name = SynthItemName(type, m.AssetId),
+                        rarity = SynthItemRarity(type, m.AssetId, ""),
+                        thumb = SynthThumb(type, m.AssetId),
+                    };
+                }).ToArray();
+            list.Add(new
+            {
+                time = (r.Time == default ? DateTimeOffset.Now : r.Time).ToUnixTimeMilliseconds(),
+                round = r.Round,
+                materials,
+                result = new
+                {
+                    assetId = r.ResponseAssetId,
+                    type = resultType,
+                    name = string.IsNullOrEmpty(r.ResponseName) ? SynthItemName(resultType, r.ResponseAssetId) : r.ResponseName,
+                    rarity = string.IsNullOrEmpty(r.ResponseRarity)
+                        ? SynthItemRarity(resultType, r.ResponseAssetId, "") : r.ResponseRarity,
+                    thumb = SynthThumb(resultType, r.ResponseAssetId),
+                },
+            });
+        }
+        return new { rounds = list, count = rounds.Count };
+    }
+
+    string SynthThumb(string type, long assetId)
+    {
+        if (assetId <= 0) return "";
+        string resolved = type ?? "";
+        var entry = Catalog.Find(resolved, assetId);
+        if (entry == null)
+        {
+            foreach (var t in SynthTypes)
+            {
+                entry = Catalog.Find(t, assetId);
+                if (entry != null) { resolved = t; break; }
+            }
+        }
+        if (entry == null) return "";
+        // 头饰等素材的正片是“角色穿戴位置”的整图，缩略图必须优先用图鉴的居中版本，
+        // 否则迷你缩略格里会留下大片空白、饰品偏在角色身上。
+        string atlasType = resolved + "_atlas";
+        foreach (var atlas in Catalog.All(atlasType))
+            if (atlas.HeightLightId == assetId && !string.IsNullOrEmpty(atlas.Url))
+                return Catalog.CdnUrl(atlas.Url);
+        return Catalog.CdnUrl(entry.Url);
+    }
+
+    string SynthItemName(string type, long assetId)
+    {
+        if (assetId <= 0) return "";
+        if (Catalog.Names.TryGetValue(assetId, out var name) && !string.IsNullOrEmpty(name))
+            return name;
+        var entry = Catalog.Find(type ?? "", assetId);
+        if (entry == null)
+            foreach (var t in SynthTypes)
+            {
+                entry = Catalog.Find(t, assetId);
+                if (entry != null) break;
+            }
+        return entry?.Name ?? "";
+    }
+
+    string SynthItemRarity(string type, long assetId, string fallback)
+    {
+        if (assetId > 0 && Catalog.Rarities.TryGetValue(assetId, out var rarity) && !string.IsNullOrEmpty(rarity))
+            return rarity.ToLowerInvariant();
+        var entry = Catalog.Find(type ?? "", assetId);
+        if (entry == null)
+            foreach (var t in SynthTypes)
+            {
+                entry = Catalog.Find(t, assetId);
+                if (entry != null) break;
+            }
+        string value = entry?.Rarity;
+        return string.IsNullOrEmpty(value) ? (fallback ?? "").ToLowerInvariant() : value.ToLowerInvariant();
+    }
+
+    void PublishAutoSynthResults(List<long> results, string lastType, int processed, bool manual, string errorMessage)    {
         long lastId = results.Count > 0 ? results[^1] : 0;
         if (lastId > 0)
         {
