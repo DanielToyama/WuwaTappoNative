@@ -62,6 +62,9 @@ public sealed class App : ApplicationContext
     bool _gameModeProcessMatched;
     string _gameModeProcessName;
     long _clickUserId;
+    string _serverChanAccountKey = "";
+    string _serverChanAccountRegion = "";
+    string _accountSessionSig = "";
     readonly object _autoEmoteGate = new();
     readonly Queue<long> _autoEmoteTimes = new();
     DateTime _nextLeftAttempt = DateTime.MinValue, _nextRightAttempt = DateTime.MinValue;
@@ -116,6 +119,9 @@ public sealed class App : ApplicationContext
         // 旧版把背景图 data URL 直接存进 config；先落成文件并把配置改成文件名索引。
         ThemeBackgroundStore.MigrateLegacy(Cfg);
         ConfigStore.Save(Cfg);
+        _serverChanAccountKey = ServerChanStore.KeyFor(Cfg.ServerRegion, Cfg.Cuid);
+        _serverChanAccountRegion = Cfg.ServerRegion;
+        ServerChanStore.SetAccountKey(_serverChanAccountKey);
         ThemePresets = new ThemePresetManager(Cfg);
         ThemePresets.CleanupOrphans();
         Rotation = new AppearanceRotationService(Cfg);
@@ -172,6 +178,8 @@ public sealed class App : ApplicationContext
         };
         Auth.Changed += () =>
         {
+            SyncServerChanAccount();
+            if (Auth.IsLoggedIn) SaveAccountSessionIfChanged();
             if (!Auth.IsLoggedIn)
             {
                 Room.ResetClickState();
@@ -182,7 +190,62 @@ public sealed class App : ApplicationContext
             if (_clickUserId != 0 && _clickUserId != Auth.UserId) Room.ResetClickState();
             _clickUserId = Auth.UserId;
             Room.SyncServerClicks(Auth.TotalClickCount, Auth.TotalClickConsume);
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    if (await Leaderboard.TryInferConsentAsync()) Panel?.PushBoot();
+                }
+                catch { }
+            });
         };
+    /// <summary>登录态/角色变化后更新多账号切换列表；签名不变时不重复写盘。</summary>
+    void SaveAccountSessionIfChanged()
+    {
+        if (string.IsNullOrWhiteSpace(Cfg.Token) || string.IsNullOrWhiteSpace(Cfg.Cuid)) return;
+        string sig = string.Join("|", Cfg.ServerRegion, Cfg.Cuid, Cfg.Token, Cfg.UserId,
+            Cfg.PlayerId, Cfg.CharacterAssetId, Cfg.AccessoryAssetId,
+            Cfg.CloudCharacterAssetId, Cfg.CloudAccessoryAssetId, Cfg.LocalAppearance, Cfg.Nickname);
+        if (string.Equals(sig, _accountSessionSig, StringComparison.Ordinal)) return;
+        _accountSessionSig = sig;
+        AccountSessionStore.SaveCurrent(Cfg);
+    }
+
+    /// <summary>
+    /// 账号/区服切换：先给旧账号发 exit（旧账号已掉线，云挂机应接管），
+    /// 再把 ServerChan 读写切到新账号的独立地址；新账号在线时补一次 start。
+    /// </summary>
+    void SyncServerChanAccount()
+    {
+        string nextKey = ServerChanStore.KeyFor(Cfg.ServerRegion, Cfg.Cuid);
+        if (string.Equals(nextKey, _serverChanAccountKey, StringComparison.OrdinalIgnoreCase))
+        {
+            _serverChanAccountRegion = Cfg.ServerRegion;
+            ServerChanStore.SetAccountKey(nextKey);
+            return;
+        }
+        string oldKey = _serverChanAccountKey;
+        string oldRegion = _serverChanAccountRegion;
+        string newRegion = Cfg.ServerRegion;
+        _serverChanAccountKey = nextKey;
+        _serverChanAccountRegion = newRegion;
+        ServerChanStore.SetAccountKey(nextKey);
+        _ = Task.Run(async () =>
+        {
+            // 先让旧账号的云挂机接管（exit），再通知新账号让位（start）。
+            if (!string.IsNullOrEmpty(oldKey) && oldKey != "default")
+            {
+                try { ServerChan.NotifyExitForAccount(oldKey, oldRegion, 1500); }
+                catch { }
+            }
+            if (Auth.IsLoggedIn && !string.IsNullOrWhiteSpace(Cfg.Cuid))
+            {
+                try { await ServerChan.NotifyStartAsync(newRegion); }
+                catch { }
+            }
+        });
+    }
+
         // 登录态变化必须立刻推给面板。否则面板仍保留旧 loggedIn/onlineAvailable，
         // 失效后点“重新登录”会继续按已登录页面渲染，看起来完全没有反应。
         // StateChanged 可能来自探针线程，先切回 UI 线程再读取 Room/Members 并推送。
@@ -224,7 +287,11 @@ public sealed class App : ApplicationContext
         Pet.GeometryChanged += LayoutKeyboard;
         Pet.RefreshRequested += () => _ = RefreshEverythingAsync();
         // 快捷键/托盘菜单改了窗口设置后，面板里的开关要跟着变，否则界面显示和实际状态不一致。
-        Pet.SettingsChanged += () => { try { Panel?.PushBoot(); } catch { } };
+        Pet.SettingsChanged += () =>
+        {
+            try { Panel?.PushBoot(); } catch { }
+            SaveAccountSessionIfChanged();
+        };
         // 右键远程角色隐藏成员后，联机页的成员可见状态也要同步刷新。
         Pet.MemberVisibilityChanged += PushRoom;
         // 手柄按键和键盘按键走同一条链路：计数、广播、挥手。

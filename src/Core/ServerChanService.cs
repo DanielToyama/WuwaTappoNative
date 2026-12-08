@@ -226,11 +226,35 @@ internal sealed class ServerChanService : IDisposable
         }
     }
 
-    bool ShouldSend(ServerChanState state, string region, string evt, out string reason)
+    /// <summary>
+    /// 账号切换/退出时给旧账号发送 exit。旧账号此刻可能已经不算登录态，
+    /// 因此这里绕过 AccountActive 门禁，只检查它自己的开关、地址与区服。
+    /// </summary>
+    internal object NotifyExitForAccount(string accountKey, string region, int timeoutMs = 1500)
+    {
+        var state = ServerChanStore.LoadFor(accountKey);
+        if (!ShouldSend(state, region, "exit", out string reason, ignoreLogin: true))
+            return Skipped("exit", reason);
+        string url = TryReadUrl(state, out string urlError);
+        if (string.IsNullOrEmpty(url)) return Fail(url, "exit", urlError);
+        try
+        {
+            using var cts = new CancellationTokenSource(timeoutMs + 500);
+            var task = SendAsync(url, "exit", region, 0, timeoutMs, cts.Token);
+            if (!task.Wait(timeoutMs + 200)) return new { ok = false, evt = "exit", error = "timeout" };
+            return task.Result;
+        }
+        catch (Exception ex)
+        {
+            return new { ok = false, evt = "exit", error = ex.GetType().Name };
+        }
+    }
+
+    bool ShouldSend(ServerChanState state, string region, string evt, out string reason, bool ignoreLogin = false)
     {
         reason = "";
         // 未登录（含游客）时不自动推送；手动“发送测试”不走这里。
-        if (AccountActive != null && !AccountActive()) { reason = "not_logged_in"; return false; }
+        if (!ignoreLogin && AccountActive != null && !AccountActive()) { reason = "not_logged_in"; return false; }
         if (state == null || !state.Enabled) { reason = "disabled"; return false; }
         bool enabledForEvent = evt switch
         {

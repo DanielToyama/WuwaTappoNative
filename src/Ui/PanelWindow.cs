@@ -1246,6 +1246,106 @@ public sealed class PanelWindow : Form
                 return new { guest = enabled };
             }
 
+            case "accounts.list":
+            {
+                AccountSessionStore.SaveCurrent(cfg);
+                string currentId = AccountSessionStore.SessionId(cfg.ServerRegion, cfg.Cuid);
+                var staleIds = AccountSessionStore.FindStaleSessionIds(currentId);
+                var sessions = AccountSessionStore.Load().Sessions
+                    .Select(s => new
+                    {
+                        id = s.Id,
+                        region = s.Region,
+                        nickname = string.IsNullOrWhiteSpace(s.Nickname) ? "漂泊者" : s.Nickname,
+                        playerId = s.PlayerId,
+                        characterAssetId = s.CharacterAssetId,
+                        avatar = AccountAvatar(s.CharacterAssetId),
+                        lastUsedMs = s.LastUsedMs,
+                        current = string.Equals(s.Id, currentId, StringComparison.OrdinalIgnoreCase),
+                        stale = staleIds.Contains(s.Id),
+                    }).ToList();
+                return new { sessions, current = currentId };
+            }
+
+            case "accounts.switch":
+            {
+                string id = ApiClient.ReadString(data["id"]);
+                if (!AccountSessionStore.TryGet(id, out var session))
+                    throw new ApiException(-1, "找不到该账号的登录态，请重新登录后再试");
+                string switchCurrentId = AccountSessionStore.SessionId(cfg.ServerRegion, cfg.Cuid);
+                if (AccountSessionStore.FindStaleSessionIds(switchCurrentId).Contains(id))
+                    throw new ApiException(-1, "该账号的登录态已被后续登录覆盖，请重新登录该账号");
+                string token;
+                try { token = AccountSessionStore.UnprotectToken(session); }
+                catch { throw new ApiException(-1, "该账号的登录态无法解密，请重新登录"); }
+                // UserId 在新账号 user/me 里可能暂时为 0；token + Cuid 已足够恢复登录态。
+                if (string.IsNullOrWhiteSpace(token) || string.IsNullOrWhiteSpace(session.Cuid))
+                    throw new ApiException(-1, "该账号的登录态不完整，请重新登录");
+
+                string oldKey = AccountSessionStore.SessionId(cfg.ServerRegion, cfg.Cuid);
+                string oldRegion = cfg.ServerRegion;
+                if (!string.Equals(oldKey, "default", StringComparison.OrdinalIgnoreCase))
+                {
+                    try { await Task.Run(() => _app.ServerChan.NotifyExitForAccount(oldKey, oldRegion, 1500)); }
+                    catch { }
+                }
+
+                cfg.ServerRegion = string.Equals(session.Region, "global", StringComparison.OrdinalIgnoreCase)
+                    ? "global" : "cn";
+                cfg.Token = token;
+                cfg.TokenExpireMs = session.TokenExpireMs;
+                cfg.Cuid = session.Cuid;
+                cfg.UserId = session.UserId;
+                cfg.PlayerId = session.PlayerId;
+                cfg.RoleId = session.RoleId;
+                cfg.Nickname = session.Nickname ?? "";
+                cfg.CharacterAssetId = session.CharacterAssetId;
+                cfg.AccessoryAssetId = session.AccessoryAssetId;
+                // 云端安全值单独保存；没有记录时回退到角色/配件的当前值。
+                cfg.CloudCharacterAssetId = session.CloudCharacterAssetId > 0
+                    ? session.CloudCharacterAssetId : session.CharacterAssetId;
+                cfg.CloudAccessoryAssetId = session.CloudAccessoryAssetId;
+                cfg.LocalAppearance = session.LocalAppearance;
+                cfg.LocalEmoteSlots = false;
+                cfg.GuestMode = false;
+                cfg.RoomNo = "";
+                cfg.OwnerRoomNo = "";
+                cfg.OwnerRoomCuid = "";
+                ConfigStore.Save(cfg);
+                AccountSessionStore.SaveCurrent(cfg);
+                Log.Write("切换账号 " + session.Id);
+                _app.Pet.BeginInvoke(new Action(async () =>
+                {
+                    await Task.Delay(500);
+                    _app.Pet.RestartApp();
+                }));
+                return new { restarting = true };
+            }
+
+            case "accounts.exportToken":
+            {
+                string id = ApiClient.ReadString(data["id"]);
+                AccountSessionStore.SaveCurrent(cfg);
+                string currentId = AccountSessionStore.SessionId(cfg.ServerRegion, cfg.Cuid);
+                if (string.IsNullOrWhiteSpace(id)
+                    || string.Equals(id, currentId, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (string.IsNullOrWhiteSpace(cfg.Token))
+                        throw new ApiException(-1, "当前账号没有可导出的登录凭据");
+                    return new { id = currentId, nickname = cfg.Nickname, token = cfg.Token };
+                }
+                if (!AccountSessionStore.TryGet(id, out var session))
+                    throw new ApiException(-1, "找不到该账号的登录态");
+                if (AccountSessionStore.FindStaleSessionIds(currentId).Contains(id))
+                    throw new ApiException(-1, "该账号的登录态已被后续登录覆盖，请重新登录后再导出");
+                string token;
+                try { token = AccountSessionStore.UnprotectToken(session); }
+                catch { throw new ApiException(-1, "该账号的登录态无法解密，请重新登录"); }
+                if (string.IsNullOrWhiteSpace(token))
+                    throw new ApiException(-1, "该账号没有可导出的登录凭据");
+                return new { id, nickname = session.Nickname, token };
+            }
+
             case "rotation.get":
                 return RotationPayload();
 
@@ -2774,6 +2874,18 @@ public sealed class PanelWindow : Form
         if (uploadChar <= 0)
             throw new ApiException(-1, "当前角色未拥有，无法同步云端；请先切换为已拥有角色");
         return (uploadChar, uploadAcc, characterBlocked, accessoryBlocked);
+    }
+
+    /// <summary>账号切换列表里的角色头像：优先图鉴居中图，避免整图留白。</summary>
+    string AccountAvatar(long characterId)
+    {
+        if (characterId <= 0) return "";
+        var entry = _app.Catalog.Find("character_skin", characterId);
+        if (entry == null) return "";
+        foreach (var atlas in _app.Catalog.All("character_skin_atlas"))
+            if (atlas.HeightLightId == characterId && !string.IsNullOrEmpty(atlas.Url))
+                return _app.Catalog.CdnUrl(atlas.Url);
+        return _app.Catalog.CdnUrl(entry.Url);
     }
 
     object CatalogList(string type)

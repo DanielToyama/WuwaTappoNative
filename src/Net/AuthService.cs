@@ -196,13 +196,22 @@ public sealed class AuthService
     }
 
     // Each login gets its own client and cookie jar. Late requests cannot use the next login's cookies.
-    void ReplaceSession(string token, long expires, string baseUrl = null)
+    void ReplaceSession(string token, long expires, string baseUrl = null, bool newLogin = false)
     {
         var previous = Api;
         Api = CreateApi(baseUrl == null ? previous.Cid : Guid.NewGuid().ToString("N"), baseUrl ?? previous.BaseUrl, token);
         ApplyLocale(_cfg.Locale);
         _cfg.Token = token;
         _cfg.TokenExpireMs = expires;
+        // 新登录在 user/me 返回前还不知道属于哪个账号；先清空身份字段，
+        // 避免中间态把旧账号的 Cuid 配上新 token 写进多账号列表。
+        if (newLogin)
+        {
+            _cfg.Cuid = "";
+            _cfg.PlayerId = 0;
+            _cfg.Nickname = "";
+            _cfg.RoleId = 0;
+        }
         _cfg.UserId = 0;
         UserInfo = null;
         TotalClickCount = TotalClickConsume = 0;
@@ -945,7 +954,7 @@ public sealed class AuthService
     {
         lock (_sessionGate)
         {
-            ReplaceSession(token, expires);
+            ReplaceSession(token, expires, newLogin: true);
             ConfigStore.Save(_cfg);
         }
         SetState(string.IsNullOrEmpty(token) ? AuthState.LoggedOut : AuthState.Checking,

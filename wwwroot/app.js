@@ -139,6 +139,7 @@
     settingsSearch: '',
     loginMode: 'uid',
     showGuestLogin: false,
+    addAccountLogin: false,
     guestMode: false,
     favors: new Set(),
     catalog: {},
@@ -166,6 +167,7 @@
     synthBusy: false,
     synthActivity: null,
     synthBatchLocal: null,
+    synthBatchSeen: 0,
     synthLog: null,
     synthLogAt: 0,
     synthPopKind: null,
@@ -1807,6 +1809,7 @@
 
   function navigate(key) {
     hideSynthPopover(true);
+    state.addAccountLogin = false;
     state.showGuestLogin = false;
     if (guestBlockedPage(key)) key = 'atlas';
     if (key === 'leaderboard' && (!isLogged() || leaderboardDeclined()))
@@ -1828,6 +1831,11 @@
     if (state.page === 'leaderboard' && (!isLogged() || leaderboardDeclined()))
       state.page = isGuest() ? 'atlas' : 'settings';
     const host = document.getElementById('pageHost');
+    if (state.addAccountLogin) {
+      host.innerHTML = renderLogin();
+      bindLogin();
+      return;
+    }
     if (state.showGuestLogin && (!isLogged() || authPaused())) {
       host.innerHTML = renderLogin();
       bindLogin();
@@ -1968,14 +1976,18 @@
     const isGlobal = reg === 'global';
     const mode = !isGlobal && state.loginMode === 'phone' ? 'phone' : 'uid';
     return `<div class="login-wrap"><div class="login-card">
-      <h2>${tr('login.title', '登录 Wuwa Tappo')}</h2>
+      <h2>${state.addAccountLogin ? tr('login.addAccountTitle', '登录另一个账号') : tr('login.title', '登录 Wuwa Tappo')}</h2>
+      ${state.addAccountLogin ? `<button class="btn ghost" id="loginBack" style="margin-bottom:10px">${tr('login.backToAccount', '返回当前账号')}</button>` : ''}
+      ${state.addAccountLogin ? '' : `<div id="loginSavedAccounts" class="login-saved hidden"></div>`}
+      ${state.addAccountLogin ? `
+      <div class="hint" style="margin-bottom:12px">${tr('login.addAccountRegion', '新账号将使用当前区服：{region}', { region: isGlobal ? tr('login.regionGlobal', '国际服（Global）') : tr('login.regionCn', '国服（CN）') })}</div>` : `
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px">
         <span style="font-size:13px;color:var(--text-sub,#888);white-space:nowrap">${tr('login.region', '区服：')}</span>
         <select class="select" id="loginRegion" style="flex:1">
           <option value="cn" ${!isGlobal ? 'selected' : ''}>${tr('login.regionCn', '国服（CN）')}</option>
           <option value="global" ${isGlobal ? 'selected' : ''}>${tr('login.regionGlobal', '国际服（Global）')}</option>
         </select>
-      </div>
+      </div>`}
 
       ${isGlobal ? `
         <div class="hint" style="color:var(--text-sub,#888);line-height:1.6;margin-bottom:14px;background:rgba(0,0,0,0.03);padding:10px 12px;border-radius:6px;border:1px solid var(--border,#e0d4c3)">
@@ -2026,7 +2038,7 @@
           </div>
         </div>
       `}
-      ${isGuest() ? '' : `
+      ${isGuest() || state.addAccountLogin ? '' : `
       <div style="margin-top:14px;border-top:1px dashed var(--border,#e0d4c3);padding-top:12px">
         <button class="btn ghost" id="loginGuest" style="width:100%">${tr('login.guest', '以游客身份进入')}</button>
         <div class="hint" style="margin-top:6px;text-align:center">${tr('login.guestHint', '图鉴全部点亮，可应用到本地；背包、合成、联机、排行榜不可用。')}</div>
@@ -2057,6 +2069,207 @@
     }
     state.showGuestLogin = true;
     renderPage();
+  }
+
+  function accountSessionCardHtml(s, options = {}) {
+    const lockCurrent = options.lockCurrent !== false;
+    const name = s.nickname || tr('common.defaultNickname', '漂泊者');
+    const stale = !!s.stale;
+    const avatar = s.avatar
+      ? `<img src="${esc(s.avatar)}" alt="">`
+      : `<span class="account-avatar-fallback">${esc(name.slice(0, 1))}</span>`;
+    const meta = `${s.region === 'global' ? tr('login.regionGlobal', '国际服（Global）') : tr('login.regionCn', '国服（CN）')}${s.playerId ? ' · ' + s.playerId : ''}`;
+    const locked = (!!s.current && lockCurrent) || stale;
+    return `<button type="button" class="account-switch-card ${s.current ? 'current' : ''} ${stale ? 'stale' : ''}" data-account-id="${esc(s.id)}" ${locked ? 'disabled' : ''}>
+      <span class="account-avatar">${avatar}</span>
+      <span class="account-name">${esc(name)}</span>
+      <span class="account-meta">${esc(meta)}</span>
+      ${s.current ? `<span class="account-current">${tr('account.current', '当前')}</span>` : ''}
+      ${stale ? `<span class="account-current account-stale">${tr('account.stale', '需重新登录')}</span>` : ''}
+    </button>`;
+  }
+
+  /** 登录页展示已保存账号，点一下直接恢复该登录态。 */
+  async function loadSavedAccountsForLogin() {
+    const host = document.getElementById('loginSavedAccounts');
+    if (!host) return;
+    try {
+      const data = await tryCall('accounts.list');
+      // 登录页所有保存账号都应可选；即使后端把某个账号标成 current（例如 token 失效但 Cuid 还在），
+      // 也不能禁用它，否则用户无法用它重新登录。
+      const sessions = (Array.isArray(data?.sessions) ? data.sessions : [])
+        .map(s => ({ ...s, current: false }));
+      if (!sessions.length) { host.classList.add('hidden'); return; }
+      host.innerHTML = `<div class="login-saved-title">${tr('account.savedTitle', '已保存账号')}</div>
+        <div class="account-switch-grid">${sessions.map(accountSessionCardHtml).join('')}</div>`;
+      host.classList.remove('hidden');
+      host.querySelectorAll('[data-account-id]').forEach(btn => {
+        btn.onclick = async () => {
+          const id = btn.dataset.accountId;
+          if (!id) return;
+          try {
+            const res = await tryCall('accounts.switch', { id });
+            if (res?.restarting) toast(tr('account.switching', '正在切换账号并重启…'), 'ok');
+          } catch (e) {
+            toast(e.message || tr('account.switchFailed', '切换账号失败'), 'err');
+          }
+        };
+      });
+    } catch { host.classList.add('hidden'); }
+  }
+
+  async function copyTextToClipboard(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      try {
+        const area = document.createElement('textarea');
+        area.value = text;
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        const ok = document.execCommand('copy');
+        area.remove();
+        return ok;
+      } catch { return false; }
+    }
+  }
+
+  function showExportTokenWarning(accountId) {
+    modal(`<div class="about">
+      <div class="about-title">${tr('account.exportTitle', '导出登录 Token')}</div>
+      <div class="about-note about-note--warn"><p>${tr('account.exportWarning', '这是你的登录凭据，请确保输入到任何地方的时候，都代表你信任此渠道。请不要在任何情况下公开展示此内容。如果已泄露，可以通过重新在官方/改版中使用手机号/游戏 UID 重新登录来更新 Token。')}</p></div>
+      <div class="modal-actions" style="display:flex;gap:10px;justify-content:flex-end;margin-top:12px">
+        <button class="btn ghost" id="exportTokenCancel">${tr('common.cancel', '取消')}</button>
+        <button class="btn danger" id="exportTokenConfirm">${tr('common.confirm', '确认')}</button>
+      </div>
+    </div>`, host => {
+      host.querySelector('#exportTokenCancel').onclick = closeModal;
+      host.querySelector('#exportTokenConfirm').onclick = () => {
+        closeModal();
+        void exportTokenFor(accountId);
+      };
+    });
+  }
+
+  async function exportTokenFor(accountId) {
+    try {
+      const res = await tryCall('accounts.exportToken', accountId ? { id: accountId } : {});
+      const token = res?.token || '';
+      if (!token) {
+        toast(tr('account.exportFailed', '没有可导出的登录凭据'), 'err');
+        return;
+      }
+      const copied = await copyTextToClipboard(token);
+      const name = res?.nickname || '';
+      modal(`<div class="about account-export-dialog">
+        <div class="about-title">${tr('account.exportTokenTitle', '登录 Token')}</div>
+        <div class="about-note"><p>${tr('account.exportTokenNote', '这是 {name} 的登录凭据，仅在完全信任的渠道中使用。', { name: esc(name || tr('common.defaultNickname', '漂泊者')) })}</p></div>
+        <textarea class="input" id="exportTokenText" readonly spellcheck="false" style="width:100%;min-height:120px;font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:1.5;word-break:break-all"></textarea>
+        <div class="modal-actions" style="display:flex;align-items:center;gap:10px;justify-content:flex-end;margin-top:10px">
+          <span class="muted" id="exportTokenCopyState">${copied
+            ? tr('account.exportCopied', '已复制到剪贴板')
+            : tr('account.exportCopyFailed', '复制失败，请手动全选复制')}</span>
+          <button class="btn ghost" id="exportTokenCopy">${tr('account.exportCopy', '再次复制')}</button>
+          <button class="btn" id="exportTokenClose">${tr('common.close', '关闭')}</button>
+        </div>
+      </div>`, host => {
+        const area = host.querySelector('#exportTokenText');
+        area.value = token;
+        area.focus();
+        area.select();
+        host.querySelector('#exportTokenClose').onclick = closeModal;
+        host.querySelector('#exportTokenCopy').onclick = async () => {
+          const ok = await copyTextToClipboard(token);
+          const state = host.querySelector('#exportTokenCopyState');
+          if (state) state.textContent = ok
+            ? tr('account.exportCopied', '已复制到剪贴板')
+            : tr('account.exportCopyFailed', '复制失败，请手动全选复制');
+        };
+      });
+      if (copied) toast(tr('account.exportCopied', '已复制到剪贴板'), 'ok');
+    } catch (e) {
+      toast(e.message || tr('account.exportFailed', '导出 Token 失败'), 'err');
+    }
+  }
+
+  /** 导出登录 Token：只有一个有效账号直接确认；多个先选账号。 */
+  async function openExportToken() {
+    let data;
+    try { data = await tryCall('accounts.list'); } catch { return; }
+    const sessions = (Array.isArray(data?.sessions) ? data.sessions : []).filter(s => !s.stale);
+    if (!sessions.length) {
+      toast(tr('account.exportFailed', '没有可导出的登录凭据'), 'err');
+      return;
+    }
+    if (sessions.length === 1) {
+      showExportTokenWarning(sessions[0].id);
+      return;
+    }
+    modal(`<div class="about account-switch-dialog">
+      <div class="about-title">${tr('account.exportSelectTitle', '选择要导出 Token 的账号')}</div>
+      <div class="account-switch-grid">${sessions.map(s => accountSessionCardHtml(s, { lockCurrent: false })).join('')}</div>
+      <div class="modal-actions" style="display:flex;justify-content:flex-end;margin-top:10px">
+        <button class="btn ghost" id="exportSelectCancel">${tr('common.cancel', '取消')}</button>
+      </div>
+    </div>`, host => {
+      host.querySelector('#exportSelectCancel').onclick = closeModal;
+      host.querySelectorAll('[data-account-id]').forEach(btn => {
+        btn.onclick = () => {
+          const id = btn.dataset.accountId;
+          if (!id) return;
+          closeModal();
+          showExportTokenWarning(id);
+        };
+      });
+    });
+  }
+
+  /** 账号切换：展示已保存登录态的角色头像与昵称；切换后重启以清理旧会话缓存。 */
+  async function openAccountSwitcher() {
+    let data;
+    try { data = await tryCall('accounts.list'); } catch { return; }
+    const sessions = Array.isArray(data?.sessions) ? data.sessions : [];
+    const cards = sessions.map(accountSessionCardHtml).join('');
+    modal(`<div class="about account-switch-dialog">
+      <div class="about-title">${tr('account.switchTitle', '切换账号')}</div>
+      <div class="account-switch-grid">${cards || `<div class="muted">${tr('account.noSessions', '还没有保存其他账号，请先登录一次。')}</div>`}</div>
+      <div class="about-note"><p>${tr('account.switchNote', '超过一段时间不活跃的登录态将被服务器吊销，建议仅用于多个设备切换使用。')}</p></div>
+      <div class="modal-actions" style="display:flex;justify-content:flex-end;gap:10px;margin-top:10px">
+        <button class="btn" id="accountAddLogin">${tr('account.addLogin', '新增登录')}</button>
+        <button class="btn ghost" id="accountSwitchClose">${tr('common.close', '关闭')}</button>
+      </div>
+    </div>`, host => {
+      host.querySelector('#accountSwitchClose').onclick = closeModal;
+      host.querySelector('#accountAddLogin').onclick = () => {
+        closeModal();
+        state.addAccountLogin = true;
+        state.showGuestLogin = false;
+        renderPage();
+      };
+      host.querySelectorAll('[data-account-id]').forEach(btn => {
+        btn.onclick = () => {
+          if (btn.disabled) return;
+          const id = btn.dataset.accountId;
+          if (!id) return;
+          closeModal();
+          confirmRoomAction(
+            tr('account.switchConfirmTitle', '切换账号'),
+            tr('account.switchConfirmBody', '切换账号会重启桌宠，并让当前账号退出联机。确定切换吗？'),
+            tr('account.switchConfirm', '切换'),
+            async () => {
+              try {
+                const res = await tryCall('accounts.switch', { id });
+                if (res?.restarting) toast(tr('account.switching', '正在切换账号并重启…'), 'ok');
+              } catch (e) {
+                toast(e.message || tr('account.switchFailed', '切换账号失败'), 'err');
+              }
+            });
+        };
+      });
+    });
   }
 
   /** 登录页主动进入游客模式：持久化，底栏改为显示本地时间。 */
@@ -2208,8 +2421,13 @@
         navigate('bag');
       } catch { }
     });
+    document.getElementById('loginBack')?.addEventListener('click', () => {
+      state.addAccountLogin = false;
+      navigate('settings');
+    });
     document.getElementById('loginGuest')?.addEventListener('click', enterGuestMode);
     document.getElementById('loginInherit')?.addEventListener('click', showInheritLogin);
+    void loadSavedAccountsForLogin();
   }
 
   /* ---------------- 背包 ---------------- */
@@ -3648,26 +3866,24 @@
     const completed = view?.completed?.length || 0;
     const hasBatch = !!(view && (view.running || completed > 0 || view.pending?.length));
     const running = !!view?.running;
+    const unseen = Math.max(0, completed - (Number(state.synthBatchSeen) || 0));
     const autoOn = !!state.boot?.settings?.autoSynthUp;
     // 两个按钮始终占位：没有进度/未开启自动时置灰，避免用户以为功能没有生效。
     host.innerHTML = `
-      <button type="button" class="synth-icon-btn ${running ? 'spinning' : ''} ${hasBatch ? '' : 'idle'}" id="synthBatchBtn" title="${esc(tr('synth.batchButton', '批量合成进度'))}">${ROTATION_ICON}${completed ? `<span class="synth-btn-badge">${completed > 99 ? '99+' : completed}</span>` : ''}</button>
+      <button type="button" class="synth-icon-btn ${running ? 'spinning' : ''} ${hasBatch ? '' : 'idle'}" id="synthBatchBtn" title="${esc(tr('synth.batchButton', '批量合成进度'))}">${ROTATION_ICON}${unseen ? `<span class="synth-btn-badge">${unseen > 99 ? '99+' : unseen}</span>` : ''}</button>
       <button type="button" class="synth-icon-btn ${autoOn ? '' : 'idle'}" id="synthLogBtn" title="${esc(tr('synth.logButton', '今日自动合成日志'))}">${SYNTH_LOG_ICON}</button>`;
     const batchBtn = host.querySelector('#synthBatchBtn');
     if (batchBtn) {
-      batchBtn.onclick = () => toggleSynthPopover('batch', batchBtn);
-      batchBtn.onmouseenter = () => { if (!state.synthPopPinned) showSynthPopover('batch', batchBtn, false); };
-      batchBtn.onmouseleave = () => { if (!state.synthPopPinned) hideSynthPopover(); };
+      batchBtn.onclick = () => {
+        // 点开一次即视为已读，红点在下一次批量完成前不再出现。
+        toggleSynthPopover('batch', batchBtn);
+        state.synthBatchSeen = completed;
+        renderSynthActionButtons();
+      };
     }
     const logBtn = host.querySelector('#synthLogBtn');
     if (logBtn) {
       logBtn.onclick = () => toggleSynthPopover('log', logBtn);
-      logBtn.onmouseenter = () => {
-        if (state.synthPopPinned) return;
-        showSynthPopover('log', logBtn, false);
-        loadSynthLog().then(() => { if (state.synthPopKind === 'log') renderSynthPopover(); });
-      };
-      logBtn.onmouseleave = () => { if (!state.synthPopPinned) hideSynthPopover(); };
     }
   }
 
@@ -3703,16 +3919,16 @@
   function positionSynthPopover(anchor) {
     const el = synthPopoverEl();
     if (!anchor || !el) return;
-    const rect = anchor.getBoundingClientRect();
+    // 两个浮层统一以合成设置卡片为锚点，固定显示在卡片下方，不再按内容高度翻到上方。
+    const card = anchor.closest?.('.synth-check-card');
+    const rect = (card || anchor).getBoundingClientRect();
     const width = Math.min(420, window.innerWidth - 24);
     el.style.width = width + 'px';
-    const height = el.offsetHeight || 0;
     const left = Math.max(12, Math.min(window.innerWidth - width - 12, rect.right - width));
-    let top = rect.bottom + 8;
-    if (top + height > window.innerHeight - 12)
-      top = Math.max(12, rect.top - height - 8);
+    const top = Math.max(12, rect.bottom + 8);
     el.style.left = left + 'px';
     el.style.top = top + 'px';
+    el.style.maxHeight = Math.max(160, Math.min(520, window.innerHeight - top - 12)) + 'px';
   }
 
   function renderSynthPopover() {
@@ -3930,6 +4146,7 @@
         if (state.synthBusy) return;
         try {
           state.synthBusy = true;
+          state.synthBatchSeen = 0;
           state.synthBatchLocal = { manual: true, running: true, pending: [], completed: [], error: '', startedAt: Date.now() };
           renderSynthActionButtons();
           toast(tr('synth.autoChecking', '正在检查并执行自动升阶合成…'));
@@ -6543,6 +6760,7 @@
             </select>
           </div>
         </div>
+        <div class="about-note"><p>${tr('settings.serverchan.accountHint', 'ServerChan 地址按账号独立保存；切换账号会自动切换地址，并在切走时给旧账号发送 exit。')}</p></div>
         <div class="about-note about-note--warn"><p>${tr('settings.serverchan.security', 'Webhook 地址包含你的私人密钥，只保存在本机并用 Windows 凭据加密；不要发给别人或贴到公开聊天。')}</p></div>
       </div>
       <div class="serverchan-footer">
@@ -7027,6 +7245,12 @@
   }
 
   function renderSettings() {
+    // 新增账号登录期间，后台 boot/auth 推送不能把登录表单覆盖掉。
+    if (state.addAccountLogin) {
+      const loginHost = document.getElementById('pageHost');
+      if (loginHost) { loginHost.innerHTML = renderLogin(); bindLogin(); }
+      return;
+    }
     // 游客点“重新登录”后，后台 boot/auth 推送可能再次触发设置页重绘；
     // 这里保持登录表单，避免刚打开就被整页设置覆盖。
     if (!isLogged() && state.showGuestLogin) {
@@ -7200,8 +7424,10 @@
                 <div><div class="setting-title">${tr('settings.autoBoost.title', '自动补贴点击')}</div><div class="setting-sub">${tr('settings.autoBoost.sub', '可用点击低于 1000 时自动补充 10000')}</div></div>
                 <div class="switch ${s.autoClickBoost ? 'on' : ''}" data-switch="autoClickBoost"></div>
               </div>
-              <div style="display:flex;gap:10px">
+              <div style="display:flex;gap:10px;flex-wrap:wrap">
                 ${authOnlineAvailable() ? `<button class="btn ghost" id="userRefresh">${tr('settings.auth.refresh', '刷新账号信息')}</button>` : ''}
+                <button class="btn ghost" id="switchAccountBtn">${tr('settings.auth.switchAccount', '切换账号')}</button>
+                <button class="btn ghost" id="exportTokenBtn">${tr('settings.auth.exportToken', '导出 Token')}</button>
                 <button class="btn danger" id="logoutBtn">${tr('settings.auth.logout', '退出登录')}</button>
               </div>` : ((s.serverRegion || 'cn') === 'global' ? `
               <div class="detail-row"><span>${tr('settings.auth.login', '登录')}</span><span class="muted">${tr('settings.auth.globalHint', '国际服请使用下方继承官方登录状态，或导入 Token')}</span></div>
@@ -9278,6 +9504,8 @@
       renderPage();
     });
     document.getElementById('guestExit')?.addEventListener('click', exitGuestMode);
+    document.getElementById('switchAccountBtn')?.addEventListener('click', openAccountSwitcher);
+    document.getElementById('exportTokenBtn')?.addEventListener('click', openExportToken);
     document.getElementById('logoutBtn')?.addEventListener('click', async () => {
       try {
         await tryCall('logout');

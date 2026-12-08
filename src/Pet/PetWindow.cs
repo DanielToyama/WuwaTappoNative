@@ -3472,6 +3472,9 @@ public sealed class PetWindow : Form
         Compose();
     }
 
+    /// <summary>切换账号后重启；复用单实例释放与启动逻辑。</summary>
+    internal void RestartApp() => RestartPetApp();
+
     void RestartPetApp()
     {
         bool started = false;

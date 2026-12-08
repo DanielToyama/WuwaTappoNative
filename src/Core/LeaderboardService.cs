@@ -39,6 +39,8 @@ internal sealed class LeaderboardService : IDisposable
     double _serverPriorMean = LeaderboardPolicy.DefaultPriorMean;
     long _serverConfigAtMs;
     string _serverConfigRegion = "";
+    string _consentProbeKey = "";
+    long _consentProbeAtMs;
     const long ServerConfigTtlMs = 10 * 60 * 1000L;
 
     internal LeaderboardService(
@@ -82,6 +84,57 @@ internal sealed class LeaderboardService : IDisposable
                 ? _serverSeasonId : LeaderboardPolicy.SeasonId(CurrentSeasonTime()),
             risk = account.Risk ?? "",
         };
+    }
+
+    /// <summary>
+    /// 登录后自动恢复排行榜授权：只有“本地没有明确同意/拒绝 + 该身份已有排行榜 token +
+    /// 公开榜单返回了自己的数据”才自动视为同意；任何不确定情况都保持原样。
+    /// </summary>
+    internal async Task<bool> TryInferConsentAsync(CancellationToken cancellationToken = default)
+    {
+        if (!Configured) return false;
+        var identity = Identity;
+        if (!identity.CanParticipate) return false;
+        // declined 与 accepted 都尊重用户原选择，绝不自动改写。
+        if (!string.IsNullOrEmpty(EffectiveConsent)) return false;
+        var account = LeaderboardStore.LoadAccount(identity.Key);
+        if (string.IsNullOrEmpty(account.Token)) return false;
+        long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (string.Equals(_consentProbeKey, identity.Key, StringComparison.Ordinal)
+            && nowMs - _consentProbeAtMs < 10 * 60 * 1000L)
+            return false;
+        _consentProbeKey = identity.Key;
+        _consentProbeAtMs = nowMs;
+        try
+        {
+            await EnsureServerConfigAsync(identity, cancellationToken);
+            var (season, _) = CurrentSeason(identity);
+            string url = "v1/boards?board=luck"
+                + "&region=" + Uri.EscapeDataString(identity.Region)
+                + "&seasonId=" + Uri.EscapeDataString(season)
+                + "&limit=1";
+            using var request = new HttpRequestMessage(HttpMethod.Get, Resolve(url));
+            MarkClientSchema(request);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", account.Token);
+            using var response = await _http.SendAsync(request, cancellationToken);
+            if (!response.IsSuccessStatusCode) return false;
+            string body = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (JsonNode.Parse(body) is not JsonObject obj || !AcceptsSchema(obj["schema"]))
+                return false;
+            if (obj["self"] is not JsonObject self) return false;
+            // self 存在且确实有排名/箱数，才说明该身份已经在公开榜单里。
+            if (ReadLong(self["rank"]) <= 0 && ReadLong(self["chestCount"]) <= 0) return false;
+            _cfg.LeaderboardConsent = LeaderboardPolicy.AcceptedConsent;
+            _cfg.LeaderboardConsentScope = identity.Key;
+            ConfigStore.Save(_cfg);
+            Log.Info("排行榜授权已按公开数据自动恢复 key=" + identity.Key, "leaderboard");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log.Debug("排行榜授权推断失败 " + ex.GetType().Name, "leaderboard");
+            return false;
+        }
     }
 
     async Task<LeaderboardCollectionSnapshot> LoadCollectionAsync(
