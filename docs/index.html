@@ -106,18 +106,36 @@
 
     /* ---------- header ---------- */
     .topbar {
-      height: 74px; display: flex; align-items: center; gap: 26px;
-      border-bottom: 1px solid var(--line);
+      position: sticky; top: 14px; z-index: 40;
+      height: 64px; margin-top: 14px; display: flex; align-items: center; gap: 18px;
+      padding: 0 14px 0 18px;
+      border: 1px solid var(--line); border-radius: 18px;
+      background: rgba(255, 252, 245, .92);
+      backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+      box-shadow: 0 12px 30px rgba(72, 46, 28, .06);
     }
     .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; }
-    .brand-name { font-size: 14px; font-weight: 650; letter-spacing: -.01em; }
-    .brand-sub { font-size: 11px; color: var(--faint); margin-left: 2px; }
-    .nav { display: flex; align-items: center; gap: 26px; margin-left: auto; font-size: 13px; color: var(--muted); }
-    .nav a { text-decoration: none; transition: color .15s; }
-    .nav a:hover { color: var(--ink); }
+    .brand-logo {
+      width: 30px; height: 30px; flex: none; object-fit: contain;
+      padding: 2px; border-radius: 9px;
+      background: #fff8e9; border: 1px solid var(--line);
+    }
+    .brand-name { font-size: 14px; font-weight: 700; letter-spacing: -.01em; }
+    .brand-sub {
+      margin-left: 2px; padding: 3px 7px; border-radius: 999px;
+      border: 1px solid var(--line); background: rgba(255, 240, 207, .55);
+      color: var(--faint); font-family: var(--mono); font-size: 9px; letter-spacing: .07em;
+    }
+    .nav { display: flex; align-items: center; gap: 3px; margin-left: auto; font-size: 13px; color: var(--muted); }
+    .nav a {
+      padding: 7px 10px; border-radius: 999px; text-decoration: none;
+      transition: color .15s, background .15s;
+    }
+    .nav a:hover { color: var(--ink); background: rgba(217, 111, 134, .08); }
     .nav .nav-download {
-      padding: 7px 13px; border-radius: 999px;
+      margin-left: 5px; padding: 8px 14px; border-radius: 999px;
       color: var(--bg); background: var(--ink); font-weight: 600;
+      box-shadow: 0 4px 10px rgba(70, 45, 25, .12);
     }
     .nav .nav-download:hover { background: #5f4231; color: var(--bg); }
     .lang-switch {
@@ -127,8 +145,8 @@
     .lang-switch .lang-icon { font-size: 14px; line-height: 1; }
     .lang-switch select {
       appearance: none; -webkit-appearance: none;
-      border: 1px solid var(--line); border-radius: 999px;
-      background: var(--panel); color: var(--muted);
+      border: 1px solid transparent; border-radius: 999px;
+      background: rgba(255, 255, 255, .45); color: var(--muted);
       font: inherit; font-size: 12px; padding: 7px 26px 7px 10px;
       cursor: pointer; outline: none;
       background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238e7767' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
@@ -137,6 +155,72 @@
     }
     .lang-switch select:hover { border-color: var(--line-strong); background-color: var(--gold-soft); }
     .lang-switch select:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(217, 111, 134, .14); }
+
+
+    /* 交互控件与演示区域避免被选中/长按弹出菜单 */
+    .topbar, .hero-actions, .hero-controls, .btn, .nav a, .download-menu, .download-option,
+    .lang-switch, .seg, .seg button, .demo-card, .demo-stage, .demo-controls, .demo-btn,
+    .stage-pet, .comp-picker, .comp-pick, .gm-switch, .wall-pick, .swatch, .hc-toggle,
+    .panel-mock {
+      -webkit-user-select: none; user-select: none;
+      -webkit-touch-callout: none;
+    }
+    .demo-stage img, #heroPet img, .comp-pick img, .pm-pet img, .topbar img {
+      -webkit-user-drag: none; user-drag: none;
+      -webkit-touch-callout: none;
+      user-select: none;
+    }
+    .btn, .nav a, .download-option, .download-main, .demo-btn, .seg button,
+    .comp-pick, .wall-pick, .gm-switch, .hc-toggle {
+      -webkit-tap-highlight-color: transparent;
+      touch-action: manipulation;
+    }
+    /* ---------- 下载下拉 ---------- */
+    .download-menu { position: relative; display: inline-flex; }
+    html[data-locale="zh"] .download-menu > .download-main::after {
+      content: "▾"; margin-left: 6px; font-size: 10px; opacity: .7;
+    }
+    .download-pop {
+      position: absolute; top: 100%; left: 0; z-index: 50;
+      min-width: 250px; padding-top: 8px;
+      opacity: 0; visibility: hidden; transform: translateY(-4px);
+      transition: opacity .16s ease, transform .16s ease, visibility .16s;
+      pointer-events: none;
+    }
+    .download-menu:hover .download-pop,
+    .download-menu:focus-within .download-pop,
+    .download-menu.open .download-pop {
+      opacity: 1; visibility: visible; transform: none; pointer-events: auto;
+    }
+    html:not([data-locale="zh"]) .download-pop { display: none; }
+    .nav-download-menu { margin-left: 5px; }
+    .nav .nav-download-menu .nav-download { margin-left: 0; }
+    .download-pop-right { left: auto; right: 0; }
+    .download-panel {
+      padding: 6px; border: 1px solid var(--line-strong); border-radius: 14px;
+      background: var(--panel); box-shadow: 0 18px 40px rgba(60, 35, 20, .16);
+    }
+    .download-option {
+      display: flex; align-items: center; gap: 10px;
+      padding: 9px 10px; border-radius: 10px;
+      color: var(--ink); text-decoration: none; font-size: 12px;
+      transition: background .15s;
+    }
+    .download-option:hover, .download-option:focus-visible { background: var(--gold-soft); }
+    .dl-kicker { flex: none; width: 46px; color: var(--faint); font-family: var(--mono); font-size: 8px; letter-spacing: .06em; }
+    .dl-text { flex: 1; white-space: nowrap; }
+    .dl-arrow { color: var(--faint); font-size: 10px; }
+    .dl-pass { flex: none; padding: 2px 7px; border-radius: 999px; background: rgba(217, 111, 134, .1); color: var(--accent); font-family: var(--mono); font-size: 9px; white-space: nowrap; }
+    .download-hint { margin: 5px 7px 2px; color: var(--faint); font-size: 10px; line-height: 1.4; }
+    .docs-toast {
+      position: fixed; left: 50%; bottom: 28px; z-index: 120;
+      padding: 9px 15px; border-radius: 999px;
+      background: var(--ink); color: var(--bg); font-size: 12px; font-weight: 600;
+      box-shadow: 0 10px 24px rgba(50, 30, 18, .2);
+      opacity: 0; transform: translateX(-50%) translateY(8px); pointer-events: none;
+      transition: opacity .18s ease, transform .18s ease;
+    }
+    .docs-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
     /* ---------- hero ---------- */
     .hero {
@@ -313,12 +397,6 @@
 
     /* ================= 交互式实时预览 ================= */
     html { scroll-padding-top: 92px; }
-    .topbar {
-      position: sticky; top: 0; z-index: 40;
-      background: color-mix(in srgb, var(--bg) 86%, transparent);
-      backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
-    }
-
     .reveal { opacity: 0; transform: translateY(16px); transition: opacity .65s ease, transform .65s cubic-bezier(.2, .7, .2, 1); }
     .reveal.in { opacity: 1; transform: none; }
     .section-head h2 { text-wrap: balance; }
@@ -566,7 +644,54 @@
         radial-gradient(circle at 72% 22%, rgba(120, 170, 190, .16), transparent 42%),
         linear-gradient(135deg, rgba(90, 120, 150, .14), rgba(18, 26, 34, .3));
       pointer-events: none;
+      opacity: 0; transition: opacity .4s ease;
     }
+    .game-desktop {
+      position: absolute; inset: 0; z-index: 0; overflow: hidden;
+      background:
+        radial-gradient(circle at 78% 18%, rgba(255, 255, 255, .14), transparent 34%),
+        linear-gradient(160deg, #294552, #1b2a33 58%, #101820);
+      transition: opacity .4s ease;
+    }
+    .game-desktop::before {
+      content: ""; position: absolute; inset: 0; opacity: .14;
+      background:
+        repeating-linear-gradient(90deg, transparent 0 47px, rgba(255, 255, 255, .08) 47px 48px),
+        repeating-linear-gradient(0deg, transparent 0 47px, rgba(255, 255, 255, .08) 47px 48px);
+    }
+    .game-desktop-note {
+      position: absolute; right: 14px; top: 12px;
+      color: rgba(255, 255, 255, .3); font-family: var(--mono);
+      font-size: 8px; letter-spacing: .16em;
+    }
+    .game-desktop-taskbar {
+      position: absolute; left: 0; right: 0; bottom: 0; height: 20px;
+      background: rgba(8, 14, 18, .35); border-top: 1px solid rgba(255, 255, 255, .07);
+    }
+    .game-stage.active .game-desktop { opacity: 0; }
+    .game-stage.active .game-screen { opacity: 1; }
+    .game-launch {
+      position: absolute; z-index: 8; left: 16px; top: 13px;
+      width: 66px; display: flex; flex-direction: column; align-items: center; gap: 4px;
+      padding: 0; border: 0; background: transparent; color: #e9f4f2;
+      cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+      transition: opacity .25s ease, transform .25s ease;
+    }
+    .game-launch-cover {
+      width: 46px; height: 46px; display: grid; place-items: center;
+      border-radius: 11px; border: 1px solid rgba(255, 255, 255, .2);
+      background: linear-gradient(145deg, #5a98a4, #20343e);
+      color: #eafff9; box-shadow: 0 8px 16px rgba(0, 0, 0, .24);
+      transition: transform .15s ease, border-color .15s ease, box-shadow .15s ease;
+    }
+    .game-launch-cover svg { width: 27px; height: 27px; display: block; }
+    .game-launch-name { font-size: 10px; font-weight: 700; line-height: 1.2; text-shadow: 0 1px 2px rgba(0, 0, 0, .45); }
+    .game-launch-hint { font-size: 8px; line-height: 1.2; color: rgba(255, 255, 255, .55); }
+    .game-launch:hover .game-launch-cover {
+      transform: translateY(-2px); border-color: rgba(159, 214, 198, .65);
+      box-shadow: 0 11px 20px rgba(0, 0, 0, .28);
+    }
+    .game-stage.active .game-launch { opacity: 0; pointer-events: none; transform: scale(.92); }
     .game-badge {
       position: absolute; z-index: 4; left: 22px; top: 22px;
       display: inline-flex; align-items: center; gap: 6px;
@@ -718,7 +843,8 @@
     }
     @media (max-width: 760px) {
       .site { padding: 0 20px 56px; }
-      .topbar { height: 64px; }
+      .topbar { top: 8px; height: 56px; margin-top: 8px; padding: 0 10px 0 12px; border-radius: 14px; }
+      .brand-logo { width: 26px; height: 26px; border-radius: 8px; }
       .brand-sub { display: none; }
       .nav { display: none; }
       .lang-switch { margin-left: auto; }
@@ -771,6 +897,7 @@
   <div class="site">
     <header class="topbar">
       <a class="brand" href="#top" aria-label="Wuwatappo Native 首页" data-i18n-aria="nav.home">
+        <img class="brand-logo" src="assets/favicon.png" alt="" width="30" height="30" />
         <span class="brand-name">Wuwatappo Native</span>
         <span class="brand-sub">WINDOWS APP</span>
       </a>
@@ -780,7 +907,24 @@
         <a href="#features" data-i18n="nav.features">功能</a>
         <a href="#status" data-i18n="nav.status">版本状态</a>
         <a href="https://github.com/DanielToyama/WuwaTappoNative" target="_blank" rel="noreferrer">GitHub</a>
-        <a class="nav-download" href="https://github.com/DanielToyama/WuwaTappoNative/releases/latest" target="_blank" rel="noreferrer" data-i18n="nav.download">下载</a>
+        <div class="download-menu nav-download-menu">
+          <a class="nav-download download-main" href="https://github.com/DanielToyama/WuwaTappoNative/releases/latest" target="_blank" rel="noreferrer" data-i18n="nav.download">下载</a>
+          <div class="download-pop download-pop-right">
+            <div class="download-panel">
+              <a class="download-option" href="https://github.com/DanielToyama/WuwaTappoNative/releases/latest" target="_blank" rel="noreferrer">
+                <span class="dl-kicker">GITHUB</span>
+                <span class="dl-text">从 GitHub 下载</span>
+                <span class="dl-arrow" aria-hidden="true">↗</span>
+              </a>
+              <a class="download-option lanzou" href="https://danieltoyama.lanzoum.com/b00ctjr2ta" target="_blank" rel="noreferrer">
+                <span class="dl-kicker">LANZOU</span>
+                <span class="dl-text">从蓝奏云下载</span>
+                <span class="dl-pass">密码 cf3c</span>
+              </a>
+              <div class="download-hint">点击蓝奏云会自动复制密码</div>
+            </div>
+          </div>
+        </div>
       </nav>
       <label class="lang-switch">
         <span class="lang-icon" aria-hidden="true">◎</span>
@@ -806,7 +950,24 @@
             支持国服与国际服联机、官方登录继承，以及自定义伙伴、网格排序、细粒度游戏模式和面板壁纸。
           </p>
           <div class="hero-actions">
-            <a class="btn primary" href="https://github.com/DanielToyama/WuwaTappoNative/releases/latest" target="_blank" rel="noreferrer" data-i18n="hero.download">下载最新版</a>
+            <div class="download-menu">
+              <a class="btn primary download-main" href="https://github.com/DanielToyama/WuwaTappoNative/releases/latest" target="_blank" rel="noreferrer" data-i18n="hero.download">下载最新版</a>
+              <div class="download-pop">
+                <div class="download-panel">
+                  <a class="download-option" href="https://github.com/DanielToyama/WuwaTappoNative/releases/latest" target="_blank" rel="noreferrer">
+                    <span class="dl-kicker">GITHUB</span>
+                    <span class="dl-text">从 GitHub 下载</span>
+                    <span class="dl-arrow" aria-hidden="true">↗</span>
+                  </a>
+                  <a class="download-option lanzou" href="https://danieltoyama.lanzoum.com/b00ctjr2ta" target="_blank" rel="noreferrer">
+                    <span class="dl-kicker">LANZOU</span>
+                    <span class="dl-text">从蓝奏云下载</span>
+                    <span class="dl-pass">密码 cf3c</span>
+                  </a>
+                  <div class="download-hint">点击蓝奏云会自动复制密码</div>
+                </div>
+              </div>
+            </div>
             <a class="btn" href="https://github.com/DanielToyama/WuwaTappoNative" target="_blank" rel="noreferrer" data-i18n="hero.repo">GitHub 仓库</a>
           </div>
           <div class="hero-meta">
@@ -820,9 +981,9 @@
           <div class="live-stage" id="heroStage">
             <span class="live-badge"><i></i><span data-i18n="hero.liveBadge">LIVE PREVIEW</span></span>
             <div class="live-pet" id="heroPet" role="img" tabindex="0" aria-label="Wuwatappo Native 桌宠实时预览，直接使用 Native 实机渲染的角色与底栏" data-i18n-aria="hero.artAria">
-              <img class="hero-frame frame-a" src="assets/pet-hero-1.webp" alt="" decoding="async" fetchpriority="high" />
-              <img class="hero-frame frame-b" src="assets/pet-hero-2.webp" alt="" aria-hidden="true" decoding="async" fetchpriority="low" />
-              <img class="hero-frame frame-c" src="assets/pet-hero-3.webp" alt="" aria-hidden="true" decoding="async" fetchpriority="low" />
+              <img class="hero-frame frame-a" src="assets/pet-hero-1.webp" alt="" width="639" height="610" loading="eager" decoding="sync" fetchpriority="high" />
+              <img class="hero-frame frame-b" src="assets/pet-hero-2.webp" alt="" width="639" height="610" aria-hidden="true" decoding="async" fetchpriority="low" />
+              <img class="hero-frame frame-c" src="assets/pet-hero-3.webp" alt="" width="639" height="610" aria-hidden="true" decoding="async" fetchpriority="low" />
               <span class="pet-bubble" data-i18n="hero.bubble">嗨～</span>
             </div>
             <span class="live-hint" data-i18n="hero.clickHint">点一下角色，它会挥手</span>
@@ -954,7 +1115,21 @@
             </div>
             <div class="demo-stage game-stage" id="gameStage">
               <canvas class="game-blocks" id="gameBlocks" aria-hidden="true"></canvas>
+              <div class="game-desktop" aria-hidden="true">
+                <span class="game-desktop-note">DESKTOP</span>
+                <span class="game-desktop-taskbar"></span>
+              </div>
               <div class="game-screen"></div>
+              <button class="game-launch" id="gameLaunch" type="button" aria-label="启动游戏并进入游戏模式" title="启动游戏并进入游戏模式">
+                <span class="game-launch-cover" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" focusable="false">
+                    <path d="M7.2 8.2h9.6a4.7 4.7 0 0 1 4.5 6.1l-.9 2.6a2.5 2.5 0 0 1-4.2.9l-1.6-1.9H9.4l-1.6 1.9a2.5 2.5 0 0 1-4.2-.9l-.9-2.6a4.7 4.7 0 0 1 4.5-6.1Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                    <path d="M8.2 11.2v3M6.7 12.7h3M15.6 11.7h.01M17.5 13.4h.01" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                  </svg>
+                </span>
+                <span class="game-launch-name" data-i18n="demos.d3.gameName">游戏</span>
+                <span class="game-launch-hint" data-i18n="demos.d3.launchHint">点击启动</span>
+              </button>
               <span class="game-badge" id="gameBadge"><i></i><span data-i18n="demos.d3.badge">GAME MODE</span></span>
               <span class="pass-tag" data-i18n="demos.d3.passthrough">穿透中</span>
               <div class="game-comps" id="gameComps">
@@ -1215,7 +1390,24 @@
             </div>
           </div>
           <div class="status-actions">
-            <a class="btn primary" href="https://github.com/DanielToyama/WuwaTappoNative/releases/latest" target="_blank" rel="noreferrer" data-i18n="status.download">下载最新版</a>
+            <div class="download-menu">
+              <a class="btn primary download-main" href="https://github.com/DanielToyama/WuwaTappoNative/releases/latest" target="_blank" rel="noreferrer" data-i18n="status.download">下载最新版</a>
+              <div class="download-pop">
+                <div class="download-panel">
+                  <a class="download-option" href="https://github.com/DanielToyama/WuwaTappoNative/releases/latest" target="_blank" rel="noreferrer">
+                    <span class="dl-kicker">GITHUB</span>
+                    <span class="dl-text">从 GitHub 下载</span>
+                    <span class="dl-arrow" aria-hidden="true">↗</span>
+                  </a>
+                  <a class="download-option lanzou" href="https://danieltoyama.lanzoum.com/b00ctjr2ta" target="_blank" rel="noreferrer">
+                    <span class="dl-kicker">LANZOU</span>
+                    <span class="dl-text">从蓝奏云下载</span>
+                    <span class="dl-pass">密码 cf3c</span>
+                  </a>
+                  <div class="download-hint">点击蓝奏云会自动复制密码</div>
+                </div>
+              </div>
+            </div>
             <a class="btn" href="https://github.com/DanielToyama/WuwaTappoNative" target="_blank" rel="noreferrer" data-i18n="status.repo">GitHub 仓库</a>
             <button class="btn" id="refreshBtn" type="button" data-i18n="status.refresh">刷新状态</button>
             <span class="muted" id="fetchHint"></span>
@@ -1267,7 +1459,7 @@
     </footer>
   </div>
 
-  <script src="i18n.js"></script>
+  <script src="i18n.js?v=20261209"></script>
   <script>
     (() => {
       const JSON_URL = './compatibility.json';
@@ -1768,6 +1960,7 @@
           img.alt = '';
           img.loading = 'lazy';
           img.decoding = 'async';
+          img.draggable = false;
           btn.appendChild(img);
           btn.addEventListener('click', () => {
             compSelected = index;
@@ -1901,6 +2094,7 @@
         img.src = art.img;
         img.loading = 'lazy';
         img.decoding = 'async';
+        img.draggable = false;
         el.querySelector('.stage-name').textContent = compName(artIndex);
         bindCompanionDrag(el);
         compLayer.appendChild(el);
@@ -1927,6 +2121,7 @@
       const gameStage = document.getElementById('gameStage');
       const gameMain = document.getElementById('gameMain');
       const gameBadge = document.getElementById('gameBadge');
+      const gameLaunch = document.getElementById('gameLaunch');
       const gameCanvas = document.getElementById('gameBlocks');
       const gameKeyBubbles = document.getElementById('gameKeyBubbles');
       const gmToggle = document.getElementById('gmToggle');
@@ -2086,6 +2281,13 @@
         gameStage.classList.toggle('keys-on', gameActive && !!gmKeys?.checked);
         gameStage.classList.toggle('passthrough', gameActive && !!gmClickThrough?.checked);
         if (gameBadge) gameBadge.classList.toggle('show', gameActive);
+        if (gameLaunch) {
+          gameLaunch.classList.toggle('active', gameActive);
+          gameLaunch.setAttribute('aria-pressed', String(gameActive));
+          const launchLabel = gameActive ? t('demos.d3.exit', '退出游戏模式') : t('demos.d3.enter', '进入游戏模式');
+          gameLaunch.setAttribute('aria-label', launchLabel);
+          gameLaunch.title = launchLabel;
+        }
         if (gmScaleVal) gmScaleVal.textContent = scale + '%';
         if (gmOpacityVal) gmOpacityVal.textContent = opacity + '%';
         if (gmToggle) {
@@ -2097,8 +2299,8 @@
       };
       [gmHideOthers, gmClickThrough, gmHideBar, gmKeys].forEach(el => el?.addEventListener('change', applyGame));
       [gmScale, gmOpacity].forEach(el => el?.addEventListener('input', applyGame));
-      gmToggle?.addEventListener('click', () => {
-        gameActive = !gameActive;
+      const setGameMode = active => {
+        gameActive = active;
         if (gameActive) {
           try { document.activeElement?.blur?.(); } catch { }
         }
@@ -2108,7 +2310,9 @@
           setTimeout(() => { if (gameActive) spawnKeyBubble('J'); }, 260);
           setTimeout(() => { if (gameActive) spawnKeyBubble('K'); }, 440);
         }
-      });
+      };
+      gmToggle?.addEventListener('click', () => setGameMode(!gameActive));
+      gameLaunch?.addEventListener('click', () => { if (!gameActive) setGameMode(true); });
       document.addEventListener('keydown', event => {
         if (!gameActive || !gmKeys?.checked) return;
         if (event.ctrlKey || event.altKey || event.metaKey) return;
@@ -2216,6 +2420,89 @@
         game: () => ({ active: gameActive, scale: Number(gmScale?.value), opacity: Number(gmOpacity?.value) }),
         wall: () => ({ index: wallIndex, opacity: Number(wallOpacity?.value), blur: Number(wallBlur?.value) }),
       };
+    })();
+  </script>
+
+  <script>
+    /* 中文下载下拉：蓝奏云链接复制密码后照常打开。 */
+    (() => {
+      const password = 'cf3c';
+      let toastTimer = 0;
+      let toastEl = null;
+      const showToast = text => {
+        if (!toastEl) {
+          toastEl = document.createElement('div');
+          toastEl.className = 'docs-toast';
+          document.body.appendChild(toastEl);
+        }
+        toastEl.textContent = text;
+        requestAnimationFrame(() => toastEl.classList.add('show'));
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1800);
+      };
+      const copyPassword = async () => {
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(password);
+            return true;
+          }
+        } catch { }
+        try {
+          const area = document.createElement('textarea');
+          area.value = password;
+          area.setAttribute('readonly', '');
+          area.style.position = 'fixed';
+          area.style.opacity = '0';
+          document.body.appendChild(area);
+          area.select();
+          const ok = document.execCommand('copy');
+          area.remove();
+          return ok;
+        } catch { return false; }
+      };
+      const isZh = () => (document.documentElement.dataset.locale || 'zh') === 'zh';
+      document.querySelectorAll('.download-menu').forEach(menu => {
+        const main = menu.querySelector('.download-main');
+        const lanzou = menu.querySelector('.lanzou');
+        lanzou?.addEventListener('click', () => {
+          copyPassword().then(ok => showToast(ok ? '密码 cf3c 已复制' : '请手动复制密码 cf3c'));
+        });
+        if (main) {
+          main.addEventListener('click', event => {
+            if (!isZh()) return;
+            // 中文下主按钮只负责展开，不直接跳转；必须选择下面的下载源。
+            event.preventDefault();
+            document.querySelectorAll('.download-menu.open').forEach(other => {
+              if (other !== menu) other.classList.remove('open');
+            });
+            menu.classList.add('open');
+          });
+        }
+        menu.addEventListener('mouseenter', () => {
+          document.querySelectorAll('.download-menu.open').forEach(other => {
+            if (other !== menu) other.classList.remove('open');
+          });
+        });
+      });
+      document.addEventListener('click', event => {
+        document.querySelectorAll('.download-menu.open').forEach(menu => {
+          if (!menu.contains(event.target)) menu.classList.remove('open');
+        });
+      });
+      document.addEventListener('docs:locale', () => {
+        document.querySelectorAll('.download-menu.open').forEach(menu => menu.classList.remove('open'));
+      });
+      // 图片在手机长按/桌面拖动时不要被选中或拖出
+      document.querySelectorAll('img').forEach(img => { img.draggable = false; });
+      document.addEventListener('dragstart', event => {
+        if (event.target instanceof HTMLImageElement) event.preventDefault();
+      });
+      document.addEventListener('contextmenu', event => {
+        const target = event.target;
+        if (target instanceof Element && target.closest('.demo-stage, #heroPet, .comp-pick')) {
+          event.preventDefault();
+        }
+      });
     })();
   </script>
 </body>
