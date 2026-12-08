@@ -18,7 +18,8 @@
   <meta property="og:locale:alternate" content="ja_JP" />
   <meta name="twitter:card" content="summary_large_image" />
   <link rel="canonical" href="https://code.danieluu.top/WuwaTappoNative/" />
-  <link rel="icon" type="image/png" href="assets/pet-hero-1.png" />
+  <link rel="preload" as="image" type="image/webp" href="assets/pet-hero-1.webp" fetchpriority="high" />
+  <link rel="icon" type="image/png" href="assets/favicon.png" />
   <link rel="alternate" hreflang="zh-CN" href="https://code.danieluu.top/WuwaTappoNative/?lang=zh" />
   <link rel="alternate" hreflang="en" href="https://code.danieluu.top/WuwaTappoNative/?lang=en" />
   <link rel="alternate" hreflang="ja" href="https://code.danieluu.top/WuwaTappoNative/?lang=ja" />
@@ -819,9 +820,9 @@
           <div class="live-stage" id="heroStage">
             <span class="live-badge"><i></i><span data-i18n="hero.liveBadge">LIVE PREVIEW</span></span>
             <div class="live-pet" id="heroPet" role="img" tabindex="0" aria-label="Wuwatappo Native 桌宠实时预览，直接使用 Native 实机渲染的角色与底栏" data-i18n-aria="hero.artAria">
-              <img class="hero-frame frame-a" src="assets/pet-hero-1.png" alt="" />
-              <img class="hero-frame frame-b" src="assets/pet-hero-2.png" alt="" aria-hidden="true" />
-              <img class="hero-frame frame-c" src="assets/pet-hero-3.png" alt="" aria-hidden="true" />
+              <img class="hero-frame frame-a" src="assets/pet-hero-1.webp" alt="" decoding="async" fetchpriority="high" />
+              <img class="hero-frame frame-b" src="assets/pet-hero-2.webp" alt="" aria-hidden="true" decoding="async" fetchpriority="low" />
+              <img class="hero-frame frame-c" src="assets/pet-hero-3.webp" alt="" aria-hidden="true" decoding="async" fetchpriority="low" />
               <span class="pet-bubble" data-i18n="hero.bubble">嗨～</span>
             </div>
             <span class="live-hint" data-i18n="hero.clickHint">点一下角色，它会挥手</span>
@@ -887,9 +888,9 @@
             </div>
             <div class="demo-stage grid-stage" id="gridStage">
               <span class="grid-caption" data-i18n="demos.d1.caption">虚拟网格 · 从顶端平铺</span>
-              <div class="stage-pet" data-grid-pet="0" tabindex="0"><div class="pet-crop"><img class="frame-a" src="assets/companion-aemeath.webp" alt="" /></div><span class="stage-name" data-i18n="demos.d1.pet1">爱弥斯</span></div>
-              <div class="stage-pet" data-grid-pet="1" tabindex="0"><div class="pet-crop"><img class="frame-a" src="assets/companion-denia.webp" alt="" /></div><span class="stage-name" data-i18n="demos.d1.pet2">达妮娅</span></div>
-              <div class="stage-pet" data-grid-pet="2" tabindex="0"><div class="pet-crop"><img class="frame-a" src="assets/companion-lily.webp" alt="" /></div><span class="stage-name" data-i18n="demos.d1.pet3">莉莉</span></div>
+              <div class="stage-pet" data-grid-pet="0" tabindex="0"><div class="pet-crop"><img class="frame-a" src="assets/companion-aemeath.webp" alt="" loading="lazy" decoding="async" /></div><span class="stage-name" data-i18n="demos.d1.pet1">爱弥斯</span></div>
+              <div class="stage-pet" data-grid-pet="1" tabindex="0"><div class="pet-crop"><img class="frame-a" src="assets/companion-denia.webp" alt="" loading="lazy" decoding="async" /></div><span class="stage-name" data-i18n="demos.d1.pet2">达妮娅</span></div>
+              <div class="stage-pet" data-grid-pet="2" tabindex="0"><div class="pet-crop"><img class="frame-a" src="assets/companion-lily.webp" alt="" loading="lazy" decoding="async" /></div><span class="stage-name" data-i18n="demos.d1.pet3">莉莉</span></div>
             </div>
             <div class="demo-controls">
               <div class="dc-row">
@@ -926,7 +927,7 @@
               <span class="demo-live"><i></i>LIVE</span>
             </div>
             <div class="demo-stage pets-stage" id="petsStage">
-              <div class="stage-pet main-pet" id="mainPet"><div class="pet-crop"><img class="frame-a" src="assets/pet-hero-1.png" alt="" /></div><span class="stage-name">114514</span></div>
+              <div class="stage-pet main-pet" id="mainPet"><div class="pet-crop"><img class="frame-a" src="assets/pet-hero-1.webp" alt="" loading="lazy" decoding="async" /></div><span class="stage-name">114514</span></div>
               <div class="comp-layer" id="compLayer"></div>
               <span class="empty-hint" id="compEmpty" data-i18n="demos.d2.empty">还没有伙伴，点“添加伙伴”试试</span>
             </div>
@@ -957,10 +958,10 @@
               <span class="game-badge" id="gameBadge"><i></i><span data-i18n="demos.d3.badge">GAME MODE</span></span>
               <span class="pass-tag" data-i18n="demos.d3.passthrough">穿透中</span>
               <div class="game-comps" id="gameComps">
-                <div class="game-comp c1"><div class="pet-crop"><img class="frame-a" src="assets/companion-mornye.webp" alt="" /></div><span class="stage-name" data-i18n="demos.d3.friendA">莫宁</span></div>
-                <div class="game-comp c2"><div class="pet-crop"><img class="frame-a" src="assets/companion-suoming.webp" alt="" /></div><span class="stage-name" data-i18n="demos.d3.friendB">锁暝</span></div>
+                <div class="game-comp c1"><div class="pet-crop"><img class="frame-a" src="assets/companion-mornye.webp" alt="" loading="lazy" decoding="async" /></div><span class="stage-name" data-i18n="demos.d3.friendA">莫宁</span></div>
+                <div class="game-comp c2"><div class="pet-crop"><img class="frame-a" src="assets/companion-suoming.webp" alt="" loading="lazy" decoding="async" /></div><span class="stage-name" data-i18n="demos.d3.friendB">锁暝</span></div>
               </div>
-              <div class="stage-pet game-main" id="gameMain"><div class="pet-crop"><img class="frame-a" src="assets/pet-hero-1.png" alt="" /></div></div>
+              <div class="stage-pet game-main" id="gameMain"><div class="pet-crop"><img class="frame-a" src="assets/pet-hero-1.webp" alt="" loading="lazy" decoding="async" /></div></div>
               <div class="game-bar" id="gameBar"><span>114514</span><span aria-hidden="true"><i></i></span></div>
               <div class="key-bubbles" id="gameKeyBubbles" aria-hidden="true"></div>
               <span class="key-hint" data-i18n="demos.d3.keyHint">按任意键，气泡会跟着出现</span>
@@ -1012,7 +1013,7 @@
                   <div class="pm-main">
                     <div class="pm-heading" data-i18n="demos.d4.previewTitle">桌宠</div>
                     <div class="pm-card">
-                      <div class="pm-pet"><div class="pet-crop"><img class="frame-a" src="assets/pet-hero-1.png" alt="" /></div></div>
+                      <div class="pm-pet"><div class="pet-crop"><img class="frame-a" src="assets/pet-hero-1.webp" alt="" loading="lazy" decoding="async" /></div></div>
                       <div class="pm-lines" aria-hidden="true"><i></i><i></i><i></i></div>
                     </div>
                     <div class="pm-heading" data-i18n="demos.d4.themeName">主题配色</div>
@@ -1765,6 +1766,8 @@
           const img = document.createElement('img');
           img.src = art.img;
           img.alt = '';
+          img.loading = 'lazy';
+          img.decoding = 'async';
           btn.appendChild(img);
           btn.addEventListener('click', () => {
             compSelected = index;
@@ -1896,6 +1899,8 @@
         el.innerHTML = '<div class="pet-crop"><img class="frame-a" alt="" /></div><span class="stage-name"></span>';
         const img = el.querySelector('img');
         img.src = art.img;
+        img.loading = 'lazy';
+        img.decoding = 'async';
         el.querySelector('.stage-name').textContent = compName(artIndex);
         bindCompanionDrag(el);
         compLayer.appendChild(el);
