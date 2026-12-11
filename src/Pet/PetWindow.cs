@@ -1587,9 +1587,10 @@ public sealed class PetWindow : Form
         int contentLeftOffset = (int)Math.Round(PetComposer.CatX * s);
         int contentRightOffset = (int)Math.Round(Math.Max(PetComposer.ToolbarX + PetComposer.ToolbarW, PetComposer.ChestRightRect.Right) * s);
         // 底栏隐藏时以角色图片的实际 alpha 下沿（身体底座）为准；头饰和宝箱不参与贴底。
+        // 底栏显示时以计数条底边为准，不把下方透明阴影边距算进贴底距离。
         int contentBottomOffset = _cfg.HideMainBar
             ? (int)Math.Round((PetComposer.CatY + PetComposer.CatSize * BodyVisibleBottomFraction()) * s)
-            : Height;
+            : (int)Math.Round((PetComposer.InfoY + PetComposer.CounterH) * s);
         int left = target.X, top = target.Y;
 
         // 左右按角色/HUD 的可见范围判断，避免窗口透明边距导致看起来没有贴住。
@@ -1683,6 +1684,25 @@ public sealed class PetWindow : Form
     }
 
     protected override bool ShowWithoutActivation => true;
+
+    protected override void WndProc(ref Message m)
+    {
+        // 底栏下方的透明阴影边距不参与命中，避免挡住桌面/游戏点击。
+        if (m.Msg == 0x0084)
+        {
+            long lp = m.LParam.ToInt64();
+            var screen = new Point((short)(lp & 0xFFFF), (short)((lp >> 16) & 0xFFFF));
+            var client = PointToClient(screen);
+            float s = Width / (float)PetComposer.WindowW;
+            int stripBottom = (int)Math.Round((PetComposer.InfoY + PetComposer.CounterH) * s);
+            if (client.Y >= stripBottom)
+            {
+                m.Result = (IntPtr)(-1); // HTTRANSPARENT
+                return;
+            }
+        }
+        base.WndProc(ref m);
+    }
 
     /// <summary>供游戏模式规则/外部控制切换鼠标穿透；会同步保存并刷新菜单与面板。</summary>
     public void SetClickThrough(bool enabled)
@@ -4151,7 +4171,10 @@ public sealed class PetWindow : Form
         int mainVisibleW = (int)Math.Round(PetComposer.CatSize * ms);
         int mainVisibleRight = wa.Right - Math.Max(0, mainContentRight - (mainVisibleOffsetX + mainVisibleW));
         int localX = mainVisibleRight - mainVisibleOffsetX - mainVisibleW;
-        int localY = Math.Max(wa.Top, wa.Bottom - Height);
+        int contentBottom = _cfg.HideMainBar
+            ? (int)Math.Round((PetComposer.CatY + PetComposer.CatSize * BodyVisibleBottomFraction()) * ms)
+            : (int)Math.Round((PetComposer.InfoY + PetComposer.CounterH) * ms);
+        int localY = Math.Max(wa.Top, wa.Bottom - contentBottom);
         Location = new Point(localX, localY);
         _cfg.PetX = localX;
         _cfg.PetY = localY;

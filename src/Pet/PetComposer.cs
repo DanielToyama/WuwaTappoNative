@@ -229,7 +229,9 @@ public sealed class PetImageLoader
 public static class PetComposer
 {
     public const int WindowW = 272;
-    public const int WindowH = 331;
+    /// <summary>舞台高度 331；底部额外 10px 透明边距用于预渲染底栏阴影。</summary>
+    public const int StripShadowMargin = 10;
+    public const int WindowH = 331 + StripShadowMargin;
     public const int CatX = 24, CatY = 120, CatSize = 200;
     public const int InfoY = 299;
     public const int CounterX = 24, CounterW = 136, CounterH = 32;
@@ -338,8 +340,8 @@ public static class PetComposer
         {
             if (info.ShowBar)
             {
-                DrawStrip(g, s, info, bmp.Height);
-                DrawHandsOverStrip(g, s, body, cat, bmp.Height, info.Mirror);
+                DrawStrip(g, s, info);
+                DrawHandsOverStrip(g, s, body, cat, info.Mirror);
             }
         }
         else cache.DrawStrip(g, bmp.Size, s, info, body, cat);
@@ -445,8 +447,8 @@ public static class PetComposer
                     Configure(g);
                     if (info.ShowBar)
                     {
-                        PetComposer.DrawStrip(g, scale, info, size.Height);
-                        DrawHandsOverStrip(g, scale, body, cat, size.Height, info.Mirror);
+                        PetComposer.DrawStrip(g, scale, info);
+                        DrawHandsOverStrip(g, scale, body, cat, info.Mirror);
                     }
                 }
                 _stripKey = key;
@@ -482,14 +484,38 @@ public static class PetComposer
         }
     }
 
-    static Rectangle AlignStripBottom(Rectangle rect, int windowHeight)
+    static Rectangle AlignStripBottom(Rectangle rect, int bottom)
     {
-        int delta = windowHeight - rect.Bottom;
+        int delta = bottom - rect.Bottom;
         if (delta != 0) rect.Height += delta;
         return rect;
     }
 
-    static void DrawStrip(Graphics g, float s, Info info, int windowHeight)
+    static readonly object StripShadowGate = new();
+    static Bitmap _stripShadow;
+    static (int W, int H, int Radius, int Blur, int Color) _stripShadowKey;
+
+    /// <summary>底栏下方的预渲染软阴影；只在尺寸/底栏颜色变化时重建，绘制时直接贴图。</summary>
+    static void DrawStripShadow(Graphics g, float s, Rectangle bar, Color barColor)
+    {
+        int radius = Math.Max(2, (int)Math.Round(16 * s));
+        int blur = Math.Max(2, (int)Math.Round(4 * s));
+        var shadowColor = Color.FromArgb(85, PetWindow.BlendColor(InkStrong, barColor, 0.10f));
+        var key = (bar.Width, bar.Height, radius, blur, shadowColor.ToArgb());
+        lock (StripShadowGate)
+        {
+            if (_stripShadow == null || _stripShadowKey != key)
+            {
+                _stripShadow?.Dispose();
+                _stripShadow = PreRenderedShadow.BuildRounded(bar.Width, bar.Height, radius, blur, shadowColor);
+                _stripShadowKey = key;
+            }
+            int pad = blur * 2;
+            g.DrawImageUnscaled(_stripShadow, bar.X - pad, bar.Y - pad + (int)Math.Round(4 * s));
+        }
+    }
+
+    static void DrawStrip(Graphics g, float s, Info info)
     {
         if (!info.ShowBar) return;
         // 官方底栏是一整块圆角奶油条：计数与右侧按钮共用一个轮廓，不再画成两个分离的小胶囊。
@@ -497,9 +523,10 @@ public static class PetComposer
         var toolbar = new Rectangle((int)Math.Round(ToolbarX * s), (int)Math.Round(InfoY * s),
             (int)Math.Round(ToolbarW * s), (int)Math.Round(CounterH * s));
         var bar = AlignStripBottom(new Rectangle(counter.X, counter.Y, toolbar.Right - counter.X,
-            Math.Max(counter.Height, toolbar.Height)), windowHeight);
+            Math.Max(counter.Height, toolbar.Height)), (int)Math.Round((InfoY + CounterH) * s));
 
         var barColor = info.BarColor.IsEmpty ? Cream : info.BarColor;
+        DrawStripShadow(g, s, bar, barColor);
         using (var path = Rounded(bar, 16 * s))
         using (var brush = new SolidBrush(barColor))
             g.FillPath(brush, path);
@@ -592,14 +619,14 @@ public static class PetComposer
     }
 
     /// <summary>只把角色手部帧重新画在计数条/工具栏范围内，避免整只角色压到 HUD 上。</summary>
-    static void DrawHandsOverStrip(Graphics g, float s, Image body, Rectangle cat, int windowHeight, bool mirror)
+    static void DrawHandsOverStrip(Graphics g, float s, Image body, Rectangle cat, bool mirror)
     {
         if (body == null) return;
         var counter = Scaled(CounterRect, s);
         var toolbar = new Rectangle((int)Math.Round(ToolbarX * s), (int)Math.Round(InfoY * s),
             (int)Math.Round(ToolbarW * s), (int)Math.Round(CounterH * s));
         var bar = AlignStripBottom(new Rectangle(counter.X, counter.Y, toolbar.Right - counter.X,
-            Math.Max(counter.Height, toolbar.Height)), windowHeight);
+            Math.Max(counter.Height, toolbar.Height)), (int)Math.Round((InfoY + CounterH) * s));
         var state = g.Save();
         try
         {

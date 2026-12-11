@@ -158,6 +158,19 @@ internal static class Program
         Assert(barPixel.R == 0x11 && barPixel.G == 0x22 && barPixel.B == 0x33,
             $"Main pet bar pixel is {barPixel}, expected #112233.");
 
+        // 底栏下方必须留出预渲染阴影边距，且底栏本体不能跟着 WindowH 一起变高。
+        Assert(PetComposer.WindowH == PetComposer.InfoY + PetComposer.CounterH + PetComposer.StripShadowMargin,
+            "Pet window height must reserve a transparent margin below the counter bar.");
+        using var full = new Bitmap(PetComposer.WindowW, PetComposer.WindowH, PixelFormat.Format32bppPArgb);
+        PetComposer.ComposeInto(full, frames, 1, 1, info);
+        int stripBottom = PetComposer.InfoY + PetComposer.CounterH;
+        var stripShadow = full.GetPixel(PetComposer.CounterX + PetComposer.CounterW / 2, stripBottom + 2);
+        var belowShadow = full.GetPixel(PetComposer.CounterX + PetComposer.CounterW / 2, PetComposer.WindowH - 1);
+        Assert(stripShadow.A > 20,
+            $"Counter bar must draw a pre-rendered shadow below its bottom edge, got {stripShadow}.");
+        Assert(!(belowShadow.R == 0x11 && belowShadow.G == 0x22 && belowShadow.B == 0x33),
+            "Counter bar fill must stop at InfoY + CounterH instead of extending into the shadow margin.");
+
         // Real RemoteCatWindow path: SetTheme must repaint the nickname pill with the same color.
         using var store = new AssetStore();
         var catalog = new Catalog();
@@ -767,6 +780,17 @@ internal static class Program
         using var warmLetters = RenderKeyboard(window, 145);
         var warmKeyPixel = warmLetters.GetPixel(14, 40);
         Assert(Near(warmKeyPixel, warm.KeyTop), $"Warm letters key pixel is {warmKeyPixel}, expected {warm.KeyTop}.");
+
+        // 底板下方必须有一条预渲染的软阴影，并且同一尺寸/主题下复用缓存。
+        int visualHeight = window.LogicalHeightForCapture;
+        using var warmShadow = RenderKeyboard(window, visualHeight);
+        var shadowPixel = warmShadow.GetPixel(100, visualHeight - 6);
+        Assert(shadowPixel.A > 20,
+            $"Keyboard plate must draw a pre-rendered shadow below its bottom edge, got {shadowPixel}.");
+        var cachedShadow = GetField<Bitmap>(window, "_plateShadow");
+        using var warmShadowAgain = RenderKeyboard(window, visualHeight);
+        Assert(ReferenceEquals(cachedShadow, GetField<Bitmap>(window, "_plateShadow")),
+            "Keyboard plate shadow must be cached instead of rebuilt every frame.");
 
         window.ApplyTheme(coolCfg);
         using var coolLetters = RenderKeyboard(window, 145);

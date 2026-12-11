@@ -28,6 +28,7 @@ public sealed partial class KeyboardWindow : Form
     const int WuwaH = ToolbarH + 116;
     const int RhythmH = ToolbarH + 86;
     const int PadH = ToolbarH + 156;
+    const int PlateShadowMargin = 10;
     const float KeyW = 15, KeyH = 19, Gap = 3;
 
     readonly Dictionary<string, RectangleF> _keys = new();
@@ -44,6 +45,9 @@ public sealed partial class KeyboardWindow : Form
     float _scale = 1f;
     bool _painted;
     readonly LayeredSurface _surface = new();
+    /// <summary>键盘底板的软阴影只在尺寸/主题变化时重建，避免每次按键重画模糊。</summary>
+    Bitmap _plateShadow;
+    (int W, int H, int Radius, int Blur, int Color) _plateShadowKey;
     // 主题调色板只在 ApplyTheme/PreviewTheme 时解析一次；隐藏/未建句柄时也保留状态，显示时直接使用。
     // 所有模式共用同一套：底栏跟随标准时用面板主题，关闭跟随时用独立底栏配色。
     KeyboardTheme _theme;
@@ -72,7 +76,8 @@ public sealed partial class KeyboardWindow : Form
     public event Action CloseRequested;
     /// <summary>键盘/手柄画面变化，绿幕采集窗口据此重绘。</summary>
     public event Action VisualChanged;
-    public int LogicalHeightForCapture => LogicalHeight;
+    /// <summary>采集/布局使用的实际高度：包含底板下方的阴影透明边距。</summary>
+    public int LogicalHeightForCapture => VisualHeight;
     public int CaptureWidth => W;
     /// <summary>手柄有新按键按下：驱动主角挥手与点击数（摇杆不参与）。</summary>
     public event Action PadButtonDown;
@@ -95,7 +100,7 @@ public sealed partial class KeyboardWindow : Form
         AutoScaleMode = AutoScaleMode.None;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
-        Size = new Size(W, LettersH);
+        Size = new Size(W, LettersH + PlateShadowMargin);
         _theme = KeyboardTheme.Resolve(new Settings());
         BuildLayout(Mode.Letters);
         _poll = new System.Windows.Forms.Timer { Interval = 16 };
@@ -113,6 +118,9 @@ public sealed partial class KeyboardWindow : Form
         Mode.Controller => PadH,
         _ => LettersH
     };
+
+    /// <summary>窗口实际高度 = 布局高度 + 底板下方预留给软阴影的透明边距。</summary>
+    int VisualHeight => LogicalHeight + (_mode == Mode.Controller ? 0 : PlateShadowMargin);
 
     void BuildLayout(Mode mode)
     {
@@ -189,9 +197,10 @@ public sealed partial class KeyboardWindow : Form
 
     void ApplyLogicalSize(int logicalHeight)
     {
+        int extra = _mode == Mode.Controller ? 0 : PlateShadowMargin;
         Size = new Size(
             Math.Max(1, (int)Math.Round(W * _scale)),
-            Math.Max(1, (int)Math.Round(logicalHeight * _scale)));
+            Math.Max(1, (int)Math.Round((logicalHeight + extra) * _scale)));
     }
 
     public void SetMode(Mode mode)
@@ -289,9 +298,11 @@ public sealed partial class KeyboardWindow : Form
         float s = (float)scale;
         var screen = Screen.FromPoint(new Point(petBounds.Left + petBounds.Width / 2, petBounds.Top + petBounds.Height / 2)).WorkingArea;
         // 底栏显示时键盘在桌宠窗口下方 4px；隐藏底栏时键盘上移，顶部对齐原底栏位置。
+        // 判断是否塞进屏幕时按底板本体高度算，不把底部透明阴影边距算进去。
+        int plateHeight = Math.Max(1, (int)Math.Round(LogicalHeight * s));
         int keyboardBottom = mainBarHidden
-            ? petBounds.Top + (int)Math.Round(PetComposer.InfoY * s) + Height
-            : petBounds.Bottom + (int)(4 * s) + Height;
+            ? petBounds.Top + (int)Math.Round(PetComposer.InfoY * s) + plateHeight
+            : petBounds.Bottom + (int)(4 * s) + plateHeight;
         int overflow = keyboardBottom - screen.Bottom;
         if (overflow <= 0) return 0;
         int availableAbove = petBounds.Top - screen.Top;
@@ -317,7 +328,7 @@ public sealed partial class KeyboardWindow : Form
         float s = (float)Math.Clamp(scale, 0.25, 3.0);
         _scale = s;
         // 目标尺寸始终由“逻辑尺寸 × 缩放”得出；用 Height × scale 会让窗口每布局一次就放大一圈。
-        var target = new Size(Math.Max(1, (int)Math.Round(W * s)), Math.Max(1, (int)Math.Round(LogicalHeight * s)));
+        var target = new Size(Math.Max(1, (int)Math.Round(W * s)), Math.Max(1, (int)Math.Round(VisualHeight * s)));
         bool resized = Size != target;
         if (resized) Size = target;
         var screen = Screen.FromPoint(new Point(petLocation.X + petSize.Width / 2, petLocation.Y)).WorkingArea;
@@ -326,8 +337,10 @@ public sealed partial class KeyboardWindow : Form
         int y = mainBarHidden
             ? petLocation.Y + (int)Math.Round(PetComposer.InfoY * s)
             : petLocation.Y + petSize.Height + (int)(4 * s);
-        // 始终在角色下方/底栏位置；放不下就贴住屏幕底边（弹回），不再自动放到上方
-        if (y + Height > screen.Bottom) y = screen.Bottom - Height;
+        // 始终在角色下方/底栏位置；放不下就贴住屏幕底边（弹回），不再自动放到上方。
+        // 贴底以底板底边为准，不把下方透明阴影边距算进去。
+        int plateHeight = Math.Max(1, (int)Math.Round(LogicalHeight * s));
+        if (y + plateHeight > screen.Bottom) y = screen.Bottom - plateHeight;
         if (y < screen.Top) y = screen.Top;
         if (x < screen.Left) x = screen.Left;
         if (x + Width > screen.Right) x = screen.Right - Width;
@@ -745,9 +758,7 @@ public sealed partial class KeyboardWindow : Form
     void DrawPlate(Graphics g, float s, int logicalHeight, KeyboardTheme theme)
     {
         var plate = new RectangleF(2 * s, 22 * s, (W - 4) * s, logicalHeight * s - 24 * s);
-        using (var shadow = PetComposer.Rounded(new RectangleF(plate.X, plate.Y + 3 * s, plate.Width, plate.Height), 16 * s))
-        using (var brush = new SolidBrush(theme.PlateShadow))
-            g.FillPath(brush, shadow);
+        DrawPlateShadow(g, plate, theme, s);
         using (var path = PetComposer.Rounded(plate, 16 * s))
         using (var brush = new LinearGradientBrush(plate, theme.PlateTop, theme.PlateBottom, 160f))
             g.FillPath(brush, path);
@@ -763,6 +774,33 @@ public sealed partial class KeyboardWindow : Form
         using (var led = new SolidBrush(theme.Led))
             g.FillEllipse(led, plate.Right - 17 * s, plate.Bottom - 15 * s, 7 * s, 7 * s);
     }
+
+    /// <summary>
+    /// 底板下方的软阴影：先渲染到透明位图并做一次 Alpha 模糊，之后每帧只做 DrawImage。
+    /// 尺寸/主题变化才重建，避免按键高亮时反复创建路径和渐变。
+    /// </summary>
+    void DrawPlateShadow(Graphics g, RectangleF plate, KeyboardTheme theme, float s)
+    {
+        int width = Math.Max(1, (int)Math.Round(plate.Width));
+        int height = Math.Max(1, (int)Math.Round(plate.Height));
+        int radius = Math.Max(2, (int)Math.Round(16 * s));
+        int blur = Math.Max(2, (int)Math.Round(4 * s));
+        var key = (width, height, radius, blur, theme.PlateShadow.ToArgb());
+        if (_plateShadow == null || _plateShadowKey != key)
+        {
+            _plateShadow?.Dispose();
+            _plateShadow = BuildPlateShadow(width, height, radius, blur, theme.PlateShadow);
+            _plateShadowKey = key;
+        }
+
+        int pad = blur * 2;
+        int x = (int)Math.Round(plate.X) - pad;
+        int y = (int)Math.Round(plate.Y) - pad + (int)Math.Round(4 * s);
+        g.DrawImageUnscaled(_plateShadow, x, y);
+    }
+
+    static Bitmap BuildPlateShadow(int width, int height, int radius, int blur, Color color)
+        => PreRenderedShadow.BuildRounded(width, height, radius, blur, color);
 
     void DrawKey(Graphics g, float s, string key, RectangleF logical, bool down, KeyboardTheme theme)
     {
@@ -1115,6 +1153,20 @@ public sealed partial class KeyboardWindow : Form
     protected override void WndProc(ref Message m)
     {
         if (m.Msg == 0x0021) { m.Result = (IntPtr)3; return; }
+        // 底板下方的透明阴影边距不参与命中，避免新增的 10px 挡住游戏点击。
+        if (m.Msg == 0x0084 && _mode != Mode.Controller)
+        {
+            long lp = m.LParam.ToInt64();
+            var screen = new Point((short)(lp & 0xFFFF), (short)((lp >> 16) & 0xFFFF));
+            var client = PointToClient(screen);
+            float s = Width / (float)W;
+            int plateBottom = (int)Math.Round((LogicalHeight - 2) * s);
+            if (client.Y >= plateBottom)
+            {
+                m.Result = (IntPtr)(-1); // HTTRANSPARENT：交给下层窗口
+                return;
+            }
+        }
         base.WndProc(ref m);
     }
 
@@ -1151,6 +1203,7 @@ public sealed partial class KeyboardWindow : Form
         _poll?.Dispose();
         _pulseTimer?.Dispose();
         _padReleaseTimer?.Dispose();
+        _plateShadow?.Dispose();
         _surface.Dispose();
         base.OnClosed(e);
     }
