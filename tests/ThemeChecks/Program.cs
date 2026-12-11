@@ -46,6 +46,7 @@ internal static class Program
             CheckOfficialBaseline();
             CheckCompatibilityGate();
             CheckUpdateVersionOrdering();
+            CheckUpdateFailureHandling();
             CheckUpdateCacheCleanup();
             CheckBundleCacheCleanup();
             CheckReleaseNotesLocalization();
@@ -1762,6 +1763,79 @@ internal static class Program
                !UpdateChecker.IsBetaVersion("0.3.1+abc"),
             "Update channel must distinguish beta and stable display versions.");
         Console.WriteLine("PASS: beta/stable update version ordering and channel detection.");
+    }
+
+    /// <summary>
+    /// 检查更新失败必须和“没有新版本”区分：限流/网络错误要抛出带用户提示的异常，
+    /// 前端因此不会再显示“当前已经是最新版本”。
+    /// </summary>
+    static void CheckUpdateFailureHandling()
+    {
+        string previousLocale = Localization.Current;
+        Localization.SetLocale("zh");
+        try
+        {
+            Assert(UpdateChecker.IsRateLimited((HttpStatusCode)429, "", null),
+                "HTTP 429 must be treated as GitHub rate limiting.");
+            Assert(UpdateChecker.IsRateLimited(HttpStatusCode.Forbidden, "", "0"),
+                "403 with X-RateLimit-Remaining: 0 must be treated as rate limiting.");
+            Assert(UpdateChecker.IsRateLimited(HttpStatusCode.Forbidden, "API rate limit exceeded", null),
+                "403 body mentioning rate limit must be treated as rate limiting.");
+            Assert(!UpdateChecker.IsRateLimited(HttpStatusCode.Forbidden, "blocked", "42"),
+                "A normal 403 must be reported as a network/API failure, not rate limiting.");
+            Assert(!UpdateChecker.IsRateLimited(HttpStatusCode.InternalServerError, "", null),
+                "5xx responses must be reported as network/API failures.");
+
+            var limited = CaptureUpdateFailure(new HttpResponseMessage((HttpStatusCode)429)
+            {
+                Content = new StringContent(""),
+            });
+            Assert(limited != null && limited.Kind == UpdateCheckFailureKind.RateLimited
+                    && limited.Message.Contains("请求过于频繁", StringComparison.Ordinal),
+                $"429 must surface the rate-limit message, got {limited?.Kind}: {limited?.Message}");
+
+            var unavailable = CaptureUpdateFailure(new HttpResponseMessage(HttpStatusCode.BadGateway)
+            {
+                Content = new StringContent("bad gateway"),
+            });
+            Assert(unavailable != null && unavailable.Kind == UpdateCheckFailureKind.Unavailable
+                    && unavailable.Message.Contains("Github访问出现异常", StringComparison.Ordinal),
+                $"5xx must surface the GitHub access message, got {unavailable?.Kind}: {unavailable?.Message}");
+
+            var malformed = CaptureUpdateFailure(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("not-json"),
+            });
+            Assert(malformed?.Kind == UpdateCheckFailureKind.Unavailable,
+                "Invalid GitHub JSON must fail the check instead of reporting an up-to-date client.");
+
+            string updater = ReadRepoSource("src", "Core", "UpdateChecker.cs");
+            Assert(updater.Contains("throw new UpdateCheckException", StringComparison.Ordinal)
+                    && updater.Contains("X-RateLimit-Remaining", StringComparison.Ordinal),
+                "Update errors must throw a typed exception and inspect GitHub rate-limit headers.");
+        }
+        finally
+        {
+            Localization.SetLocale(previousLocale);
+        }
+        Console.WriteLine("PASS: GitHub update failures distinguish rate limiting from network errors.");
+    }
+
+    static UpdateCheckException CaptureUpdateFailure(HttpResponseMessage response)
+    {
+        try
+        {
+            _ = UpdateChecker.ReadReleasesAsync(response).GetAwaiter().GetResult();
+            return null;
+        }
+        catch (UpdateCheckException ex)
+        {
+            return ex;
+        }
+        finally
+        {
+            response.Dispose();
+        }
     }
 
     static void CheckBundleCacheCleanup()

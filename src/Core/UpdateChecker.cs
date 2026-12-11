@@ -4,6 +4,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
@@ -41,6 +42,21 @@ public sealed class ReleaseInfo
     [JsonPropertyName("installer")] public ReleaseAsset Installer { get; set; }
     /// <summary>从新到旧的更新日志；当前版本与最新版之间跨多个版本时用于拼接展示。</summary>
     [JsonPropertyName("entries")] public ReleaseEntry[] Entries { get; set; } = Array.Empty<ReleaseEntry>();
+}
+
+/// <summary>更新检查失败类型：用于区分 GitHub 限流和网络/接口异常。</summary>
+public enum UpdateCheckFailureKind
+{
+    RateLimited,
+    Unavailable,
+}
+
+public sealed class UpdateCheckException : Exception
+{
+    public UpdateCheckFailureKind Kind { get; }
+
+    public UpdateCheckException(UpdateCheckFailureKind kind, string message, Exception inner = null)
+        : base(message, inner) => Kind = kind;
 }
 
 /// <summary>
@@ -121,6 +137,7 @@ public static class UpdateChecker
     static string _cachedLocale = "";
     static DateTimeOffset _cachedUntil;
     static bool _cachedPrerelease;
+    static UpdateCheckFailureKind? _cachedFailureKind;
 
     public static Task<ReleaseInfo> CheckAsync(Version current, bool force = false, string httpProxy = null)
         => CheckAsync(current?.ToString() ?? "0.0.0", force, httpProxy);
@@ -145,12 +162,15 @@ public static class UpdateChecker
             Log.Write("检查更新失败：无法解析当前版本 " + currentVersion);
             _cachedUntil = DateTimeOffset.UtcNow.AddMinutes(10);
             _cachedRaw = null;
+            _cachedFailureKind = null;
             return _cached = null;
         }
         string normalizedLocale = Localization.Normalize(locale);
         bool betaChannel = includePrerelease ?? current.IsBeta;
         if (!force && _cachedPrerelease == betaChannel && DateTimeOffset.UtcNow < _cachedUntil)
         {
+            if (_cachedFailureKind is { } failed)
+                throw new UpdateCheckException(failed, FailureMessage(failed));
             if (_cachedRaw == null) return _cached = null;
             if (!string.Equals(_cachedLocale, normalizedLocale, StringComparison.Ordinal))
             {
@@ -165,13 +185,9 @@ public static class UpdateChecker
             using var http = CreateHttpClient(httpProxy, TimeSpan.FromSeconds(15));
             http.DefaultRequestHeaders.UserAgent.ParseAdd("WuwatappoNative/" + current.Text);
             http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
-            string json = await http.GetStringAsync(ReleasesApi).ConfigureAwait(false);
-            if (JsonNode.Parse(json) is not JsonArray releases)
-            {
-                _cachedUntil = DateTimeOffset.UtcNow.AddMinutes(10);
-                _cachedRaw = null;
-                return _cached = null;
-            }
+            using var response = await http.GetAsync(ReleasesApi).ConfigureAwait(false);
+            var releases = await ReadReleasesAsync(response).ConfigureAwait(false);
+            _cachedFailureKind = null;
 
             // 用户选择的通道决定是否接收 prerelease；不再是“当前是测试版才收测试版”。
             var newer = new List<(ReleaseEntry Entry, UpdateVersion Version)>();
@@ -224,14 +240,77 @@ public static class UpdateChecker
             _cachedUntil = DateTimeOffset.UtcNow.AddMinutes(30);
             return _cached = LocalizeReleaseInfo(rawInfo, normalizedLocale);
         }
-        catch (Exception ex)
+        catch (UpdateCheckException ex)
         {
-            Log.Write("检查更新失败 " + ex.Message);
+            Log.Write($"检查更新失败（{ex.Kind}）：{ex.Message}");
+            _cachedFailureKind = ex.Kind;
             _cachedUntil = DateTimeOffset.UtcNow.AddMinutes(10);
             _cachedRaw = null;
-            return _cached = null;
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Log.Write("检查更新失败 " + ex);
+            _cachedFailureKind = UpdateCheckFailureKind.Unavailable;
+            _cachedUntil = DateTimeOffset.UtcNow.AddMinutes(10);
+            _cachedRaw = null;
+            throw new UpdateCheckException(UpdateCheckFailureKind.Unavailable,
+                FailureMessage(UpdateCheckFailureKind.Unavailable), ex);
         }
     }
+
+    /// <summary>
+    /// 把 GitHub Release API 响应转换为发布列表；限流、HTTP 错误和非法 JSON 都抛出
+    /// UpdateCheckException，绝不能和“没有新版本”一样返回 null。
+    /// </summary>
+    internal static async Task<JsonArray> ReadReleasesAsync(HttpResponseMessage response)
+    {
+        if (response == null)
+            throw new UpdateCheckException(UpdateCheckFailureKind.Unavailable,
+                FailureMessage(UpdateCheckFailureKind.Unavailable));
+
+        string body = response.Content == null
+            ? ""
+            : await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            string remaining = response.Headers.TryGetValues("X-RateLimit-Remaining", out var values)
+                ? values.FirstOrDefault()
+                : null;
+            var kind = IsRateLimited(response.StatusCode, body, remaining)
+                ? UpdateCheckFailureKind.RateLimited
+                : UpdateCheckFailureKind.Unavailable;
+            throw new UpdateCheckException(kind, FailureMessage(kind));
+        }
+
+        JsonArray releases;
+        try
+        {
+            releases = JsonNode.Parse(body) as JsonArray;
+        }
+        catch (JsonException)
+        {
+            releases = null;
+        }
+        if (releases == null)
+            throw new UpdateCheckException(UpdateCheckFailureKind.Unavailable,
+                FailureMessage(UpdateCheckFailureKind.Unavailable));
+        return releases;
+    }
+
+    /// <summary>GitHub 主限流返回 403 + X-RateLimit-Remaining: 0；代理/网关也可能直接返回 429。</summary>
+    internal static bool IsRateLimited(HttpStatusCode status, string body, string remaining)
+    {
+        if ((int)status == 429) return true;
+        if (status != HttpStatusCode.Forbidden) return false;
+        if (string.Equals((remaining ?? "").Trim(), "0", StringComparison.Ordinal)) return true;
+        return (body ?? "").IndexOf("rate limit", StringComparison.OrdinalIgnoreCase) >= 0;
+    }
+
+    internal static string FailureMessage(UpdateCheckFailureKind kind)
+        => kind == UpdateCheckFailureKind.RateLimited
+            ? Localization.T("update.error.rateLimit", "请求过于频繁，请尝试更换网络环境或稍后重试！")
+            : Localization.T("update.error.network", "Github访问出现异常，请尝试更换网络环境或稍后重试！");
 
     /// <summary>按当前界面语言复制一份发布信息；原始的多语言日志仍留在缓存里，切换语言时无需重新联网。</summary>
     static ReleaseInfo LocalizeReleaseInfo(ReleaseInfo source, string locale)

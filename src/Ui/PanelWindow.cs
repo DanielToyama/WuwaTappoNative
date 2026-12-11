@@ -384,11 +384,19 @@ public sealed class PanelWindow : Form
         _updateChecked = true;
         string current = CurrentDisplayVersion();
         bool includePrerelease = EffectiveUpdateChannel() == "beta";
-        var info = await UpdateChecker.CheckAsync(current, false,
-            _app.Cfg.UpdateUseProxy ? _app.Cfg.UpdateHttpProxy : null, includePrerelease, _app.Cfg.Locale);
-        if (info == null) return;
-        _updateInfo = info;
-        Push("update", info);
+        try
+        {
+            var info = await UpdateChecker.CheckAsync(current, false,
+                _app.Cfg.UpdateUseProxy ? _app.Cfg.UpdateHttpProxy : null, includePrerelease, _app.Cfg.Locale);
+            if (info == null) return;
+            _updateInfo = info;
+            Push("update", info);
+        }
+        catch (Exception ex)
+        {
+            // 自动检查失败保持静默，不能把“检查失败”当成“已是最新版本”。
+            Log.Write("自动检查更新失败：" + ex.Message);
+        }
     }
 
     /// <summary>切换界面语言后只重新选取更新日志语言；原始 Release 缓存仍在，不会额外联网。</summary>
@@ -396,11 +404,18 @@ public sealed class PanelWindow : Form
     {
         string current = CurrentDisplayVersion();
         bool includePrerelease = EffectiveUpdateChannel() == "beta";
-        var info = await UpdateChecker.CheckAsync(current, false,
-            _app.Cfg.UpdateUseProxy ? _app.Cfg.UpdateHttpProxy : null, includePrerelease, _app.Cfg.Locale);
-        if (info == null) return;
-        _updateInfo = info;
-        Push("update", info);
+        try
+        {
+            var info = await UpdateChecker.CheckAsync(current, false,
+                _app.Cfg.UpdateUseProxy ? _app.Cfg.UpdateHttpProxy : null, includePrerelease, _app.Cfg.Locale);
+            if (info == null) return;
+            _updateInfo = info;
+            Push("update", info);
+        }
+        catch (Exception ex)
+        {
+            Log.Write("切换语言后检查更新失败：" + ex.Message);
+        }
     }
 
     /// <summary>
@@ -826,6 +841,11 @@ public sealed class PanelWindow : Form
             var data = msg["data"] as JsonObject ?? new JsonObject();
             object result = await DispatchAsync(cmd, data);
             Reply(id, true, result, null);
+        }
+        catch (UpdateCheckException ex)
+        {
+            Log.Write("更新检查失败 " + ex.Message);
+            Reply(id, false, null, ex.Message);
         }
         catch (ApiException ex)
         {
