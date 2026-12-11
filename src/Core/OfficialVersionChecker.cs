@@ -47,8 +47,11 @@ public sealed class OfficialCheckStatus
 /// </summary>
 public static class OfficialVersionChecker
 {
-    /// <summary>发布 Native 时已经实际验证过的官方客户端版本；作为最低兜底基线。</summary>
-    public const string TestedOfficialVersion = "1.0.5";
+    /// <summary>
+    /// 发布 Native 时已经实际验证过的官方客户端版本；作为最低兜底基线。
+    /// compatibility.json 拉取失败时也要能正确判断 1.0.6，不再回退到旧的 1.0.5。
+    /// </summary>
+    public const string TestedOfficialVersion = "1.0.6";
 
     const string CnHost = "https://mc-wuwatappo.kurogames-global.com";
     const string GlobalHost = "https://wutheringwaves-wuwatappo.kurogames-global.com";

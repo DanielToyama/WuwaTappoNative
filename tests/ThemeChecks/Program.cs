@@ -1649,26 +1649,26 @@ internal static class Program
         var current = new OfficialVersionInfo
         {
             Available = true,
-            Version = "1.0.5",
+            Version = "1.0.6",
             ForceManualDownload = false,
         };
         Assert(OfficialVersionChecker.Evaluate(current).State == "verified",
-            "The compiled 1.0.5 baseline must cover the current official version.");
+            "The compiled 1.0.6 baseline must cover the current official version even without compatibility.json.");
         var official = new OfficialVersionInfo
         {
             Available = true,
-            Version = "1.0.6",
+            Version = "1.0.7",
             ForceManualDownload = false,
         };
         Assert(OfficialVersionChecker.Evaluate(official).State == "unverified",
             "A newer official version without a remote baseline must remain unverified.");
-        var verified = OfficialVersionChecker.Evaluate(official, "1.0.6");
+        var verified = OfficialVersionChecker.Evaluate(official, "1.0.7");
         Assert(verified.State == "verified",
             "Remote protocol.testedOfficial must be able to mark the current official version verified.");
-        Assert(verified.TestedVersion == "1.0.6",
+        Assert(verified.TestedVersion == "1.0.7",
             "Remote baseline must be reflected in the effective tested version.");
-        var stale = OfficialVersionChecker.Evaluate(official, "1.0.4");
-        Assert(stale.State == "unverified",
+        var stale = OfficialVersionChecker.Evaluate(current, "1.0.5");
+        Assert(stale.State == "verified" && stale.TestedVersion == "1.0.6",
             "A remote baseline below the compiled floor must not downgrade compatibility.");
         var forced = OfficialVersionChecker.Evaluate(new OfficialVersionInfo
         {
