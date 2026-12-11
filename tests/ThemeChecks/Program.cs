@@ -1138,6 +1138,16 @@ internal static class Program
         var belowMin = AccessoryTransform.FromArray(new[] { 0, 0, 3, 0 });
         Assert(belowMin.ScalePercent == 25, "Scale below 25% must clamp to 25%.");
 
+        // 原版只把角色皮肤顶层偏移应用到配件层：团团团团转系列（-5, 22）必须下移 22px。
+        var series1002 = new AssetEntry { Id = 110, Type = "character_skin", OffsetX = -5, OffsetY = 22 };
+        var accessoryEntry = new AssetEntry { Id = 7, Type = "accessory", OffsetX = 1, OffsetY = -3 };
+        var resolved = PetImageLoader.ResolveAccessoryOffset(series1002, true, accessoryEntry);
+        Assert(Math.Abs(resolved.X - (-5)) < 0.001 && Math.Abs(resolved.Y - 22) < 0.001,
+            $"Accessory anchor must use the character skin offset (-5,22), got {resolved}.");
+        var noSkin = PetImageLoader.ResolveAccessoryOffset(series1002, false, accessoryEntry);
+        Assert(Math.Abs(noSkin.X - 1) < 0.001 && Math.Abs(noSkin.Y - (-3)) < 0.001,
+            $"Accessory offset must fall back to the accessory entry when no real character skin frames are available, got {noSkin}.");
+
         using var clear = new Bitmap(200, 200, PixelFormat.Format32bppPArgb);
         using var dot = new Bitmap(200, 200, PixelFormat.Format32bppPArgb);
         using (var dg = Graphics.FromImage(dot))
@@ -1155,6 +1165,34 @@ internal static class Program
         var topPixel = upright.GetPixel(PetComposer.CatX + 100, PetComposer.CatY + 10);
         Assert(topPixel.A > 200 && topPixel.R > 150,
             $"Accessory top-center dot missing before rotation: {topPixel}.");
+
+        // 皮肤偏移 22px 时配件必须整体下移，头和身体仍在原位。
+        frames.AccOffsetX = -5;
+        frames.AccOffsetY = 22;
+        var skinInfo = new PetComposer.Info { AccScalePercent = 100, AccRotationDegrees = 0 };
+        using var shifted = new Bitmap(272, 331, PixelFormat.Format32bppPArgb);
+        PetComposer.ComposeInto(shifted, frames, 1, 1, skinInfo);
+        var shiftedOld = shifted.GetPixel(PetComposer.CatX + 95, PetComposer.CatY + 10);
+        var shiftedNew = shifted.GetPixel(PetComposer.CatX + 95, PetComposer.CatY + 32);
+        Assert(shiftedOld.A < 20,
+            $"Accessory must not stay at the old top position when the skin offset moves it down, got {shiftedOld}.");
+        Assert(shiftedNew.A > 200 && shiftedNew.R > 150,
+            $"Accessory should move down by the skin offset (22px), got {shiftedNew}.");
+
+        // 用户本地微调仍应叠加在皮肤偏移之上：22 - 5 = 17px。
+        skinInfo.AccOffsetY = -5;
+        using var shiftedUser = new Bitmap(272, 331, PixelFormat.Format32bppPArgb);
+        PetComposer.ComposeInto(shiftedUser, frames, 1, 1, skinInfo);
+        var userIn = shiftedUser.GetPixel(PetComposer.CatX + 95, PetComposer.CatY + 19);
+        var userOut = shiftedUser.GetPixel(PetComposer.CatX + 95, PetComposer.CatY + 40);
+        Assert(userIn.A > 200 && userIn.R > 150,
+            $"User offset must still compose on top of the skin offset (22 - 5 = 17px), got {userIn}.");
+        Assert(userOut.A < 20,
+            $"Combined user offset must not leave the accessory at the skin-only position, got {userOut}.");
+        Assert(PetComposer.HitTestCat(frames, 1, 1, 95, 32, -5, 22, 100, 0),
+            "Hit testing must follow the skin-offset accessory position.");
+        frames.AccOffsetX = 0;
+        frames.AccOffsetY = 0;
 
         // 旋转 90° 后同一点应转到右侧；坐标必须随 transform 变化。
         info.AccRotationDegrees = 90;
@@ -1205,8 +1243,11 @@ internal static class Program
             "50% scaled accessory must hit inside the scaled rect.");
 
         string pet = ReadRepoSource("src", "Pet", "PetWindow.cs");
+        string composer = ReadRepoSource("src", "Pet", "PetComposer.cs");
         string config = ReadRepoSource("src", "Core", "Config.cs");
         string web = ReadRepoSource("wwwroot", "app.js");
+        Assert(composer.Contains("ResolveAccessoryOffset(skin, hasSkin, acc)", StringComparison.Ordinal),
+            "Pet image loading must apply the character skin offset to the accessory anchor.");
         Assert(pet.Contains("AccessoryKey(characterId, accessoryId)", StringComparison.Ordinal)
                 && pet.Contains("characterId + \":\" + accessoryId", StringComparison.Ordinal),
             "Accessory transforms must be keyed by character + accessory.");
@@ -1214,6 +1255,9 @@ internal static class Program
             "Legacy accessory offsets must migrate to the current character key.");
         Assert(web.Contains("`${char}:${id}`", StringComparison.Ordinal),
             "Preset previews must read character-scoped accessory offsets.");
+        Assert(web.Contains("charItem.offsetX", StringComparison.Ordinal)
+                && web.Contains("charItem.offsetY", StringComparison.Ordinal),
+            "Preset previews must use the character skin offset for the accessory anchor.");
         Console.WriteLine("PASS: accessory transform legacy compatibility, clamping, rendering, cache key and hit testing.");
     }
 

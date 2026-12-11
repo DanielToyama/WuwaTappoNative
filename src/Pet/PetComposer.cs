@@ -13,6 +13,7 @@ namespace WuwatappoNative.Pet;
 public sealed class PetFrames
 {
     public Image Head1, Head2, Body1, Body2, Body3, Accessory;
+    /// <summary>配件锚点：角色皮肤顶层偏移；没有真实皮肤帧时退回配件自身偏移。</summary>
     public double AccOffsetX, AccOffsetY;
     readonly object _frameGate = new();
 
@@ -119,8 +120,11 @@ public sealed class PetImageLoader
         var acc = accessoryId > 0 ? _catalog.Find("accessory", accessoryId) : null;
         if (acc != null)
         {
-            frames.AccOffsetX = acc.OffsetX;
-            frames.AccOffsetY = acc.OffsetY;
+            // 原版把角色皮肤顶层的 offset 应用到配件层，头和身体保持 200×200 原位：
+            // 团团团团转系列等矮角色靠 offset_y=16/22 把配件下移，缺失就会显得配件悬浮。
+            var offset = ResolveAccessoryOffset(skin, hasSkin, acc);
+            frames.AccOffsetX = offset.X;
+            frames.AccOffsetY = offset.Y;
             frames.Accessory = Fetch(_catalog.CdnUrl(acc.Url), v => frames.Accessory = v, frames);
         }
 
@@ -134,6 +138,17 @@ public sealed class PetImageLoader
 
         if (!frames.Ready) StartFallback(frames);
         return frames;
+    }
+
+    /// <summary>
+    /// 配件锚点：原版只使用角色皮肤顶层的 offset_x/offset_y（头/身体不动），
+    /// 配件自身的目录偏移和 my_offset 都不参与桌宠渲染。
+    /// 没有真实皮肤帧时保留旧行为，用配件目录偏移兜底；用户本地微调仍由绘制端另外叠加。
+    /// </summary>
+    internal static (double X, double Y) ResolveAccessoryOffset(AssetEntry skin, bool hasSkin, AssetEntry accessory)
+    {
+        if (hasSkin && skin != null) return (skin.OffsetX, skin.OffsetY);
+        return (accessory?.OffsetX ?? 0, accessory?.OffsetY ?? 0);
     }
 
     static void LoadDefaultFrames(PetFrames frames)

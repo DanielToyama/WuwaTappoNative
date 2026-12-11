@@ -4534,9 +4534,12 @@
   function presetAccessoryOffset(characterId, accessoryId, includeLocal = true) {
     const char = Number(characterId) || 0;
     const id = Number(accessoryId) || 0;
+    const charItem = (state.catalog.character_skin || []).find(v => Number(v.id) === char);
     const item = (state.catalog.accessory || []).find(v => Number(v.id) === id);
-    let x = Number(item?.offsetX || 0);
-    let y = Number(item?.offsetY || 0);
+    // 原版桌宠/房间只把角色皮肤顶层 offset 应用到配件层（矮角色靠它下移配件）；
+    // 查不到角色皮肤时才退回配件目录偏移，预览必须和桌宠一致。
+    let x = charItem ? Number(charItem.offsetX || 0) : Number(item?.offsetX || 0);
+    let y = charItem ? Number(charItem.offsetY || 0) : Number(item?.offsetY || 0);
     let scalePercent = 100;
     let rotationDegrees = 0;
     // 预设预览按“应用后实际看到的样子”叠加该头饰自己的本地微调。
