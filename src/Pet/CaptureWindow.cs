@@ -320,6 +320,7 @@ public sealed class CaptureWindow : Form
     {
         Detach();
         _surface.Dispose();
+        _pet.ReleaseCaptureFrame();
         if (!ClosingFromOwner) _pet.OnCaptureWindowUserClosed();
         base.OnFormClosed(e);
     }

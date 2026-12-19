@@ -93,7 +93,7 @@ internal static partial class Program
         var frames = new PetFrames { Head1 = head, Head2 = other, Body1 = body, Body2 = other, Body3 = head, Accessory = acc };
         var info = new PetComposer.Info { Clicks = 123456, KeyboardOn = true };
         using var cache = new PetComposer.FrameCache();
-        foreach (var size in new[] { new Size(272, 331), new Size(340, 414), new Size(544, 662), new Size(68, 83) })
+        foreach (var size in new[] { new Size(272, 331), new Size(340, 414), new Size(400, 501), new Size(544, 662), new Size(68, 83) })
         {
             using var expected = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppPArgb);
             using var actual = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppPArgb);
@@ -106,10 +106,18 @@ internal static partial class Program
             }
             Verify("first frame");
             Verify("cache hit");
+            using (var g = Graphics.FromImage(actual)) g.Clear(Color.White);
+            cache.Invalidate();
+            Verify("restore after external loading screen");
             info.Clicks++; Verify("counter invalidation");
+            info.BarColor = Color.DarkSlateBlue; Verify("recolor bar and shadow");
+            info.BarColor = Color.Empty; Verify("restore bar color");
             info.KeyboardOn = !info.KeyboardOn; Verify("keyboard invalidation");
             Verify("body 2 / blink", 2, 2);
             Verify("body 3", 3);
+            Verify("return to rest");
+            info.Mirror = true; Verify("mirrored body", 2);
+            info.Mirror = false; Verify("restore body", 1);
             frames.Head1 = other; Verify("downloaded head replacement");
             frames.Body1 = head; Verify("downloaded body replacement");
             frames.AccOffsetX += 7.5; frames.AccOffsetY -= 3.25; Verify("asset accessory offset");
@@ -118,6 +126,7 @@ internal static partial class Program
             frames.Accessory = acc; Verify("replace accessory");
             info.ShowChestLeft = true; info.ChestLeftTs = 100_000; info.NowMs = 10_000; Verify("countdown layer");
             info.NowMs = 100_000; Verify("claimable chest");
+            info.ShowChestLeft = false; Verify("hide chest");
             info.Loading = true; info.LoadingPhase = 0.25; Verify("loading layer");
             info.Loading = false;
             var wheel = new EmoteWheelLayer();
@@ -134,6 +143,7 @@ internal static partial class Program
             keys.Add(65); FreezeBubbles(keys, 0, 150);
             info.KeyBubbles = keys; Verify("key bubble below strip");
             info.KeyBubbles = null;
+            Verify("clear last animation");
         }
         cache.Dispose();
         using var afterDispose = new Bitmap(272, 331, PixelFormat.Format32bppPArgb);
@@ -414,13 +424,20 @@ internal static partial class Program
             var info = new PetComposer.Info { Bubbles = bubbles, Clicks = 123456, KeyboardOn = true };
             using var image = new Bitmap(272 * scale, 331 * scale, PixelFormat.Format32bppPArgb);
             using var cache = new PetComposer.FrameCache();
-            double Run(bool cached)
+            double Run(bool cached, bool tapping = false)
             {
                 info.Bubbles = cached ? bubbles : null;
                 void Draw(int frame)
                 {
                     SetProgress(bubbles, (frame % 60) / 60.0);
-                    if (cached) PetComposer.ComposeInto(image, frames, 1, 1, info, cache);
+                    if (cached)
+                    {
+                        int body = tapping ? (frame % 4) switch { 1 => 2, 3 => 3, _ => 1 } : 1;
+                        if (body != 1) ++info.Clicks;
+                        // Force a full repaint here instead of returning the unchanged frame.
+                        if (!tapping && count == 0) cache.Invalidate();
+                        PetComposer.ComposeInto(image, frames, body, 1, info, cache);
+                    }
                     else
                     {
                         PetComposer.ComposeInto(image, frames, 1, 1, info);
@@ -437,6 +454,8 @@ internal static partial class Program
             }
             double original = Run(false), updated = Run(true);
             Console.WriteLine($"Compose {image.Width}x{image.Height}, emotes={count}: original-reference={original:F3}ms, cached={updated:F3}ms, reduction={(1 - updated / original) * 100:F1}% (excludes ULW/DWM/game)");
+            if (count == 0)
+                Console.WriteLine($"Compose {image.Width}x{image.Height}, tapping: cached={Run(true, tapping: true):F3}ms (excludes ULW/DWM/game)");
             bubbles.Clear();
         }
     }

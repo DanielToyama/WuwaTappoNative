@@ -306,24 +306,20 @@ public static class PetComposer
 
     static void ComposeInto(Bitmap bmp, PetFrames f, int bodyFrame, int headFrame, Info info, double opacity, FrameCache cache)
     {
-        using var g = Graphics.FromImage(bmp);
-        g.Clear(Color.Transparent);
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-        g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
         float s = bmp.Width / (float)WindowW;
-
         Image head = headFrame == 2 ? f.Head2 ?? f.Head1 : f.Head1;
         Image body = bodyFrame switch { 2 => f.Body2 ?? f.Body1, 3 => f.Body3 ?? f.Body1, _ => f.Body1 };
-        var cat = new Rectangle((int)Math.Round(CatX * s), (int)Math.Round(CatY * s), (int)Math.Round(CatSize * s), (int)Math.Round(CatSize * s));
+        var cat = Scaled(CatRect, s);
+        if (cache != null && !cache.PrepareFrame(bmp, f, info, s, cat, head, body)) return;
+
+        using var g = Graphics.FromImage(bmp);
+        Configure(g);
         if (cache == null)
+        {
             DrawCharacter(g, s, head, body, f.Accessory, f.AccOffsetX + info.AccOffsetX, f.AccOffsetY + info.AccOffsetY,
                 info.AccScalePercent, info.AccRotationDegrees, cat, info.Mirror);
-        else
-            cache.DrawCharacter(g, bmp.Size, s, head, body, f.Accessory,
-                f.AccOffsetX + info.AccOffsetX, f.AccOffsetY + info.AccOffsetY,
-                info.AccScalePercent, info.AccRotationDegrees, cat, info.Mirror);
+        }
+        else cache.PaintCharacter(g, cat);
         if (info.Selected)
             DrawSelection(g, new RectangleF(cat.X, cat.Y, cat.Width, cat.Height), s);
 
@@ -335,17 +331,17 @@ public static class PetComposer
         info.Wheel?.Draw(g, s, CatX, CatY);
 
         // 气泡、宝箱、轮盘仍在底栏后面，不能把整个桌宠合成一张背景缓存。
-        // 底栏隐藏时也必须走缓存路径，让缓存用新的 ShowBar key 清空旧底栏位图。
-        if (cache == null)
+        if (info.ShowBar)
         {
-            if (info.ShowBar)
+            if (cache == null)
             {
                 DrawStrip(g, s, info);
                 DrawHandsOverStrip(g, s, body, cat, info.Mirror);
             }
+            else cache.PaintStrip(g, cat);
         }
-        else cache.DrawStrip(g, bmp.Size, s, info, body, cat);
         if (info.Loading) DrawLoading(g, s, info.LoadingPhase, CatX + CatSize - 30, CatY + 30);
+        cache?.FinishFrame(bmp, info);
         if (opacity < 0.999)
         {
             using var attrs = new ImageAttributes();
@@ -358,6 +354,23 @@ public static class PetComposer
         }
     }
 
+    static void Configure(Graphics g)
+    {
+        g.Clear(Color.Transparent);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+    }
+
+    static void MirrorCharacter(Graphics g, Rectangle cat)
+    {
+        float cx = cat.X + cat.Width / 2f;
+        g.TranslateTransform(cx, 0);
+        g.ScaleTransform(-1, 1);
+        g.TranslateTransform(-cx, 0);
+    }
+
     static void DrawCharacter(Graphics g, float s, Image head, Image body, Image accessory, double offsetX, double offsetY,
         int scalePercent, int rotationDegrees, Rectangle cat, bool mirror)
     {
@@ -368,10 +381,7 @@ public static class PetComposer
             {
                 // 只翻转角色层；调用方在角色层之外绘制底栏、气泡和宝箱。
                 mirrorState = g.Save();
-                float cx = cat.X + cat.Width / 2f;
-                g.TranslateTransform(cx, 0);
-                g.ScaleTransform(-1, 1);
-                g.TranslateTransform(-cx, 0);
+                MirrorCharacter(g, cat);
             }
 
             if (head != null) g.DrawImage(head, cat);
@@ -412,48 +422,153 @@ public static class PetComposer
         }
     }
 
-    /// <summary>每个窗口只保留当前角色层和底栏层；图片到货、动作、偏移、尺寸变化均按实际值失效。</summary>
+    /// <summary>按需缓存两种头部、三种身体帧，另存覆盖底栏的手部区域。</summary>
     internal sealed class FrameCache : IDisposable
     {
-        Bitmap _character, _strip;
-        (Size Size, Image Head, Image Body, Image Accessory, double X, double Y, int ScalePercent, int RotationDegrees, bool Mirror) _characterKey;
-        (Size Size, bool ShowBar, bool ShowLoggedOut, bool ShowClock, string ClockText, Image Body, long Clicks, bool KeyboardOn, Color BarColor, Color BarTextColor, Color BarAccentColor, Color BarAccentMutedColor, Color LoggedOutColor, bool Mirror, string Locale) _stripKey;
+        const int HeadCount = 2, BodyCount = 3;
+        readonly StripShadow _shadow = new();
+        readonly (Image Source, Bitmap Scaled, Bitmap Hands)[] _sprites = new (Image, Bitmap, Bitmap)[HeadCount + BodyCount];
+        Bitmap _head, _body, _hands, _accessory, _strip, _lastFrame;
+        int _stripTop;
+        (PetFrames Frames, Size Size, bool Mirror) _layout;
+        (Image Head, Image Body) _pose;
+        (Image Image, double X, double Y, int Scale, int Rotation) _accessoryKey;
+        (bool ShowBar, bool ShowLoggedOut, bool ShowClock, string ClockText, long Clicks, bool KeyboardOn,
+            Color BarColor, Color BarTextColor, Color BarAccentColor, Color BarAccentMutedColor,
+            Color LoggedOutColor, string Locale) _stripKey;
 
-        internal void DrawCharacter(Graphics target, Size size, float scale, Image head, Image body, Image accessory,
-            double offsetX, double offsetY, int accessoryScalePercent, int accessoryRotationDegrees, Rectangle cat,
-            bool mirror)
+        // 目标位图和状态都未变时直接复用上一帧。外部改写过位图后须先使其失效。
+        internal void Invalidate() => _lastFrame = null;
+
+        internal bool PrepareFrame(Bitmap target, PetFrames f, Info info, float scale, Rectangle cat, Image head, Image body)
         {
-            var key = (size, head, body, accessory, offsetX, offsetY, accessoryScalePercent, accessoryRotationDegrees, mirror);
-            if (_character == null || _characterKey != key)
+            var size = target.Size;
+            var layout = (f, size, info.Mirror);
+            var pose = (head, body);
+            var accessory = (f.Accessory, X: f.AccOffsetX + info.AccOffsetX, Y: f.AccOffsetY + info.AccOffsetY,
+                info.AccScalePercent, info.AccRotationDegrees);
+            bool counter = info.ShowBar && !info.ShowLoggedOut;
+            var strip = (info.ShowBar, info.ShowLoggedOut, info.ShowClock, counter && info.ShowClock ? info.ClockText : null,
+                counter && !info.ShowClock ? info.Clicks : 0L, info.KeyboardOn, info.BarColor, info.BarTextColor,
+                info.BarAccentColor, info.BarAccentMutedColor, info.LoggedOutColor, Localization.Current);
+            bool reset = _layout != layout;
+            if (!reset && _lastFrame == target && _pose == pose && _accessoryKey == accessory && _stripKey == strip && IsStatic(info))
+                return false;
+            Invalidate();
+            if (reset) ClearSprites();
+            if (reset || _pose != pose)
             {
-                Prepare(ref _character, size);
-                using var g = Graphics.FromImage(_character);
-                Configure(g);
-                PetComposer.DrawCharacter(g, scale, head, body, accessory, offsetX, offsetY,
-                    accessoryScalePercent, accessoryRotationDegrees, cat, mirror);
-                _characterKey = key;
+                int headIndex = head == f.Head2 ? 1 : 0;
+                int bodyIndex = body == f.Body3 ? 2 : body == f.Body2 ? 1 : 0;
+                _head = Sprite(headIndex, head, target, cat, info.Mirror).Scaled;
+                (_body, _hands) = Sprite(HeadCount + bodyIndex, body, target, cat, info.Mirror);
+                _pose = pose;
             }
-            target.DrawImageUnscaled(_character, 0, 0);
+            if (reset || _accessoryKey != accessory)
+            {
+                _accessoryKey = accessory;
+                UpdateAccessory(size, scale, cat, info.Mirror);
+            }
+            if (reset || _stripKey != strip)
+            {
+                UpdateStrip(size, scale, info);
+                _stripKey = strip;
+            }
+            _layout = layout;
+            return true;
         }
 
-        internal void DrawStrip(Graphics target, Size size, float scale, Info info, Image body, Rectangle cat)
+        void UpdateAccessory(Size size, float scale, Rectangle cat, bool mirror)
         {
-            var key = (size, info.ShowBar, info.ShowLoggedOut, info.ShowClock, info.ClockText ?? "", body, info.Clicks, info.KeyboardOn, info.BarColor, info.BarTextColor, info.BarAccentColor, info.BarAccentMutedColor, info.LoggedOutColor, info.Mirror, Localization.Current);
-            if (_strip == null || _stripKey != key)
+            var (image, x, y, percent, rotation) = _accessoryKey;
+            if (image == null)
             {
-                Prepare(ref _strip, size);
-                using (var g = Graphics.FromImage(_strip))
-                {
-                    Configure(g);
-                    if (info.ShowBar)
-                    {
-                        PetComposer.DrawStrip(g, scale, info);
-                        DrawHandsOverStrip(g, scale, body, cat, info.Mirror);
-                    }
-                }
-                _stripKey = key;
+                _accessory?.Dispose();
+                _accessory = null;
+                return;
             }
-            if (info.ShowBar) target.DrawImageUnscaled(_strip, 0, 0);
+            Prepare(ref _accessory, size);
+            using var g = Graphics.FromImage(_accessory);
+            Configure(g);
+            DrawCharacter(g, scale, null, null, image, x, y, percent, rotation, cat, mirror);
+        }
+
+        void UpdateStrip(Size size, float scale, Info info)
+        {
+            if (!info.ShowBar)
+            {
+                _shadow.Dispose();
+                _strip?.Dispose();
+                _strip = null;
+                return;
+            }
+            // 仅保存底栏和阴影覆盖的行。
+            _stripTop = Math.Max(0, (int)Math.Round(InfoY * scale) - 2 * StripBlur(scale));
+            Prepare(ref _strip, new Size(size.Width, Math.Max(1, size.Height - _stripTop)));
+            using var g = Graphics.FromImage(_strip);
+            Configure(g);
+            g.TranslateTransform(0, -_stripTop);
+            DrawStrip(g, scale, info, _shadow);
+        }
+
+        static bool IsStatic(Info info) =>
+            !info.Loading && !info.Selected && !info.ShowChestLeft && !info.ShowChestRight
+            && info.Bubbles?.Active != true && info.KeyBubbles?.Active != true && info.Wheel?.Open != true;
+
+        internal void PaintCharacter(Graphics g, Rectangle cat)
+        {
+            if (_head != null) g.DrawImageUnscaled(_head, cat.Location);
+            if (_body != null) g.DrawImageUnscaled(_body, cat.Location);
+            if (_accessory != null) g.DrawImageUnscaled(_accessory, 0, 0);
+        }
+
+        internal void PaintStrip(Graphics g, Rectangle cat)
+        {
+            g.DrawImageUnscaled(_strip, 0, _stripTop);
+            if (_hands != null) g.DrawImageUnscaled(_hands, cat.X, cat.Bottom - _hands.Height);
+        }
+
+        internal void FinishFrame(Bitmap target, Info info)
+        {
+            if (IsStatic(info)) _lastFrame = target;
+        }
+
+        // GDI+ 的双三次插值与目标坐标和镜像有关，在原坐标缩放后仅保留角色区域。
+        (Bitmap Scaled, Bitmap Hands) Sprite(int index, Image source, Bitmap target, Rectangle cat, bool mirror)
+        {
+            if (source == null) return default;
+            ref var slot = ref _sprites[index];
+            if (slot.Source == source) return (slot.Scaled, slot.Hands);
+            using (var g = Graphics.FromImage(target))
+            {
+                Configure(g);
+                if (mirror) MirrorCharacter(g, cat);
+                g.DrawImage(source, cat);
+            }
+            slot.Scaled?.Dispose();
+            slot.Scaled = target.Clone(cat, PixelFormat.Format32bppPArgb);
+            if (index >= HeadCount)
+            {
+                float scale = target.Width / (float)WindowW;
+                int top = (int)Math.Round(InfoY * scale);
+                Prepare(ref slot.Hands, new Size(cat.Width, cat.Bottom - top));
+                using var g = Graphics.FromImage(slot.Hands);
+                Configure(g);
+                g.TranslateTransform(-cat.X, -top);
+                DrawHandsOverStrip(g, scale, slot.Scaled, cat, false);
+            }
+            slot.Source = source;
+            return (slot.Scaled, slot.Hands);
+        }
+
+        void ClearSprites()
+        {
+            foreach (var sprite in _sprites)
+            {
+                sprite.Scaled?.Dispose();
+                sprite.Hands?.Dispose();
+            }
+            Array.Clear(_sprites);
         }
 
         static void Prepare(ref Bitmap bitmap, Size size)
@@ -465,21 +580,16 @@ public static class PetComposer
             }
         }
 
-        static void Configure(Graphics g)
-        {
-            g.Clear(Color.Transparent);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-        }
-
         public void Dispose()
         {
-            _character?.Dispose();
+            ClearSprites();
+            _accessory?.Dispose();
+            _shadow.Dispose();
             _strip?.Dispose();
-            _character = _strip = null;
-            _characterKey = default;
+            _head = _body = _hands = _accessory = _strip = _lastFrame = null;
+            _layout = default;
+            _pose = default;
+            _accessoryKey = default;
             _stripKey = default;
         }
     }
@@ -491,31 +601,40 @@ public static class PetComposer
         return rect;
     }
 
-    static readonly object StripShadowGate = new();
-    static Bitmap _stripShadow;
-    static (int W, int H, int Radius, int Blur, int Color) _stripShadowKey;
+    static int StripBlur(float scale) => Math.Max(2, (int)Math.Round(4 * scale));
 
-    /// <summary>底栏下方的预渲染软阴影；只在尺寸/底栏颜色变化时重建，绘制时直接贴图。</summary>
-    static void DrawStripShadow(Graphics g, float s, Rectangle bar, Color barColor)
+    // 桌宠和采集窗口的尺寸通常不同，各自保留阴影，避免时钟跳秒时交替重建。
+    sealed class StripShadow : IDisposable
     {
-        int radius = Math.Max(2, (int)Math.Round(16 * s));
-        int blur = Math.Max(2, (int)Math.Round(4 * s));
-        var shadowColor = Color.FromArgb(85, PetWindow.BlendColor(InkStrong, barColor, 0.10f));
-        var key = (bar.Width, bar.Height, radius, blur, shadowColor.ToArgb());
-        lock (StripShadowGate)
+        Bitmap _bitmap;
+        (int W, int H, int Radius, int Blur, int Color) _key;
+
+        public void Draw(Graphics g, float s, Rectangle bar, Color barColor)
         {
-            if (_stripShadow == null || _stripShadowKey != key)
+            int radius = Math.Max(2, (int)Math.Round(16 * s));
+            int blur = StripBlur(s);
+            var shadowColor = Color.FromArgb(85, PetWindow.BlendColor(InkStrong, barColor, 0.10f));
+            var key = (bar.Width, bar.Height, radius, blur, shadowColor.ToArgb());
+            if (_bitmap == null || _key != key)
             {
-                _stripShadow?.Dispose();
-                _stripShadow = PreRenderedShadow.BuildRounded(bar.Width, bar.Height, radius, blur, shadowColor);
-                _stripShadowKey = key;
+                _bitmap?.Dispose();
+                _bitmap = PreRenderedShadow.BuildRounded(bar.Width, bar.Height, radius, blur, shadowColor);
+                _key = key;
             }
             int pad = blur * 2;
-            g.DrawImageUnscaled(_stripShadow, bar.X - pad, bar.Y - pad + (int)Math.Round(4 * s));
+            g.DrawImageUnscaled(_bitmap, bar.X - pad, bar.Y - pad + (int)Math.Round(4 * s));
+        }
+
+        public void Dispose()
+        {
+            _bitmap?.Dispose();
+            _bitmap = null;
         }
     }
 
-    static void DrawStrip(Graphics g, float s, Info info)
+    static readonly StripShadow SharedShadow = new();
+
+    static void DrawStrip(Graphics g, float s, Info info, StripShadow shadow = null)
     {
         if (!info.ShowBar) return;
         // 官方底栏是一整块圆角奶油条：计数与右侧按钮共用一个轮廓，不再画成两个分离的小胶囊。
@@ -526,7 +645,11 @@ public static class PetComposer
             Math.Max(counter.Height, toolbar.Height)), (int)Math.Round((InfoY + CounterH) * s));
 
         var barColor = info.BarColor.IsEmpty ? Cream : info.BarColor;
-        DrawStripShadow(g, s, bar, barColor);
+        if (shadow == null)
+        {
+            lock (SharedShadow) SharedShadow.Draw(g, s, bar, barColor);
+        }
+        else shadow.Draw(g, s, bar, barColor);
         using (var path = Rounded(bar, 16 * s))
         using (var brush = new SolidBrush(barColor))
             g.FillPath(brush, path);
@@ -632,13 +755,7 @@ public static class PetComposer
         {
             using var clip = Rounded(bar, 16 * s);
             g.SetClip(clip, CombineMode.Intersect);
-            if (mirror)
-            {
-                float cx = cat.X + cat.Width / 2f;
-                g.TranslateTransform(cx, 0);
-                g.ScaleTransform(-1, 1);
-                g.TranslateTransform(-cx, 0);
-            }
+            if (mirror) MirrorCharacter(g, cat);
             g.DrawImage(body, cat);
         }
         finally { g.Restore(state); }
