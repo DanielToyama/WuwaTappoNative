@@ -94,6 +94,8 @@ public sealed class Settings
     public bool BarShowClock { get; set; }
     /// <summary>底栏时间冒号常亮不闪烁。默认关闭（冒号每秒闪烁）。</summary>
     public bool BarClockNoBlink { get; set; }
+    /// <summary>主桌宠的自定义显示模块；底栏最多启用一个。</summary>
+    public WidgetConfig[] Widgets { get; set; }
     /// <summary>隐藏联机角色昵称条与手部压条，角色本体和表情气泡仍显示。</summary>
     public bool HideRemoteBars { get; set; }
     /// <summary>拖动桌宠到屏幕/任务栏边缘时自动贴边；关闭后完全按拖动落点保存。</summary>
@@ -367,6 +369,23 @@ public sealed class CompanionPet
     public bool ShowBar { get; set; } = true;
     /// <summary>仅暂时隐藏桌面窗口，保留伙伴配置和位置；可随时重新显示。</summary>
     public bool Hidden { get; set; }
+}
+
+/// <summary>自定义显示模块。位置和尺寸按 100% 缩放计算，由桌宠层校验和绘制。</summary>
+public sealed record WidgetConfig
+{
+    public string Url { get; init; }
+    public string Name { get; init; }
+    public bool Enabled { get; init; }
+    public string Anchor { get; init; }
+    public int X { get; init; }
+    public int Y { get; init; }
+    public int Width { get; init; }
+    public int Height { get; init; }
+    public int Opacity { get; init; } = 100;
+    public int Refresh { get; init; }
+    public string Trigger { get; init; }
+    public Dictionary<string, string> Values { get; init; } = new();
 }
 
 public static class ConfigStore

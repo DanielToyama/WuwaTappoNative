@@ -265,6 +265,8 @@ public static class PetComposer
         public bool Mirror;
         /// <summary>是否绘制计数条/工具栏/手部压条；关闭时角色本体、宝箱、气泡和轮盘仍照常显示。</summary>
         public bool ShowBar = true;
+        internal Overlay[] Overlays;
+        internal Bitmap BarImage;
         /// <summary>登录态异常时计数条统一显示“未登录”，不再显示点击数。</summary>
         public bool ShowLoggedOut;
         /// <summary>底栏用本地时间代替点击数（时间开关或游客模式时启用）。</summary>
@@ -320,6 +322,7 @@ public static class PetComposer
                 info.AccScalePercent, info.AccRotationDegrees, cat, info.Mirror);
         }
         else cache.PaintCharacter(g, cat);
+        DrawOverlays(g, info.Overlays);
         if (info.Selected)
             DrawSelection(g, new RectangleF(cat.X, cat.Y, cat.Width, cat.Height), s);
 
@@ -361,6 +364,36 @@ public static class PetComposer
         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
         g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+    }
+
+    internal readonly record struct Overlay(Bitmap Image, Rectangle Bounds);
+
+    static void DrawOverlays(Graphics g, Overlay[] overlays)
+    {
+        if (overlays == null) return;
+        foreach (var overlay in overlays) DrawWidget(g, overlay.Image, overlay.Bounds);
+    }
+
+    // 拖动缩放滑块时先沿用上一帧，等模块返回新尺寸后恢复逐像素绘制。
+    static void DrawWidget(Graphics g, Bitmap image, Rectangle bounds)
+    {
+        if (image.Size == bounds.Size) g.DrawImageUnscaled(image, bounds.Location);
+        else g.DrawImage(image, bounds, 0, 0, image.Width, image.Height, GraphicsUnit.Pixel);
+    }
+
+    // 先把模块图片铺在底色上，再一次填充整条底栏，圆角与原生底栏同样平滑。
+    static Brush WidgetBrush(Bitmap image, Rectangle counter, Rectangle bar, Color barColor)
+    {
+        using var fill = new Bitmap(bar.Width, bar.Height, PixelFormat.Format32bppPArgb);
+        using (var g = Graphics.FromImage(fill))
+        {
+            g.Clear(barColor);
+            counter.Offset(-bar.X, -bar.Y);
+            DrawWidget(g, image, counter);
+        }
+        var brush = new TextureBrush(fill, WrapMode.Clamp);
+        brush.TranslateTransform(bar.X, bar.Y);
+        return brush;
     }
 
     static void MirrorCharacter(Graphics g, Rectangle cat)
@@ -431,10 +464,10 @@ public static class PetComposer
         Bitmap _head, _body, _hands, _accessory, _strip, _lastFrame;
         int _stripTop;
         (PetFrames Frames, Size Size, bool Mirror) _layout;
-        (Image Head, Image Body) _pose;
+        (Image Head, Image Body, Overlay[] Overlays) _pose;
         (Image Image, double X, double Y, int Scale, int Rotation) _accessoryKey;
-        (bool ShowBar, bool ShowLoggedOut, bool ShowClock, string ClockText, long Clicks, bool KeyboardOn,
-            Color BarColor, Color BarTextColor, Color BarAccentColor, Color BarAccentMutedColor,
+        (bool ShowBar, bool ShowLoggedOut, bool ShowClock, string ClockText, long Clicks, Bitmap BarImage,
+            bool KeyboardOn, Color BarColor, Color BarTextColor, Color BarAccentColor, Color BarAccentMutedColor,
             Color LoggedOutColor, string Locale) _stripKey;
 
         // 目标位图和状态都未变时直接复用上一帧。外部改写过位图后须先使其失效。
@@ -444,12 +477,12 @@ public static class PetComposer
         {
             var size = target.Size;
             var layout = (f, size, info.Mirror);
-            var pose = (head, body);
+            var pose = (head, body, info.Overlays);
             var accessory = (f.Accessory, X: f.AccOffsetX + info.AccOffsetX, Y: f.AccOffsetY + info.AccOffsetY,
                 info.AccScalePercent, info.AccRotationDegrees);
-            bool counter = info.ShowBar && !info.ShowLoggedOut;
+            bool counter = info.ShowBar && !info.ShowLoggedOut && info.BarImage == null;
             var strip = (info.ShowBar, info.ShowLoggedOut, info.ShowClock, counter && info.ShowClock ? info.ClockText : null,
-                counter && !info.ShowClock ? info.Clicks : 0L, info.KeyboardOn, info.BarColor, info.BarTextColor,
+                counter && !info.ShowClock ? info.Clicks : 0L, info.BarImage, info.KeyboardOn, info.BarColor, info.BarTextColor,
                 info.BarAccentColor, info.BarAccentMutedColor, info.LoggedOutColor, Localization.Current);
             bool reset = _layout != layout;
             if (!reset && _lastFrame == target && _pose == pose && _accessoryKey == accessory && _stripKey == strip && IsStatic(info))
@@ -594,12 +627,18 @@ public static class PetComposer
         }
     }
 
-    static Rectangle AlignStripBottom(Rectangle rect, int bottom)
+    internal static Rectangle CounterBounds(float scale)
     {
-        int delta = bottom - rect.Bottom;
-        if (delta != 0) rect.Height += delta;
-        return rect;
+        var counter = Scaled(CounterRect, scale);
+        counter.Height = (int)Math.Round(CounterRect.Bottom * scale) - counter.Top;
+        return counter;
     }
+
+    internal static Rectangle StripBounds(Rectangle counter, float scale) =>
+        Rectangle.FromLTRB(counter.Left, counter.Top,
+            (int)Math.Round(ToolbarX * scale) + (int)Math.Round(ToolbarW * scale), counter.Bottom);
+
+    static float StripRadius(float scale) => CounterH * scale / 2;
 
     static int StripBlur(float scale) => Math.Max(2, (int)Math.Round(4 * scale));
 
@@ -611,7 +650,7 @@ public static class PetComposer
 
         public void Draw(Graphics g, float s, Rectangle bar, Color barColor)
         {
-            int radius = Math.Max(2, (int)Math.Round(16 * s));
+            int radius = Math.Max(2, (int)Math.Round(StripRadius(s)));
             int blur = StripBlur(s);
             var shadowColor = Color.FromArgb(85, PetWindow.BlendColor(InkStrong, barColor, 0.10f));
             var key = (bar.Width, bar.Height, radius, blur, shadowColor.ToArgb());
@@ -638,11 +677,8 @@ public static class PetComposer
     {
         if (!info.ShowBar) return;
         // 官方底栏是一整块圆角奶油条：计数与右侧按钮共用一个轮廓，不再画成两个分离的小胶囊。
-        var counter = Scaled(CounterRect, s);
-        var toolbar = new Rectangle((int)Math.Round(ToolbarX * s), (int)Math.Round(InfoY * s),
-            (int)Math.Round(ToolbarW * s), (int)Math.Round(CounterH * s));
-        var bar = AlignStripBottom(new Rectangle(counter.X, counter.Y, toolbar.Right - counter.X,
-            Math.Max(counter.Height, toolbar.Height)), (int)Math.Round((InfoY + CounterH) * s));
+        var counter = CounterBounds(s);
+        var bar = StripBounds(counter, s);
 
         var barColor = info.BarColor.IsEmpty ? Cream : info.BarColor;
         if (shadow == null)
@@ -650,8 +686,8 @@ public static class PetComposer
             lock (SharedShadow) SharedShadow.Draw(g, s, bar, barColor);
         }
         else shadow.Draw(g, s, bar, barColor);
-        using (var path = Rounded(bar, 16 * s))
-        using (var brush = new SolidBrush(barColor))
+        using (var path = Rounded(bar, StripRadius(s)))
+        using (var brush = info.BarImage == null ? new SolidBrush(barColor) : WidgetBrush(info.BarImage, counter, bar, barColor))
             g.FillPath(brush, path);
 
         using (var font = new Font("Microsoft YaHei UI", 18f * s, FontStyle.Bold, GraphicsUnit.Pixel))
@@ -666,7 +702,7 @@ public static class PetComposer
             string text = info.ShowLoggedOut
                 ? Localization.T("pet.notLoggedIn", "未登录")
                 : info.ShowClock ? (info.ClockText ?? "") : FormatClicks(info.Clicks);
-            DrawClickCount(g, text, font, brush.Color, textRect, fmt);
+            if (info.BarImage == null) DrawClickCount(g, text, font, brush.Color, textRect, fmt);
         }
 
         // 键盘图标：描边粗细、可见高度和中心线与右侧菜单图标保持一致。
@@ -745,15 +781,12 @@ public static class PetComposer
     static void DrawHandsOverStrip(Graphics g, float s, Image body, Rectangle cat, bool mirror)
     {
         if (body == null) return;
-        var counter = Scaled(CounterRect, s);
-        var toolbar = new Rectangle((int)Math.Round(ToolbarX * s), (int)Math.Round(InfoY * s),
-            (int)Math.Round(ToolbarW * s), (int)Math.Round(CounterH * s));
-        var bar = AlignStripBottom(new Rectangle(counter.X, counter.Y, toolbar.Right - counter.X,
-            Math.Max(counter.Height, toolbar.Height)), (int)Math.Round((InfoY + CounterH) * s));
+        var counter = CounterBounds(s);
+        var bar = StripBounds(counter, s);
         var state = g.Save();
         try
         {
-            using var clip = Rounded(bar, 16 * s);
+            using var clip = Rounded(bar, StripRadius(s));
             g.SetClip(clip, CombineMode.Intersect);
             if (mirror) MirrorCharacter(g, cat);
             g.DrawImage(body, cat);

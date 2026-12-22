@@ -33,6 +33,7 @@ Wuwatappo Native is the Windows-native implementation of WuwaTappo 1.0.2, writte
 - ✅ Supports control panel background image upload, opacity/blur adjustment, and theme preset saving with automatic rotation
 - ✅ Supports independent bottom bar color schemes for the main desktop pet and remote characters; keyboard, rhythm game, Wuthering Waves, and gamepad views all follow consistently
 - ✅ Supports hiding the bottom bars of the main desktop pet and remote characters separately, toggled with single-key or two-key shortcuts
+- ✅ Supports [custom widgets](docs/custom-widgets.md) (guide in Chinese): show the time, weather, or other content on the main pet's bottom bar or over the pet, provided by a local HTTP service you run, written in any language
 - ✅ Supports panel maximization and eight-direction edge resizing, and remembers the panel size and maximized state
 - ✅ Supports F8 multi-screen switching: three strategies — default-position members, main character only, and all members — with proportional mapping across resolutions
 - ✅ Supports Ctrl multi-select of multiplayer pets and custom companions, Ctrl+A select all, group dragging with edge snapping, and clicking empty space to exit the selection

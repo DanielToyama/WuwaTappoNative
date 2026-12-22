@@ -23,6 +23,7 @@ internal static partial class Program
             SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
             Console.WriteLine("Isolated checks: no app startup, login/config access, networking, input hooks, or visible windows.");
             CheckMainCache();
+            CheckWidgets();
             CheckRemoteCache();
             CheckSprites();
             CheckBubbles();
@@ -143,6 +144,12 @@ internal static partial class Program
             keys.Add(65); FreezeBubbles(keys, 0, 150);
             info.KeyBubbles = keys; Verify("key bubble below strip");
             info.KeyBubbles = null;
+            info.BarImage = head; Verify("widget bar");
+            info.BarImage = other; Verify("widget bar refresh");
+            info.BarImage = null; Verify("restore native bar");
+            info.Overlays = [new(other, new Rectangle(43, 20, 102, 24))]; Verify("widget overlay");
+            info.Overlays = [new(other, new Rectangle(43, 60, 102, 24))]; Verify("move widget overlay");
+            info.Overlays = null; Verify("remove widget overlay");
             Verify("clear last animation");
         }
         cache.Dispose();

@@ -7146,6 +7146,197 @@
     openStarPrompt();
   }
 
+  async function showWidgets() {
+    let items;
+    try { items = await tryCall('widgets.list'); } catch { return; }
+    const anchorText = a => a === 'bar' ? tr('widgets.bar', '底栏') : tr('widgets.overlay', '角色叠图');
+    const title = tr('widgets.title', '自定义显示模块');
+    const heading = text => `<div class="serverchan-title-row">
+        <div class="about-title">${text}</div>
+        <a class="serverchan-help" href="https://github.com/DanielToyama/WuwaTappoNative/blob/main/docs/custom-widgets.md"
+          target="_blank" rel="noreferrer" title="${esc(tr('widgets.help', '查看 AI 提示词与接入说明'))}">?</a>
+      </div>`;
+
+    async function save(next) {
+      const previous = items;
+      items = next;
+      try {
+        await tryCall('widgets.save', { items: next });
+        return true;
+      } catch {
+        if (items === next) items = previous;
+        return false;
+      }
+    }
+
+    function list() {
+      modal(`${heading(title)}
+        <div class="setting-sub">${tr('widgets.hint', '用本机服务的图片替换底栏计数或时钟，或叠在角色上；模块不显示在 OBS 采集窗口中')}</div>
+        ${items.map((w, i) => `<div class="widget-row" data-index="${i}">
+          <div><strong>${esc(w.name)}</strong><div class="muted">${anchorText(w.anchor)} · ${esc(w.url)}</div></div>
+          <button class="btn ghost" data-edit>${tr('common.edit', '修改')}</button>
+          <button class="btn danger" data-remove>${tr('common.delete', '删除')}</button>
+          <div class="switch ${w.enabled ? 'on' : ''}"></div>
+        </div>`).join('')}
+        <div class="modal-actions">
+          <button class="btn ghost" data-close>${tr('common.close', '关闭')}</button>
+          <button class="btn" id="widgetAdd">${tr('widgets.add', '添加显示模块')}</button>
+        </div>`, host => {
+        host.querySelector('[data-close]').onclick = closeModal;
+        host.querySelector('#widgetAdd').onclick = () => edit(-1);
+        host.querySelectorAll('.widget-row').forEach(row => {
+          const i = Number(row.dataset.index);
+          row.querySelector('[data-edit]').onclick = () => edit(i);
+          const toggle = row.querySelector('.switch');
+          toggle.onclick = async () => {
+            const enabled = !items[i].enabled;
+            toggle.classList.toggle('on', enabled);
+            if (!await save(items.map((w, j) => j === i ? { ...w, enabled } : w))) toggle.classList.toggle('on', items[i].enabled);
+          };
+          row.querySelector('[data-remove]').onclick = () => {
+            confirmRoomAction(tr('widgets.remove', '删除显示模块？'), items[i].name, tr('common.delete', '删除'), async () => {
+              await save(items.filter((_, j) => j !== i));
+              list();
+            });
+          };
+        });
+      }, 'widget-modal');
+    }
+
+    // restore：从取色器返回时，按离开前的预览结果和填写内容重建编辑窗口。
+    function edit(index, restore) {
+      const old = items[index];
+      modal(`${heading(old ? esc(old.name) : tr('widgets.add', '添加显示模块'))}
+        <div class="sc-field">
+          <div class="setting-title">${tr('widgets.url', '本机模块清单地址')}</div>
+          <div class="sc-input-row">
+            <input class="input" id="widgetUrl" autocomplete="off" spellcheck="false" value="${esc(restore?.url ?? old?.url)}" placeholder="http://127.0.0.1:8765/widget">
+            <button class="btn ghost" id="widgetPreview">${tr('widgets.preview', '预览')}</button>
+          </div>
+        </div>
+        <div id="widgetFields"></div>
+        <div class="modal-actions">
+          <button class="btn ghost" data-cancel>${tr('common.cancel', '取消')}</button>
+          <button class="btn" id="widgetSave" disabled>${tr('common.save', '保存')}</button>
+        </div>`, host => {
+        const url = host.querySelector('#widgetUrl');
+        const fields = host.querySelector('#widgetFields');
+        const preview = host.querySelector('#widgetPreview');
+        const submit = host.querySelector('#widgetSave');
+        let revision = 0;
+        let readDraft = null;
+        host.querySelector('[data-cancel]').onclick = list;
+        url.oninput = () => {
+          revision++;
+          readDraft = null;
+          fields.replaceChildren();
+          submit.disabled = true;
+        };
+        url.onkeydown = e => { if (e.key === 'Enter') preview.click(); };
+        preview.onclick = async () => {
+          const pending = ++revision;
+          const draft = readDraft ? readDraft() : old;
+          preview.disabled = submit.disabled = true;
+          try {
+            const result = await tryCall('widgets.preview', { url: url.value.trim(), draft });
+            if (preview.isConnected && pending === revision) render(result);
+          } catch { }
+          preview.disabled = false;
+          submit.disabled = !readDraft;
+        };
+        submit.onclick = async () => {
+          const next = items.slice();
+          next[old ? index : items.length] = readDraft();
+          submit.disabled = true;
+          if (await save(next)) list();
+          else submit.disabled = false;
+        };
+
+        function render(result) {
+          const { manifest, config: w, bounds, background, png, error } = result;
+          if (error) toast(error, 'err');
+          const { compact, detail } = manifest.views;
+          const control = name => fields.querySelector(`[name="${name}"]`);
+          const options = (pairs, value) => pairs.map(([id, name]) =>
+            `<option value="${esc(id)}" ${id === value ? 'selected' : ''}>${esc(name)}</option>`).join('');
+          const number = (name, label, min, max) =>
+            `<label>${label}<input class="input" name="${name}" type="number" min="${min}" max="${max}" value="${w[name]}"></label>`;
+          const setting = (f, i) => {
+            const value = w.values[f.key];
+            if (f.type === 'select') return `<label>${esc(f.label)}<select class="select" name="field${i}">${options(f.options.map(v => [v, v]), value)}</select></label>`;
+            if (f.type === 'boolean') return `<div>${esc(f.label)}<div class="switch ${value === 'true' ? 'on' : ''}" data-field="${i}"></div></div>`;
+            if (f.type === 'range') return `<label>${esc(f.label)}<span><input type="range" name="field${i}" min="${f.min}" max="${f.max}" value="${esc(value)}"><output>${esc(value)}</output></span></label>`;
+            return `<div>${esc(f.label)}<span>
+                <button type="button" class="color-picker-trigger" data-color-for="widgetField${i}" title="${tr('color.title', '选择颜色')}" style="background:${esc(value)}"></button>
+                <input class="input color-hex-input" id="widgetField${i}" maxlength="7" value="${esc(value)}">
+              </span></div>`;
+          };
+          fields.innerHTML = `<div class="widget-sample">
+              ${png ? `<img src="data:image/png;base64,${png}" alt="" style="background:${background}">` : ''}
+              <div><strong>${esc(manifest.name)}</strong><div class="muted">${esc(manifest.description)}</div></div>
+            </div>
+            <div class="widget-grid">
+              <label>${tr('widgets.position', '位置')}<select class="select" name="anchor">
+                ${options(['bar', 'overlay'].map(a => [a, anchorText(a)]), w.anchor)}</select></label>
+              <label>${tr('widgets.detail', '展开详情')}<select class="select" name="trigger" ${detail ? '' : 'disabled'}>
+                ${options([['off', tr('widgets.off', '关闭')], ['hover', tr('widgets.hover', '悬停')], ['click', tr('widgets.click', '点击')]], detail ? w.trigger : 'off')}</select></label>
+              ${number('refresh', tr('widgets.refresh', '刷新间隔（秒）'), 1, '')}
+              <label>${tr('widgets.opacity', '不透明度')}<span><input type="range" name="opacity" min="10" max="100" value="${w.opacity}"><output>${w.opacity}%</output></span></label>
+            </div>
+            <div class="widget-grid" data-geometry>
+              ${number('x', 'X', 0, bounds.width - 1)}${number('y', 'Y', 0, bounds.height - 1)}
+              ${number('width', tr('widgets.width', '宽度'), 1, bounds.width)}${number('height', tr('widgets.height', '高度'), 1, bounds.height)}
+            </div>
+            ${manifest.settings.length ? `<div class="widget-grid widget-options">${manifest.settings.map(setting).join('')}</div>` : ''}`;
+          const geometry = fields.querySelector('[data-geometry]');
+          const sync = () => {
+            geometry.hidden = control('anchor').value === 'bar';
+            fields.querySelectorAll('input[type=range]').forEach(r =>
+              r.nextElementSibling.value = r.name === 'opacity' ? r.value + '%' : r.value);
+          };
+          fields.oninput = () => { revision++; sync(); };
+          sync();
+          fields.querySelectorAll('.switch').forEach(s => s.onclick = () => { revision++; s.classList.toggle('on'); });
+          fields.querySelectorAll('[data-color-for]').forEach(button => {
+            const input = fields.querySelector('#' + button.dataset.colorFor);
+            input.oninput = () => {
+              const color = normalizeHexColor(input.value, '');
+              if (color) button.style.background = color;
+            };
+            // 取色器会替换当前弹窗，关闭后回到编辑窗口并刷新预览。
+            const back = value => {
+              if (value) input.value = value;
+              const state = { url: url.value, result: { ...result, config: readDraft(), error: null } };
+              queueMicrotask(() => edit(index, state));
+            };
+            button.onclick = () => openColorPicker(input.value, back, null, () => back());
+          });
+          readDraft = () => {
+            const int = (name, min, max) => Math.max(min, Math.min(max, Math.round(Number(control(name).value) || 0)));
+            const width = int('width', 1, bounds.width), height = int('height', 1, bounds.height);
+            return {
+              url: w.url, name: manifest.name, enabled: w.enabled, anchor: control('anchor').value, trigger: control('trigger').value,
+              refresh: int('refresh', 1, Infinity), opacity: Number(control('opacity').value),
+              x: int('x', 0, bounds.width - width), y: int('y', 0, bounds.height - height), width, height,
+              values: Object.fromEntries(manifest.settings.map((f, i) => [f.key,
+                f.type === 'boolean' ? String(fields.querySelector(`[data-field="${i}"]`).classList.contains('on'))
+                  : f.type === 'color' ? normalizeHexColor(fields.querySelector('#widgetField' + i).value, w.values[f.key])
+                    : control('field' + i).value]))
+            };
+          };
+          submit.disabled = false;
+        }
+
+        if (restore) {
+          render(restore.result);
+          preview.click();
+        } else if (old) preview.click();
+        else url.focus();
+      }, 'widget-modal');
+    }
+    list();
+  }
+
   // ServerChan/Webhook 配置。URL 含密钥，只通过独立命令读写，不进入 settings.set。
   function showServerChanModal() {
     const sc = state.boot?.serverchan || {};
@@ -8153,6 +8344,10 @@
             <div class="switch ${s.barClockNoBlink ? 'on' : ''}" data-switch="barClockNoBlink"></div>
           </div>
           <div class="setting-item">
+            <div><div class="setting-title">${tr('widgets.title', '自定义显示模块')}</div><div class="setting-sub">${tr('widgets.sub', '在底栏或角色上显示本机服务提供的图片')}</div></div>
+            <button class="btn ghost" id="widgetManage">${tr('widgets.manage', '管理')}</button>
+          </div>
+          <div class="setting-item">
             <div><div class="setting-title">${tr('settings.window.hideRemoteBars.title', '隐藏远程角色底栏')}</div><div class="setting-sub">${tr('settings.window.hideRemoteBars.sub', '只隐藏联机角色的昵称条和手部压条，角色本体与表情气泡保持显示；隐藏后仍可通过快捷键恢复')}</div></div>
             <div class="switch ${s.hideRemoteBars ? 'on' : ''}" data-switch="hideRemoteBars"></div>
           </div>
@@ -8693,6 +8888,7 @@
           } catch { }
         });
     });
+    document.getElementById('widgetManage')?.addEventListener('click', showWidgets);
     document.getElementById('serverChanConfigBtn')?.addEventListener('click', showServerChanModal);
     document.getElementById('serverChanTestBtn')?.addEventListener('click', async () => {
       const button = document.getElementById('serverChanTestBtn');
@@ -8754,6 +8950,7 @@
     { id: 'barToggle', key: 'hotkey.barToggle', label: '隐藏／显示底栏（主角+远程）', def: '', mode: 'together' },
     { id: 'barToggleMain', key: 'hotkey.barToggleMain', label: '隐藏／显示主角底栏', def: '', mode: 'separate' },
     { id: 'barToggleRemote', key: 'hotkey.barToggleRemote', label: '隐藏／显示远程角色底栏', def: '', mode: 'separate' },
+    { id: 'widgetDetail', key: 'hotkey.widgetDetail', label: '切换显示模块详情', def: '' },
     { id: 'reload', key: 'hotkey.reload', label: '刷新界面', def: 'F5' },
     ...[1, 2, 3, 4, 5, 6].map(i => ({ id: 'emote' + i, key: 'hotkey.emote', label: '发送表情 · 槽位 ' + i, def: 'Ctrl+Alt+' + i, slot: i })),
     { id: 'capture', key: 'hotkey.capture', label: 'OBS 采集窗口', def: '' },

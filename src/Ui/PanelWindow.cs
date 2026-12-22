@@ -929,6 +929,20 @@ public sealed class PanelWindow : Form
         }
         switch (cmd)
         {
+            case "widgets.list":
+                return JsonSerializer.SerializeToNode(cfg.Widgets ?? Array.Empty<WidgetConfig>(), WidgetClient.Json);
+            case "widgets.preview":
+            {
+                var url = ApiClient.ReadString(data["url"]);
+                var draft = data["draft"]?.Deserialize<WidgetConfig>(WidgetClient.Json);
+                var theme = _app.Pet.WidgetColors();
+                return await WidgetClient.Shared.PreviewAsync(url, draft, theme);
+            }
+            case "widgets.save":
+            {
+                _app.Pet.SetWidgets(WidgetClient.Parse(data["items"]));
+                return true;
+            }
             case "win.drag":
                 if (_maximized) return true;
                 ReleaseCapture();

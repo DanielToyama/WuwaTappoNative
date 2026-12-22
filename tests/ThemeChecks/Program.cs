@@ -36,6 +36,7 @@ internal static class Program
             CheckBarVisibilityAndHotkeys();
             CheckLoggedOutStrip();
             CheckBarClockColonSetting();
+            CheckWidgets();
             CheckKeyboardMenuModes();
             CheckKeyboardTheme();
             CheckAccessoryTransform();
@@ -605,6 +606,130 @@ internal static class Program
                 && Regex.Matches(i18n, Regex.Escape("'settings.window.barClockNoBlink.title'")).Count == 2,
             "Bar clock colon steady switch must persist, apply, render and ship translations.");
         Console.WriteLine("PASS: bar clock colon steady setting and default blink stay wired.");
+    }
+
+    static void CheckWidgets()
+    {
+        const string url = "http://127.0.0.1:8765/widget";
+        var cfg = new WidgetConfig
+        {
+            Url = url, Name = "Test", Enabled = true, Anchor = "bar", Width = 136, Height = 32,
+            Refresh = 30, Trigger = "hover", Values = new() { ["color"] = "#445566" }
+        };
+        var saved = JsonSerializer.Deserialize<Settings>(JsonSerializer.Serialize(new Settings { Widgets = new[] { cfg } }));
+        Assert(saved.Widgets.Single().Values["color"] == "#445566", "Widget config must round-trip.");
+        Assert(WidgetClient.Local("file:///C:/tmp/widget") == null && WidgetClient.Local("http://example.org/") == null,
+            "Only HTTP loopback sources are allowed.");
+
+        static byte[] Png(int width, int height)
+        {
+            using var image = new Bitmap(width, height);
+            for (int y = 0; y < height; y++)
+                for (int x = 0; x < width; x++)
+                    image.SetPixel(x, y, Color.FromArgb(x * 7 % 256, y * 11 % 256, (x + y) * 13 % 256));
+            using var stream = new MemoryStream();
+            image.Save(stream, ImageFormat.Png);
+            return stream.ToArray();
+        }
+        string original = """
+            {"version":1,"name":"Test","refresh":30,
+             "views":{"compact":{"anchor":"bar","src":"/bar","width":136,"height":32}},
+             "settings":[{"key":"color","label":"Color","type":"color","default":"#112233"}]}
+            """;
+        string manifestJson = original, query = null;
+        byte[] png = Png(136, 32);
+        bool conditional = false;
+        var handler = new ScriptedHandler(request =>
+        {
+            if (request.RequestUri.AbsolutePath == "/widget") return JsonResponse(manifestJson);
+            if (request.RequestUri.AbsolutePath == "/slow") throw new TaskCanceledException();
+            query = request.RequestUri.Query;
+            conditional = request.Headers.IfNoneMatch.ToString() == "\"v1\"";
+            return conditional ? new HttpResponseMessage(HttpStatusCode.NotModified)
+                : new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(png), Headers = { ETag = new("\"v1\"") } };
+        });
+        using var client = new WidgetClient(handler);
+        WidgetManifest Manifest(string source = url) => client.ManifestAsync(source, default).GetAwaiter().GetResult();
+        JsonNode Preview(WidgetConfig draft, WidgetTheme theme = default) =>
+            JsonSerializer.SerializeToNode(client.PreviewAsync(url, draft, theme).GetAwaiter().GetResult());
+        static void Reject(Action read, string message)
+        {
+            bool rejected = false;
+            try { read(); } catch (Exception ex) when (WidgetClient.IsSourceError(ex)) { rejected = true; }
+            Assert(rejected, message);
+        }
+
+        var manifest = Manifest();
+        var size = new Size(102, 24);
+        var uri = WidgetClient.ImageUri(cfg, manifest, manifest.Views.Compact, size, new WidgetTheme(Color.White, Color.Black, Color.Blue));
+        WidgetImage Fetch(WidgetImage old = null, int opacity = 100) => client.ImageAsync(uri, size, opacity, old, default).GetAwaiter().GetResult();
+        using var image = Fetch();
+        Assert(image.Bitmap.Size == size && query.Contains("setting.color=%23445566") && query.Contains("accent=0000ff"),
+            "Render request must carry the selected settings, size and theme.");
+        Assert(new[] { new Point(101, 12), new Point(50, 23), new Point(0, 0) }.All(p => image.Bitmap.GetPixel(p.X, p.Y).A == 255),
+            "A scaled opaque image must keep opaque edges.");
+        Assert(Fetch(image) == null && conditional, "304 must reuse the frame without invalidation.");
+        image.ETag = null;
+        Assert(Fetch(image) == null && !conditional, "Identical PNGs without an ETag must reuse the frame.");
+        using (var translucent = Fetch(opacity: 50))
+            Assert(translucent.Bitmap.GetPixel(50, 12).A is 127 or 128, "Custom opacity must affect the decoded image.");
+        png = Png(size.Width, size.Height);
+        using (var exact = Fetch())
+        using (var source = new Bitmap(new MemoryStream(png)))
+            Assert(Enumerable.Range(0, size.Height).All(y => Enumerable.Range(0, size.Width)
+                    .All(x => exact.Bitmap.GetPixel(x, y).ToArgb() == source.GetPixel(x, y).ToArgb())),
+                "An image at the requested size must be shown pixel for pixel.");
+
+        var draft = cfg with { Anchor = "overlay", Width = 100, Height = 28 };
+        var preview = Preview(draft, new WidgetTheme(Color.FromArgb(32, 33, 36), Color.White, Color.Blue));
+        Assert(preview["background"].GetValue<string>() == "#202124", "Preview must show the image on the bar color it was drawn for.");
+        Assert(preview["manifest"]["settings"][0]["type"].GetValue<string>() == "color" && query.Contains("width=100&height=28")
+                && query.Contains("setting.color=%23445566") && preview["png"].GetValue<string>().Length > 0,
+            "Preview must render the same selected options as the pet.");
+        var capped = WidgetClient.ImageUri(cfg, manifest, manifest.Views.Compact, new Size(2160, 1080), default);
+        Assert(capped.Query.Contains("width=2048&height=1024"), "High-DPI requests must fit the PNG limit without stretching.");
+        var updated = Preview(draft with { Values = new() { ["color"] = "old" } });
+        Assert(updated["config"]["values"]["color"].GetValue<string>() == "#112233" && query.Contains("setting.color=%23112233"),
+            "Changed settings must use the same default in the editor and the image request.");
+        var moved = Preview(draft with { Url = "http://127.0.0.1:8766/widget", Enabled = false });
+        Assert(moved["config"].Deserialize<WidgetConfig>(WidgetClient.Json) is
+            { Url: url, Name: "Test", Enabled: false, Anchor: "bar", X: 57, Y: 128, Width: 136, Height: 32, Opacity: 100, Refresh: 30, Trigger: "off" },
+            "A new address must start from its manifest and stay disabled.");
+        Assert(Hotkeys.ActiveFromSettings(null, false)["widgetDetail"] == ""
+                && Hotkeys.ActiveFromSettings(new() { ["widgetDetail"] = "Ctrl+Alt+W" }, true)["widgetDetail"] == "Ctrl+Alt+W",
+            "Widget shortcut must be opt-in and independent of bar shortcut mode.");
+
+        foreach (string invalid in new[]
+        {
+            """ "type":"range","max":10,"default":5 """,
+            """ "type":"range","min":1,"max":10,"default":"05" """,
+            """ "type":"boolean","default":"true" """,
+            """ "type":"select","options":["null"],"default":null """
+        })
+        {
+            manifestJson = original.Replace("\"type\":\"color\",\"default\":\"#112233\"", invalid);
+            Reject(() => Manifest(), "Invalid setting declaration: " + invalid);
+        }
+        manifestJson = "\uFEFF" + original.Replace("/bar", "/bar?city=1").Replace(",\"width\":136,\"height\":32", "");
+        var local = cfg with { Url = "http://localhost:8765/widget" };
+        var simple = Manifest(local.Url);
+        Assert(simple.Views.Compact is { Width: 136, Height: 32 }
+                && WidgetClient.ImageUri(local, simple, simple.Views.Compact, size, default).Query.StartsWith("?city=1&width=102&"),
+            "A bar image may omit its size and keep its own query, and the manifest may start with a BOM.");
+        manifestJson = original.Replace("\"anchor\":\"bar\"", "\"anchor\":\"overlay\"");
+        Assert(Manifest().Views.Compact is { X: 57, Y: 128 }, "An overlay without a position must sit above the head, centered on the bar.");
+        manifestJson = original.Replace("/bar", "http://127.0.0.1:9999/bar");
+        Reject(() => Manifest(), "Manifest must not redirect images to another local port.");
+        manifestJson = original;
+        png = Png(2049, 1);
+        Reject(() => Fetch(), "Images wider than 2048 pixels must be rejected.");
+        var failed = Preview(draft);
+        Assert(failed["png"] == null && failed["error"] != null && failed["config"]["values"]["color"].GetValue<string>() == "#445566",
+            "An image failure must keep the settings editable.");
+        manifestJson = original.Replace("/bar", "/slow");
+        Assert(Preview(draft)["error"].GetValue<string>() == Localization.T("widgets.timeout", "显示模块 10 秒内没有响应"),
+            "A timeout must not be reported as an unreachable service.");
+        Console.WriteLine("PASS: local widget protocol, settings, conditional requests and image limits.");
     }
 
     static int CountDifferentPixels(Bitmap left, Bitmap right, Rectangle area)
@@ -3417,8 +3542,8 @@ internal static class Program
             @"protected\s+override\s+void\s+OnMouseDown\(MouseEventArgs\s+e\)[\s\S]*?\n    \}").Value;
         Assert(mouseDown.Contains("ResetDragGesture();", StringComparison.Ordinal),
             "OnMouseDown must clear the previous drag state before dispatching bar/chest/wheel clicks.");
-        Assert(Regex.Matches(mouseDown, @"BeginDragGesture\(\);").Count == 2,
-            "Only the Ctrl character branch and the plain character branch may begin a drag gesture.");
+        Assert(Regex.Matches(mouseDown, @"BeginDragGesture\(\);").Count == 3,
+            "Only the clickable widget branch, the Ctrl character branch and the plain character branch may begin a drag gesture.");
 
         string mouseUp = Regex.Match(pet,
             @"protected\s+override\s+void\s+OnMouseUp\(MouseEventArgs\s+e\)[\s\S]*?\n    \}").Value;

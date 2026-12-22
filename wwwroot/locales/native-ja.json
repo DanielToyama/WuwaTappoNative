@@ -216,5 +216,14 @@
   "webLogin.xRedirectTitle": "X の認証が完了しました",
   "webLogin.xRedirectHint": "このページが白い場合は、このウィンドウを閉じてもう一度 X ログインをクリックしてください。2 回目はそのまま成功します。",
   "webLogin.xRedirectClose": "ウィンドウを閉じる",
+  "widgets.config": "モジュールの設定を確認してください。バーで有効にできるモジュールは 1 つだけです。",
+  "widgets.source": "画像には同じローカルサービスのパスを指定してください。",
+  "widgets.address": "http://127.0.0.1 で始まるローカル URL を入力してください。",
+  "widgets.manifest": "モジュールのマニフェストが無効です。",
+  "widgets.fields": "マニフェスト内の設定項目を確認してください。",
+  "widgets.png": "2048 × 2048 ピクセル、20 MB 以下の PNG 画像を指定してください。",
+  "widgets.http": "モジュールのサービスから HTTP {0} が返されました。",
+  "widgets.unavailable": "モジュールに接続できません。ローカルサービスの起動状況と URL を確認してください。",
+  "widgets.timeout": "モジュールが 10 秒以内に応答しませんでした。",
   "region.switching": "{0}に切り替えています…"
 }

@@ -23,6 +23,7 @@ public static class Hotkeys
         ("barToggle", "隐藏／显示底栏（主角+远程）", ""),
         ("barToggleMain", "隐藏／显示主角底栏", ""),
         ("barToggleRemote", "隐藏／显示远程角色底栏", ""),
+        ("widgetDetail", "切换显示模块详情", ""),
         ("reload", "刷新界面", "F5"),
         ("emote1", "发送表情 · 槽位 1", "Ctrl+Alt+1"),
         ("emote2", "发送表情 · 槽位 2", "Ctrl+Alt+2"),

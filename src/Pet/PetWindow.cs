@@ -59,6 +59,7 @@ public sealed class PetWindow : Form
     Image _alphaBottomImage;
     double _alphaBottomFraction = 1;
     readonly LayeredSurface _surface = new();
+    WidgetLayer _widgets;
     readonly PetComposer.FrameCache _frameCache = new();
     /// <summary>取色器拖动时的临时底栏配色；不写入配置，保存/取消后清除。</summary>
     (Color bar, Color text, Color accent, Color icon, Color iconMuted)? _themePreview;
@@ -76,9 +77,10 @@ public sealed class PetWindow : Form
     string _clockShownText = "";
     int _bodyFrame = 1, _headFrame = 1;
     bool _dragging, _moved;
-    // 本次左键手势是否从角色本体开始。底栏/轮盘/宝箱点击不会置位，
+    // 本次左键手势是否从角色本体或可点击的叠图开始。底栏/轮盘/宝箱点击不会置位，
     // OnMouseUp 据此跳过拖动收尾，避免沿用上一次拖动的 _moved/_dragOrigin。
     bool _dragGesture;
+    Point? _widgetPress;
     bool _handIsLeft;
     const int HandResetMs = 220;
     long _handResetAt;
@@ -195,6 +197,7 @@ public sealed class PetWindow : Form
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
         Text = "Wuwatappo";
+        VisibleChanged += (_, _) => SyncWidgets();
         CreateTimers();
         BuildMenu();
         BuildTray();
@@ -231,7 +234,11 @@ public sealed class PetWindow : Form
         {
             // VK_LBUTTON 只会收到“点在本程序所有窗口之外”的左键按下；
             // 有选中时点桌面/别的程序立即退出多选。
-            if (vk == 0x01) ClearSelectionOnOutsideClick();
+            if (vk == 0x01)
+            {
+                _widgets?.CloseDetail();
+                ClearSelectionOnOutsideClick();
+            }
             if (_auth.CanUseOnline)
             {
                 _room.AddClicks(1);
@@ -264,6 +271,7 @@ public sealed class PetWindow : Form
     {
         if (_guestMode == enabled) return;
         _guestMode = enabled;
+        SyncWidgets();
         SyncClockTimer();
         Compose();
     }
@@ -324,6 +332,7 @@ public sealed class PetWindow : Form
 
     void OnAuthChanged()
     {
+        SyncWidgets();
         if (_lastSkin != _cfg.CharacterAssetId || _lastAcc != _cfg.AccessoryAssetId)
         {
             _lastSkin = _cfg.CharacterAssetId;
@@ -335,6 +344,41 @@ public sealed class PetWindow : Form
         SyncClockTimer();
     }
 
+    internal WidgetTheme WidgetColors()
+    {
+        var colors = ThemeBarColors();
+        return new WidgetTheme(colors.bar, colors.text, colors.icon);
+    }
+
+    internal void SetWidgets(WidgetConfig[] widgets)
+    {
+        _cfg.Widgets = widgets.Length == 0 ? null : widgets;
+        Save();
+        SyncWidgets();
+    }
+
+    internal void SyncWidgets()
+    {
+        var configs = _cfg.Widgets;
+        if (configs == null || Disposing || IsDisposed)
+        {
+            if (_widgets == null) return;
+            _widgets.Dispose();
+            _widgets = null;
+            WidgetChanged();
+            return;
+        }
+        _widgets ??= new WidgetLayer(this, WidgetChanged);
+        bool bar = !_cfg.HideMainBar && (!_auth.ShowLoggedOutOnPet || GuestActive);
+        _widgets.Sync(configs, WidgetColors(), bar, Visible, _cfg.ClickThrough);
+    }
+
+    void WidgetChanged()
+    {
+        SyncClockTimer();
+        if (Visible) RequestCompose();
+    }
+
     void Compose()
     {
         if (!IsHandleCreated) return;
@@ -344,6 +388,9 @@ public sealed class PetWindow : Form
         try
         {
             var info = BuildInfo(_auth.ServerNowMs);
+            // 仅桌面合成自定义内容。OBS 的 DrawCapture 仍使用原生底栏。
+            info.Overlays = _widgets?.Overlays;
+            info.BarImage = _widgets?.Bar;
             // 记录本次真正提交到窗口的时钟文本；1000ms Tick 据此跳过重复重绘。
             _clockShownText = info.ClockText ?? "";
             info.Loading = _frames.Loading;
@@ -496,7 +543,8 @@ public sealed class PetWindow : Form
     void SyncClockTimer()
     {
         if (_clockTimer == null) return;
-        bool shouldRun = (_cfg.BarShowClock || GuestActive) && !_cfg.HideMainBar && Visible;
+        bool shouldRun = (_cfg.BarShowClock || GuestActive) && !_cfg.HideMainBar && Visible
+            && (_widgets?.Bar == null || _cfg.CaptureMode);
         if (shouldRun)
         {
             if (!_clockTimer.Enabled) _clockTimer.Start();
@@ -778,9 +826,22 @@ public sealed class PetWindow : Form
         if (IsPetDragActive) return;
         var p = Cursor.Position;
         bool visible = Visible && !_hiddenByHotkey;
-        SetHovering(visible && ContainsPetPoint(p), visible && ContainsCatPoint(p));
+        bool widget = _widgets?.Hover(visible && !_cfg.ClickThrough ? WidgetPoint(p) : null) == true;
+        SetHovering(visible && !widget && ContainsPetPoint(p), visible && !widget && ContainsCatPoint(p));
         foreach (var cat in AllPetWindows())
             cat.SetHovered(cat.Visible && !_hiddenByHotkey && cat.ContainsCatScreenPoint(p));
+    }
+
+    /// <summary>
+    /// 光标在模块上的窗口坐标。已展开的表情轮盘画在模块上面，点击也先于模块；
+    /// 桌宠被其他窗口挡住时不展开详情。
+    /// </summary>
+    Point? WidgetPoint(Point screen)
+    {
+        if (!Bounds.Contains(screen) || WindowFromPoint(new POINT { X = screen.X, Y = screen.Y }) != Handle) return null;
+        var p = PointToClient(screen);
+        float s = Size.Width / (float)PetComposer.WindowW;
+        return _wheel.Open && _wheel.Hit(new PointF(p.X / s, p.Y / s), PetComposer.CatX, PetComposer.CatY, out _) ? null : p;
     }
 
     /// <summary>按当前合成位图的 alpha 判断光标是否落在实际可见内容上，透明留白不触发悬停。</summary>
@@ -1420,6 +1481,7 @@ public sealed class PetWindow : Form
     /// </summary>
     void ResetDragGesture()
     {
+        _widgetPress = null;
         _dragGesture = false;
         _dragging = false;
         _moved = false;
@@ -1428,7 +1490,7 @@ public sealed class PetWindow : Form
         CancelPendingGroupDrag();
     }
 
-    /// <summary>角色本体按下左键：本次 MouseUp 才允许执行贴边、保存位置和重叠重排。</summary>
+    /// <summary>角色本体或可点击的叠图按下左键：本次 MouseUp 才允许执行贴边、保存位置和重叠重排。</summary>
     void BeginDragGesture()
     {
         _dragGesture = true;
@@ -1454,7 +1516,7 @@ public sealed class PetWindow : Form
         }
         if (e.Button != MouseButtons.Left) return;
 
-        // 任何一次新的左键按下都从干净的拖动状态开始；只有命中角色本体才重新进入拖动手势。
+        // 任何一次新的左键按下都从干净的拖动状态开始；只有命中角色本体或可点击的叠图才重新进入拖动手势。
         ResetDragGesture();
 
         var zone = HitTest(e.Location);
@@ -1476,6 +1538,21 @@ public sealed class PetWindow : Form
             ChestOpenRequested?.Invoke(zone.Chest);
             return;
         }
+        bool ctrl = (Control.ModifierKeys & Keys.Control) != 0;
+        // 底栏模块按下即响应。叠图常盖住角色，Ctrl 仍用于多选，按住仍可拖动，松开时没有移动才算点击模块。
+        string widget = _widgets?.Press(e.Location);
+        if (widget == "overlay" && ctrl && zone.Cat) widget = null;
+        // 与点计数区相同，点模块也算一次点击。
+        if (widget != null && _auth.CanUseOnline) _room.AddClicks(1);
+        if (widget == "bar") return;
+        if (widget == "overlay")
+        {
+            _widgetPress = e.Location;
+            ClearSelection();
+            CancelHoverFadeForDrag();
+            BeginDragGesture();
+            return;
+        }
         if (zone.Keyboard) { CycleKeyboard(); return; }
         if (zone.Menu || zone.Counter)
         {
@@ -1491,7 +1568,6 @@ public sealed class PetWindow : Form
             return;
         }
 
-        bool ctrl = (Control.ModifierKeys & Keys.Control) != 0;
         if (ctrl)
         {
             CancelHoverFadeForDrag();
@@ -1660,7 +1736,7 @@ public sealed class PetWindow : Form
         if (e.Button == MouseButtons.Left)
         {
             Capture = false;
-            // 只有从角色本体开始的手势才允许拖动收尾。底栏/轮盘/宝箱/空白点击的
+            // 只有从角色本体或可点击的叠图开始的手势才允许拖动收尾。底栏/轮盘/宝箱/空白点击的
             // OnMouseDown 已提前返回，这里必须直接结束，不能沿用上一次拖动的 _moved。
             if (!_dragGesture) return;
 
@@ -1712,6 +1788,7 @@ public sealed class PetWindow : Form
             }
             CompleteMultiSelectClick(dragged);
             FlushPendingZOrderRestack();
+            if (!dragged && _widgetPress is { } press) _widgets?.Click(press);
         }
     }
 
@@ -2124,6 +2201,7 @@ public sealed class PetWindow : Form
     /// <summary>把当前底栏隐藏设置同步到所有联机角色/本地伙伴并立即重绘主角。</summary>
     void ApplyBarVisibility()
     {
+        SyncWidgets();
         foreach (var cat in _cats.Values) cat.SetBarVisible(!_cfg.HideRemoteBars);
         foreach (var companion in _cfg.Companions ?? new List<CompanionPet>())
             if (companion != null && _companionCats.TryGetValue(companion.SyntheticId, out var cat))
@@ -2486,7 +2564,7 @@ public sealed class PetWindow : Form
             LogZOrderSnapshot("restack-after", problem.ToString());
     }
 
-    static bool HasTopMostStyle(IntPtr hwnd)
+    internal static bool HasTopMostStyle(IntPtr hwnd)
         => (GetWindowLongPtr(hwnd, -20).ToInt64() & 0x00000008L) != 0;
 
     /// <summary>本进程窗口（键盘 UI、面板、提示层等）不参与假置顶判定。</summary>
@@ -3220,6 +3298,10 @@ public sealed class PetWindow : Form
             }
             SyncClockTimer();
             PetVisibilityChanged?.Invoke(!_hiddenByHotkey);
+        }
+        else if (action == "widgetDetail")
+        {
+            _widgets?.CycleDetail();
         }
         else if (action == "barToggle")
         {
@@ -4427,6 +4509,13 @@ public sealed class PetWindow : Form
         return _cfg.HideMainBar ? cat : Rectangle.Union(cat, hud);
     }
 
+    /// <summary>详情图不能遮挡的范围：主角和跟在下方的键盘。</summary>
+    internal Rectangle OccupiedBounds()
+    {
+        var bounds = LocalVisibleRect();
+        return KeyboardUI is { Visible: true } keyboard ? Rectangle.Union(bounds, keyboard.Bounds) : bounds;
+    }
+
     Point? FindFreeCatPoint(RemoteCatWindow cat, List<Rectangle> obstacles)
     {
         var current = CatVisibleRect(cat);
@@ -5098,6 +5187,7 @@ public sealed class PetWindow : Form
         var oldBounds = Bounds;
         var snapshot = SnapshotOtherPetBounds();
         Size = WindowSize();
+        SyncWidgets();
         Compose();
         UpdateCatScales();
         UpdateCompanionScales();
@@ -5108,6 +5198,8 @@ public sealed class PetWindow : Form
 
     protected override void OnClosed(EventArgs e)
     {
+        _widgets?.Dispose();
+        _widgets = null;
         // 退出程序时如果游戏模式仍生效，先把临时配置恢复并落盘，避免下次启动继承游戏模式值。
         lock (_gameModeSaveGate)
         {

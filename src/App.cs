@@ -1271,6 +1271,7 @@ public sealed class App : ApplicationContext
         if (!Cfg.RhythmMode && mode == KeyboardWindow.Mode.Rhythm) mode = KeyboardWindow.Mode.Wuwa;
         Keyboard.SetMode(mode);
         LayoutKeyboard();
+        Pet.SyncWidgets(); // 展开中的详情图要避开键盘
     }
 
     /// <summary>键盘始终在角色下方；隐藏主角底栏时上移到原底栏位置。下方空间不足时优先把角色往上挪。</summary>

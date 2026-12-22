@@ -216,5 +216,14 @@
   "webLogin.xRedirectTitle": "X authorization complete",
   "webLogin.xRedirectHint": "If this page is blank, close this window and click X sign-in again. The second attempt will succeed directly.",
   "webLogin.xRedirectClose": "Close window",
+  "widgets.config": "Check your widget settings. Only one widget can use the bar.",
+  "widgets.source": "Use an image path on the same local service.",
+  "widgets.address": "Enter a local URL starting with http://127.0.0.1.",
+  "widgets.manifest": "The widget manifest is invalid.",
+  "widgets.fields": "Check the settings declared in the widget manifest.",
+  "widgets.png": "Use a PNG image up to 2048 × 2048 pixels and 20 MB.",
+  "widgets.http": "The widget service returned HTTP {0}.",
+  "widgets.unavailable": "Cannot reach the widget. Check the local service and its URL.",
+  "widgets.timeout": "The widget didn't respond within 10 seconds.",
   "region.switching": "Switching to {0}…"
 }
