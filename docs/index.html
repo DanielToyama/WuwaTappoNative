@@ -52,9 +52,10 @@
         return '';
       };
       try {
+        // 默认固定中文，仅按显式 ?lang= 或用户手动选择（localStorage）切换；
+        // 不读取浏览器语言，避免搜索引擎按爬虫语言把首页收录成英文。
         const params = new URLSearchParams(location.search);
-        const candidates = [params.get('lang'), localStorage.getItem(key),
-          ...(navigator.languages || [navigator.language || ''])];
+        const candidates = [params.get('lang'), localStorage.getItem(key)];
         const locale = candidates.map(normalize).find(Boolean) || 'zh';
         window.__docsLocale = locale;
         document.documentElement.lang = locale === 'zh' ? 'zh-CN' : locale;
@@ -1785,16 +1786,7 @@
         if (v.startsWith('en')) return 'en';
         return '';
       };
-      const detectBrowserLocale = () => {
-        const list = navigator.languages && navigator.languages.length
-          ? navigator.languages : [navigator.language || ''];
-        for (const item of list) {
-          const found = normalize(item);
-          if (found) return found;
-        }
-        return 'zh';
-      };
-      let locale = normalize(window.__docsLocale) || detectBrowserLocale();
+      let locale = normalize(window.__docsLocale) || 'zh';
       let lastData = null;
       let lastFromCache = false;
 
