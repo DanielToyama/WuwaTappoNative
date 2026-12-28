@@ -139,7 +139,8 @@
     compatibility: null,
     announcements: [],
     announcementHistory: [],
-    settingsOpenGroups: new Set(),
+    settingsView: 'home',
+    settingsScroll: {},
     settingsSearch: '',
     loginMode: 'uid',
     showGuestLogin: false,
@@ -1099,13 +1100,10 @@
   function openThemeSettings() {
     if (state.page !== 'settings') navigate('settings');
     const reveal = () => {
-      const group = document.getElementById('settings-group-theme');
-      if (group) {
-        if (group.tagName === 'DETAILS') group.open = true;
-        group.setAttribute('open', '');
-        state.settingsOpenGroups.add('theme');
-        saveSettingsOpenGroups();
-      }
+      state.settingsSearch = '';
+      const search = document.getElementById('settingsSearch');
+      if (search) search.value = '';
+      navigateSettingsPage('theme');
       const section = document.getElementById('themeSection');
       if (!section) return;
       scrollSettingsSectionIntoView(section);
@@ -1118,25 +1116,18 @@
     setTimeout(reveal, 360);
   }
 
-  // 联机页左下「更多桌宠位置策略设置」：跳到「桌宠与窗口」并高亮整组，方便直接调网格对齐点/位置策略。
+  // 联机页左下「更多桌宠位置策略设置」：跳到「桌宠与窗口」并高亮网格吸附设置。
   function openPositionStrategySettings() {
     state.settingsSearch = '';
-    state.settingsOpenGroups.add('window');
-    saveSettingsOpenGroups();
     if (state.page !== 'settings') navigate('settings');
     const reveal = () => {
-      const group = document.getElementById('settings-group-window');
-      if (!group) return;
-      if (group.tagName === 'DETAILS' && !group.open) {
-        group.open = true;
-        state.settingsOpenGroups.add('window');
-        saveSettingsOpenGroups();
-      }
-      scrollSettingsElementIntoView(group, 'smooth', 'top');
-      group.classList.remove('settings-group-flash');
-      void group.offsetWidth;
-      group.classList.add('settings-group-flash');
-      setTimeout(() => group.classList.remove('settings-group-flash'), 2400);
+      const search = document.getElementById('settingsSearch');
+      if (search) search.value = '';
+      navigateSettingsPage('window');
+      const row = document.querySelector('[data-guide="guide-grid"]');
+      if (!row) return;
+      scrollSettingsElementIntoView(row, 'smooth', 'top');
+      flashSettingsRow(row);
     };
     setTimeout(reveal, 80);
     setTimeout(reveal, 360);
@@ -1177,7 +1168,8 @@
 
   function init() {
     const hashParams = HASH_PARAMS;
-    loadSettingsOpenGroups();
+    // 每次打开面板回到设置首页（语言 + 基础辅助置顶）；分类子页只在会话内保持。
+    state.settingsView = 'home';
     const initialPage = hashParams.get('page');
     if (initialPage && PAGES.some(p => p.key === initialPage)) state.page = initialPage;
     document.getElementById('tabs').innerHTML = PAGES.map(p =>
@@ -1845,6 +1837,12 @@
       window.scrollTo(0, 0);
       document.documentElement.scrollTop = 0;
       document.body.scrollTop = 0;
+    }
+    // .shell 是 overflow:hidden 的圆角容器，程序化滚动也能把它带偏；同步归零。
+    const shell = document.querySelector('.shell');
+    if (shell && (shell.scrollTop || shell.scrollLeft)) {
+      shell.scrollTop = 0;
+      shell.scrollLeft = 0;
     }
   }
 
@@ -6534,15 +6532,196 @@
     } catch { }
   }
 
-  const SETTINGS_OPEN_GROUPS_KEY = 'wn_settings_open_groups_v1';
-  function loadSettingsOpenGroups() {
-    try {
-      const arr = JSON.parse(localStorage.getItem(SETTINGS_OPEN_GROUPS_KEY) || '[]');
-      state.settingsOpenGroups = new Set(Array.isArray(arr) ? arr.filter(x => typeof x === 'string') : []);
-    } catch { state.settingsOpenGroups = new Set(); }
+  /* ---------- 设置页两级导航：首页卡片 + 分类子页 ---------- */
+
+  // 分类页配置：id、包含的 section、卡片/页面强调色、页底「你可能在寻找」跳转。
+  const SETTINGS_PAGE_TITLE_ZH = {
+    account: '账号与兑换', input: '输入与录制', window: '桌宠与窗口', obs: 'OBS 采集',
+    theme: '主题与外观', room: '联机与宝箱', auto: '自动化与通知', program: '程序', update: '更新',
+  };
+  const SETTINGS_PAGE_SUB_ZH = {
+    account: '区服、账号、点击与兑换码', input: '桌面键盘与快捷键',
+    window: '大小、屏幕、不透明度、头饰与游戏模式', obs: '采集窗口、背景与兼容模式',
+    theme: '主题色、背景图与主题预设', room: '联机排列、宝箱显示与领取',
+    auto: '自动表情、自动敲击与通知过滤', program: '启动、权限、排行榜、ServerChan 与日志',
+    update: '更新通道、下载源与代理',
+  };
+  // 线条矢量图标（stroke 风格），与标题栏按钮一致；颜色跟随所在页强调色。
+  const SETTINGS_PAGE_ICONS = {
+    account: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.4"/><path d="M5.5 19.5c1.3-3 3.7-4.6 6.5-4.6s5.2 1.6 6.5 4.6"/></svg>',
+    input: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="7" width="19" height="10" rx="2"/><path d="M6.5 11h.01M10.5 11h.01M14.5 11h.01M18.5 11h.01M6.5 14.2h.01M10 14.2h5M18.5 14.2h.01"/></svg>',
+    window: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8.3 10.6 9.1 5 13 9.3"/><path d="M15.7 10.6 14.9 5l-3.9 4.3"/><circle cx="12" cy="14.3" r="5.6"/><path d="M9.9 14.3h.01M14.1 14.3h.01"/></svg>',
+    obs: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="12.5" rx="2"/><path d="M9.5 20.5h5M12 17v3.5"/></svg>',
+    theme: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5a8.5 8.5 0 1 0 0 17c.5 0 1-.4 1-.9 0-.3-.1-.5-.3-.7l-.7-.7a1.2 1.2 0 0 1 0-1.7l1.4-1.4c.5-.5 1.2-.5 1.7 0l.7.7c.2.2.5.3.7.3.5 0 .9-.4.9-.9A8.5 8.5 0 0 0 12 3.5Z"/><circle cx="8" cy="8.5" r="1"/><circle cx="14.5" cy="6.8" r="1"/><circle cx="17.2" cy="11.5" r="1"/><circle cx="6.5" cy="13.5" r="1"/></svg>',
+    room: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17"/><path d="M12 3.5c2.6 2.4 3.9 5.2 3.9 8.5s-1.3 6.1-3.9 8.5c-2.6-2.4-3.9-5.2-3.9-8.5s1.3-6.1 3.9-8.5Z"/></svg>',
+    auto: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .33 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.33 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.07a1.7 1.7 0 0 0-1.03-1.56 1.7 1.7 0 0 0-1.87.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .33-1.87 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.07a1.7 1.7 0 0 0 1.56-1.03 1.7 1.7 0 0 0-.33-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.33h.01a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.07a1.7 1.7 0 0 0 1.03 1.56h.01a1.7 1.7 0 0 0 1.87-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.33 1.87v.01a1.7 1.7 0 0 0 1.56 1.03H21a2 2 0 1 1 0 4h-.07a1.7 1.7 0 0 0-1.56 1.03Z"/></svg>',
+    program: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7.5h9M19 7.5h1M4 16.5h1M11 16.5h9"/><circle cx="15.5" cy="7.5" r="2.2"/><circle cx="8.5" cy="16.5" r="2.2"/></svg>',
+    update: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4v4h-4"/></svg>',
+  };
+  const SETTINGS_PAGES = [
+    { id: 'account', sections: ['account', 'redeem'], color: '#4a7df0',
+      maybe: [
+        { page: 'home', key: 'settings.room.autoChest.title', zh: '自动领取宝箱', sel: '[data-switch="autoChest"]' },
+        { page: 'auto', key: 'settings.notify.chest.title', zh: '宝箱领取通知', sel: '[data-guide="guide-notify"]' },
+        { page: 'program', key: 'settings.leaderboard.title', zh: '社区排行榜', sel: '[data-setting-row="leaderboard"]' },
+        { page: 'program', key: 'settings.serverchan.title', zh: 'ServerChan推送', sel: '#settings-fold-serverchan' },
+      ] },
+    { id: 'input', sections: ['keyboard', 'hotkeys'], color: '#e08a3c',
+      folds: ['hotkeys'],
+      maybe: [
+        { page: 'window', key: 'settings.window.keyBubbles.title', zh: '按键气泡', sel: '[data-switch="keyBubbles"]' },
+        { page: 'window', key: 'settings.window.gameModeCustom.title', zh: '游戏模式自定义', sel: '[data-guide="guide-gamemode"]' },
+        { page: 'auto', key: 'settings.notify.hotkeys.title', zh: '快捷键操作通知', sel: '[data-switch="notifyHotkeys"]' },
+      ] },
+    { id: 'window', sections: ['window', 'accessory'], color: '#4d9e63',
+      folds: ['gameMode', 'accessory'],
+      maybe: [
+        { page: 'obs', key: 'settings.page.obs.title', zh: 'OBS 采集', sel: '[data-guide="guide-obs"]' },
+        { page: 'theme', key: 'settings.page.theme.title', zh: '主题与外观', sel: '[data-guide="guide-theme"]' },
+        { page: 'input', key: 'settings.section.hotkeys', zh: '快捷键', sel: '#settings-fold-hotkeys' },
+      ] },
+    { id: 'obs', sections: ['obs'], color: '#8a63dd',
+      maybe: [
+        { page: 'window', key: 'settings.window.scale.title', zh: '桌宠大小', sel: '#setScale' },
+        { page: 'theme', key: 'settings.theme.bg.title', zh: '背景图像', sel: '#themeBgFile' },
+        { page: 'window', key: 'settings.window.gameModeCustom.title', zh: '游戏模式自定义', sel: '[data-guide="guide-gamemode"]' },
+      ] },
+    { id: 'theme', sections: ['theme'], color: '#d0659c',
+      maybe: [
+        { page: 'window', key: 'settings.fold.accessory.title', zh: '头饰位置微调', sel: '#settings-fold-accessory' },
+        { page: 'obs', key: 'settings.obs.bg.title', zh: '采集背景颜色', sel: '#captureColorHex' },
+        { page: 'window', key: 'settings.window.barClock.title', zh: '底栏显示时间', sel: '[data-switch="barShowClock"]' },
+      ] },
+    { id: 'room', sections: ['room'], color: '#d05f5f',
+      maybe: [
+        { page: 'auto', key: 'settings.notify.chest.title', zh: '宝箱领取通知', sel: '[data-guide="guide-notify"]' },
+        { page: 'account', key: 'settings.section.redeem', zh: '兑换', sel: '#redeemCode' },
+        { page: 'auto', key: 'settings.auto.click.title', zh: '自动敲击', sel: '[data-switch="autoClickEnabled"]' },
+      ] },
+    { id: 'auto', sections: ['auto', 'notify'], color: '#3ba3b3',
+      folds: ['notify'],
+      maybe: [
+        { page: 'input', key: 'settings.section.hotkeys', zh: '快捷键', sel: '#settings-fold-hotkeys' },
+        { page: 'window', key: 'settings.window.gameModeCustom.title', zh: '游戏模式自定义', sel: '[data-guide="guide-gamemode"]' },
+        { page: 'program', key: 'settings.serverchan.title', zh: 'ServerChan推送', sel: '#settings-fold-serverchan' },
+      ] },
+    { id: 'program', sections: ['other'], color: '#7c8798',
+      maybe: [
+        { page: 'update', key: 'settings.page.update.title', zh: '更新', sel: '#updateChannel' },
+        { page: 'account', key: 'settings.serverRegion.title', zh: '服务器区服', sel: '#setServerRegion' },
+        { page: 'window', key: 'settings.window.gameModeCustom.title', zh: '游戏模式自定义', sel: '[data-guide="guide-gamemode"]' },
+      ] },
+    { id: 'update', sections: ['update'], color: '#c6953a',
+      maybe: [
+        { page: 'program', key: 'settings.other.admin.title', zh: '以管理员权限启动', sel: '[data-switch="runAsAdmin"]' },
+        { page: 'program', key: 'settings.other.logs.title', zh: '日志与数据', sel: '#openLog' },
+      ] },
+  ];
+
+  function settingsPageDef(id) {
+    return SETTINGS_PAGES.find(p => p.id === id) || null;
   }
-  function saveSettingsOpenGroups() {
-    try { localStorage.setItem(SETTINGS_OPEN_GROUPS_KEY, JSON.stringify([...state.settingsOpenGroups])); } catch { }
+  function settingsPageTitle(id) {
+    return tr('settings.page.' + id + '.title', SETTINGS_PAGE_TITLE_ZH[id] || id);
+  }
+  function settingsPageSub(id) {
+    return tr('settings.page.' + id + '.sub', SETTINGS_PAGE_SUB_ZH[id] || '');
+  }
+
+  /** 切换设置子页；只显隐容器，不重渲染，正在编辑的输入不丢失。记住每个页面上次的滚动位置。 */
+  function navigateSettingsPage(id, opts) {
+    if (!settingsPageDef(id)) id = 'home';
+    const scroller = document.querySelector('.settings-scroll');
+    const searching = String(state.settingsSearch || '').trim().length > 0;
+    if (scroller && !searching && !(opts && opts.keepScrollMemory)) {
+      state.settingsScroll[state.settingsView || 'home'] = scroller.scrollTop;
+    }
+    state.settingsView = id;
+    applySettingsView();
+    if (scroller) scroller.scrollTop = state.settingsScroll[id] || 0;
+  }
+
+  /** 定位到目标设置项/折叠块：切页、展开所在折叠块、滚动并高亮。 */
+  function locateSettingTarget(sel) {
+    const raw = sel ? document.querySelector(sel) : null;
+    if (!raw) return false;
+    const fold = raw.matches?.('details.settings-fold') ? raw : null;
+    let target = raw;
+    if (fold) {
+      fold.open = true;
+      target = fold;
+    } else {
+      openSettingsFoldsContaining(raw);
+      target = raw.closest?.('.setting-item, .account-row') || raw;
+    }
+    // 折叠块展开后高度会变化，等一帧再滚动，保证落点准确。
+    requestAnimationFrame(() => {
+      scrollSettingsElementIntoView(target, 'auto', 'center');
+      flashSettingsRow(target);
+    });
+    return true;
+  }
+
+  function applySettingsView() {
+    const scroller = document.querySelector('.settings-scroll');
+    if (!scroller) return;
+    const searching = String(state.settingsSearch || '').trim().length > 0;
+    const home = document.getElementById('settingsHome');
+    const results = document.getElementById('settingsSearchResults');
+    if (searching) {
+      if (home) home.classList.add('hidden');
+      scroller.querySelectorAll('.settings-page').forEach(p => p.classList.add('hidden'));
+      if (results) results.classList.remove('hidden');
+      return;
+    }
+    if (results) results.classList.add('hidden');
+    const view = state.settingsView || 'home';
+    if (home) home.classList.toggle('hidden', view !== 'home');
+    scroller.querySelectorAll('.settings-page').forEach(p =>
+      p.classList.toggle('hidden', p.dataset.page !== view));
+  }
+
+  /** 把一组节点包进带彩色描边的折叠块；summary 右侧可放当前摘要徽章。 */
+  function wrapSettingsFold(id, nodes, title, sub, summary) {
+    const fold = document.createElement('details');
+    fold.className = 'settings-fold';
+    fold.id = id;
+    const summaryText = summary
+      ? `<span class="settings-fold-summary">${summary}</span>`
+      : '';
+    fold.innerHTML = `<summary><span class="settings-fold-heading"><span class="settings-fold-title">${esc(title)}</span><span class="settings-fold-sub">${esc(sub)}</span></span>${summaryText}</summary><div class="settings-fold-body"></div>`;
+    const body = fold.querySelector('.settings-fold-body');
+    nodes.filter(Boolean).forEach(n => body.appendChild(n));
+    return fold;
+  }
+
+  /** 在折叠块标题右侧挂一个「?」帮助链接（点击打开说明，不触发折叠）。 */
+  function appendFoldHelp(fold, href, title) {
+    const link = document.createElement('a');
+    link.className = 'serverchan-help settings-fold-help';
+    link.href = href;
+    link.target = '_blank';
+    link.rel = 'noreferrer';
+    link.title = title;
+    link.textContent = '?';
+    link.addEventListener('click', e => e.stopPropagation());
+    fold.querySelector('.settings-fold-title')?.appendChild(link);
+    return link;
+  }
+
+  /** 构造「你可能在寻找」引导条：跳转到其他分类页的彩色小链接。 */
+  function settingsMaybeLinksHtml(pageDef) {
+    const links = (pageDef.maybe || []).map(m => {
+      const target = settingsPageDef(m.page);
+      const color = target ? target.color : (m.page === 'home' ? '#b98a52' : '#888');
+      const label = tr(m.key, m.zh);
+      return `<button type="button" class="settings-maybe-link" data-maybe-page="${esc(m.page)}" data-maybe-sel="${esc(m.sel || '')}" style="--page-accent:${color}">${esc(label)}</button>`;
+    }).join('');
+    if (!links) return '';
+    return `<div class="settings-maybe">
+      <span class="settings-maybe-title">${esc(tr('settings.maybe.title', '你可能在寻找'))}</span>
+      <div class="settings-maybe-links">${links}</div>
+    </div>`;
   }
 
   /** 记录设置页当前滚动、聚焦输入和用户尚未提交的编辑值；boot 重推后原样恢复。 */
@@ -6558,7 +6737,9 @@
     const focus = active && scroller.contains(active) && active.id
       ? { id: active.id, start: active.selectionStart, end: active.selectionEnd }
       : null;
-    return { scrollTop: scroller.scrollTop, dirty, focus };
+    const openFolds = [...scroller.querySelectorAll('details.settings-fold[open]')]
+      .map(f => f.id).filter(Boolean);
+    return { scrollTop: scroller.scrollTop, dirty, focus, openFolds };
   }
   function restoreSettingsViewState(view) {
     const scroller = document.querySelector('.settings-scroll');
@@ -6569,6 +6750,10 @@
       if (stored.type === 'checkbox') el.checked = stored.checked;
       else el.value = stored.value;
       el.dataset.userDirty = '1';
+    }
+    for (const id of view.openFolds || []) {
+      const fold = document.getElementById(id);
+      if (fold) fold.open = true;
     }
     if (view.scrollTop > 0) scroller.scrollTop = view.scrollTop;
     if (view.focus) {
@@ -6585,78 +6770,87 @@
   function settingsItemText(el) {
     return String(el?.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
   }
-  /** 设置页搜索：按设置行文本过滤，命中组自动展开；清空后恢复用户保存的展开状态。 */
+  /** 展开包含某个设置行的折叠块（搜索/指引定位用）。 */
+  function openSettingsFoldsContaining(el) {
+    for (let node = el; node; node = node.parentElement) {
+      if (node.tagName === 'DETAILS' && node.classList.contains('settings-fold') && !node.open)
+        node.open = true;
+    }
+  }
+
+  /** 高亮定位某个设置行。 */
+  function flashSettingsRow(row) {
+    row.classList.remove('guide-target-flash');
+    void row.offsetWidth;
+    row.classList.add('guide-target-flash');
+    setTimeout(() => row.classList.remove('guide-target-flash'), 2400);
+  }
+
+  /** 设置页搜索：跨全部分类匹配设置行，结果可点击跳转到所在页并高亮；清空后恢复当前页。 */
   function filterSettings(query) {
     const scroller = document.querySelector('.settings-scroll');
     if (!scroller) return;
     const q = String(query || '').trim().toLowerCase();
-    const groups = [...scroller.querySelectorAll('.settings-group')];
+    const resultsHost = document.getElementById('settingsSearchResults');
+    const resultsList = document.getElementById('settingsSearchResultsList');
     const empty = document.getElementById('settingsSearchEmpty');
     const countHost = document.getElementById('settingsSearchCount');
-    const rowSelector = '.setting-item, .account-row';
     if (!q) {
-      for (const group of groups) {
-        group.classList.remove('settings-search-hidden');
-        group.querySelectorAll(rowSelector).forEach(item => item.classList.remove('settings-search-hidden'));
-        group.querySelectorAll('.game-mode-profile').forEach(box => box.classList.remove('settings-search-hidden'));
-        group._searchAuto = true;
-        group.open = state.settingsOpenGroups.has(group.dataset.groupId);
-        setTimeout(() => { group._searchAuto = false; }, 60);
-      }
+      if (resultsList) resultsList.innerHTML = '';
       if (empty) empty.classList.add('hidden');
       if (countHost) countHost.textContent = '';
+      applySettingsView();
       return;
     }
-    let total = 0;
-    for (const group of groups) {
-      let matches = 0;
-      group.querySelectorAll(rowSelector).forEach(item => {
-        const hit = settingsItemText(item).includes(q);
-        item.classList.toggle('settings-search-hidden', !hit);
-        if (hit) matches++;
-      });
-      group.querySelectorAll('.game-mode-profile').forEach(box => {
-        const anyVisible = [...box.querySelectorAll('.setting-item')]
-          .some(item => !item.classList.contains('settings-search-hidden'));
-        box.classList.toggle('settings-search-hidden', !anyVisible);
-      });
-      group.classList.toggle('settings-search-hidden', matches === 0);
-      if (matches > 0) {
-        total += matches;
-        if (!group.open) {
-          group._searchAuto = true;
-          group.open = true;
-          setTimeout(() => { group._searchAuto = false; }, 60);
-        }
-      }
-    }
-    if (empty) empty.classList.toggle('hidden', total > 0);
-    if (countHost) countHost.textContent = total > 0 ? tr('settings.searchCount', '匹配 {count} 项', { count: total }) : tr('settings.searchNoMatch', '无匹配');
-  }
-
-  function createSettingsGroup(id, title, subtitle, primary = false) {
-    const node = document.createElement(primary ? 'section' : 'details');
-    node.dataset.groupId = id;
-    node.className = 'settings-group' + (primary ? ' settings-group-primary' : '');
-    node.id = `settings-group-${id}`;
-    const heading = `<span class="settings-group-heading"><span class="settings-group-title">${esc(title)}</span><span class="settings-group-sub">${esc(subtitle)}</span></span>`;
-    if (primary) {
-      node.innerHTML = `<div class="settings-group-head">${heading}</div><div class="settings-group-body"></div>`;
-    } else {
-      node.innerHTML = `<summary>${heading}</summary><div class="settings-group-body"></div>`;
-      node.open = state.settingsOpenGroups.has(id);
-      node.addEventListener('toggle', () => {
-        if (node._searchAuto) return;
-        if (node.open) state.settingsOpenGroups.add(id);
-        else state.settingsOpenGroups.delete(id);
-        saveSettingsOpenGroups();
+    const hits = [];
+    const rowSelector = '.setting-item, .account-row';
+    const pushHit = (item, pageId) => {
+      if (!settingsItemText(item).includes(q)) return;
+      const titleEl = item.querySelector('.setting-title') ||
+        item.querySelector('.detail-row span:first-child');
+      const rawTitle = titleEl ? String(titleEl.textContent || '').replace(/\s+/g, ' ').trim() : '';
+      hits.push({ pageId, title: rawTitle || settingsItemText(item), item });
+    };
+    scroller.querySelectorAll('.settings-page').forEach(page => {
+      const pageId = page.dataset.page || '';
+      page.querySelectorAll(rowSelector).forEach(item => pushHit(item, pageId));
+    });
+    // 首页「基础辅助」开关不在子页里，也要可搜索。
+    scroller.querySelectorAll('#settingsHome .settings-basic-body .setting-item')
+      .forEach(item => pushHit(item, 'basic'));
+    if (resultsList) {
+      resultsList.innerHTML = hits.map((h, i) => {
+        const page = settingsPageDef(h.pageId);
+        const tag = h.pageId === 'basic' ? tr('settings.group.basic', '基础辅助') : settingsPageTitle(h.pageId);
+        return `<button type="button" class="search-result-row" data-result-index="${i}" style="--page-accent:${page ? page.color : '#b98a52'}">
+          <span class="search-result-title">${esc(h.title)}</span>
+          <span class="search-result-page">${esc(tag)}</span>
+        </button>`;
+      }).join('');
+      resultsList.querySelectorAll('.search-result-row').forEach(btn => {
+        btn.onclick = () => {
+          const hit = hits[Number(btn.dataset.resultIndex)];
+          if (!hit) return;
+          state.settingsSearch = '';
+          const input = document.getElementById('settingsSearch');
+          if (input) input.value = '';
+          navigateSettingsPage(hit.pageId, { keepScrollMemory: true });
+          openSettingsFoldsContaining(hit.item);
+          scrollSettingsElementIntoView(hit.item, 'auto', 'center');
+          flashSettingsRow(hit.item);
+        };
       });
     }
-    return node;
+    if (empty) empty.classList.toggle('hidden', hits.length > 0);
+    if (countHost) countHost.textContent = hits.length > 0
+      ? tr('settings.searchCount', '匹配 {count} 项', { count: hits.length })
+      : tr('settings.searchNoMatch', '无匹配');
+    applySettingsView();
   }
 
-  /// 把现有设置区按信息架构重新分组；只移动节点，不改变任何控件和事件。
-  function groupSettingsDom() {
+  /// 把现有设置区按两级信息架构重排：首页（语言 + 基础辅助 + 分类卡片）+ 各分类子页。
+  /// 只移动节点，不改变任何控件和事件。
+  function organizeSettingsPages() {
     const scroller = document.querySelector('.settings-scroll');
     if (!scroller) return;
     const sections = [...scroller.querySelectorAll(':scope > .section')];
@@ -6665,19 +6859,24 @@
       const id = section.dataset.sectionId;
       if (id) byId.set(id, section);
     }
-    const makeGroup = (id, title, subtitle, sectionIds) => {
-      const group = createSettingsGroup(id, title, subtitle);
-      const body = group.querySelector('.settings-group-body');
-      for (const sectionId of sectionIds) {
-        const section = byId.get(sectionId);
-        if (section) body.appendChild(section);
-      }
-      return body.children.length ? group : null;
-    };
+    const s = state.boot?.settings || {};
 
-    const groups = [];
-    const basic = createSettingsGroup('basic', tr('settings.group.basic', '基础辅助'), tr('settings.group.basicSub', '点击、自动补贴与自动开箱'), true);
-    const basicBody = basic.querySelector('.settings-group-body');
+    // ---- 首页容器：语言（置顶）、基础辅助、分类卡片、兼容横幅与页脚。 ----
+    const compat = scroller.querySelector('.compat-banner');
+    const footer = scroller.querySelector('.settings-footer');
+    const home = document.createElement('div');
+    home.className = 'settings-home';
+    home.id = 'settingsHome';
+    scroller.insertBefore(home, compat || footer || null);
+    const lang = byId.get('language');
+    if (lang) home.appendChild(lang);
+
+    const basic = document.createElement('section');
+    basic.className = 'settings-home-basic';
+    basic.innerHTML = `<div class="settings-group-head">
+        <span class="settings-group-heading"><span class="settings-group-title">${esc(tr('settings.group.basic', '基础辅助'))}</span><span class="settings-group-sub">${esc(tr('settings.group.basicSub', '点击、自动补贴与自动开箱'))}</span></span>
+      </div><div class="settings-basic-body"></div>`;
+    const basicBody = basic.querySelector('.settings-basic-body');
     const clickRows = [...scroller.querySelectorAll('.detail-row[data-click-row]')];
     if (clickRows.length) {
       const clickPanel = document.createElement('div');
@@ -6685,48 +6884,183 @@
       clickRows.forEach(row => clickPanel.appendChild(row));
       basicBody.appendChild(clickPanel);
     }
-    const autoBoost = scroller.querySelector('[data-switch="autoClickBoost"]')?.closest('.setting-item');
-    const autoChest = scroller.querySelector('[data-switch="autoChest"]')?.closest('.setting-item');
-    const autoSynth = scroller.querySelector('[data-switch="autoSynthUp"]')?.closest('.setting-item');
-    if (autoBoost) {
-      autoBoost.removeAttribute('style');
-      basicBody.appendChild(autoBoost);
+    for (const key of ['autoClickBoost', 'autoChest', 'autoSynthUp']) {
+      const item = scroller.querySelector(`[data-switch="${key}"]`)?.closest('.setting-item');
+      if (item) {
+        item.removeAttribute('style');
+        basicBody.appendChild(item);
+      }
     }
-    if (autoChest) basicBody.appendChild(autoChest);
-    if (autoSynth) basicBody.appendChild(autoSynth);
-    if (basicBody.children.length) groups.push(basic);
+    home.appendChild(basic);
 
-    // 游戏模式规则属于触发器配置，放在“游戏模式自定义”整块之后。
-    const gameModeCustomAnchor = scroller.querySelector('#gameModeProfileBox')
-      || scroller.querySelector('[data-switch="autoGameModeOnFullscreen"]')?.closest('.setting-item')
-      || scroller.querySelector('[data-switch="clickThrough"]')?.closest('.setting-item');
-    const gameRuleItem = scroller.querySelector('#gameRuleInput')?.closest('.setting-item');
-    if (gameModeCustomAnchor && gameRuleItem) gameModeCustomAnchor.insertAdjacentElement('afterend', gameRuleItem);
+    const gridHead = document.createElement('div');
+    gridHead.className = 'settings-card-grid-head';
+    gridHead.innerHTML = `<span class="settings-card-grid-title">${esc(tr('settings.home.all', '全部设置'))}</span><span class="settings-card-grid-sub">${esc(tr('settings.home.allSub', '点击卡片进入对应分类；也可以在顶部搜索'))}</span>`;
+    home.appendChild(gridHead);
+    const grid = document.createElement('div');
+    grid.className = 'settings-card-grid';
+    grid.id = 'settingsCardGrid';
+    grid.innerHTML = SETTINGS_PAGES.map(p => `
+      <button type="button" class="settings-card" data-page="${esc(p.id)}" style="--page-accent:${p.color}">
+        <span class="settings-card-icon">${SETTINGS_PAGE_ICONS[p.id] || ''}</span>
+        <span class="settings-card-text">
+          <span class="settings-card-title">${esc(settingsPageTitle(p.id))}</span>
+          <span class="settings-card-sub">${esc(settingsPageSub(p.id))}</span>
+        </span>
+        <span class="settings-card-arrow" aria-hidden="true">›</span>
+      </button>`).join('');
+    home.appendChild(grid);
+    if (compat) home.appendChild(compat);
+    if (footer) home.appendChild(footer);
 
-    groups.push(
-      makeGroup('account', tr('settings.group.account', '账号与兑换'), tr('settings.group.accountSub', '区服、账号、点击与兑换码'), ['account', 'redeem']),
-      makeGroup('input', tr('settings.group.input', '输入与录制'), tr('settings.group.inputSub', '桌面键盘与快捷键'), ['keyboard', 'hotkeys']),
-      makeGroup('window', tr('settings.group.window', '桌宠与窗口'), tr('settings.group.windowSub', '大小、屏幕、不透明度、头饰与游戏模式'), ['window', 'accessory']),
-      makeGroup('obs', tr('settings.group.obs', 'OBS 采集'), tr('settings.group.obsSub', '采集窗口、背景与兼容模式'), ['obs']),
-      makeGroup('theme', tr('settings.group.theme', '主题与外观'), tr('settings.group.themeSub', '主题色、背景图与主题预设'), ['theme']),
-      makeGroup('interaction', tr('settings.group.interaction', '联机与互动'), tr('settings.group.interactionSub', '联机桌宠、宝箱、自动化与通知'), ['room', 'auto', 'notify']),
-      makeGroup('maintenance', tr('settings.group.maintenance', '程序与更新'), tr('settings.group.maintenanceSub', '启动、权限、规则、更新与日志'), ['other', 'update'])
-    );
+    // ---- 分类子页：返回头 + 该页 sections + 折叠块 + 你可能在寻找。 ----
+    const pagesHost = document.createElement('div');
+    pagesHost.className = 'settings-pages';
+    pagesHost.id = 'settingsPages';
+    scroller.insertBefore(pagesHost, home.nextSibling);
+    for (const page of SETTINGS_PAGES) {
+      const node = document.createElement('div');
+      node.className = 'settings-page hidden';
+      node.dataset.page = page.id;
+      node.style.setProperty('--page-accent', page.color);
+      node.innerHTML = `<div class="settings-page-head">
+          <button type="button" class="btn ghost settings-back" data-back-page="${esc(page.id)}">← ${esc(tr('settings.back', '返回'))}</button>
+          <span class="settings-page-title">${esc(settingsPageTitle(page.id))}</span>
+        </div><div class="settings-page-body"></div>`;
+      const body = node.querySelector('.settings-page-body');
+      for (const sectionId of page.sections) {
+        const section = byId.get(sectionId);
+        if (section) body.appendChild(section);
+      }
+      const maybe = settingsMaybeLinksHtml(page);
+      if (maybe) node.insertAdjacentHTML('beforeend', maybe);
+      pagesHost.appendChild(node);
+    }
 
-    const anchor = scroller.querySelector('.compat-banner') || scroller.querySelector('.settings-footer');
-    const fragment = document.createDocumentFragment();
-    for (const group of groups.filter(Boolean)) fragment.appendChild(group);
-    scroller.insertBefore(fragment, anchor || null);
-
-    // 游戏模式整块连同进程规则移到「桌宠与窗口」底部：先调常规大小/位置，再处理游戏模式的临时覆盖。
-    const windowGroup = groups.find(group => group?.dataset.groupId === 'window');
+    // 游戏模式自定义整块连同进程规则收进「桌宠与窗口」页的彩色折叠块。
+    const windowPage = pagesHost.querySelector('.settings-page[data-page="window"]');
     const gameModeBox = scroller.querySelector('#gameModeProfileBox');
-    if (windowGroup && gameModeBox) {
-      const body = windowGroup.querySelector('.settings-group-body');
-      const gameRule = scroller.querySelector('#gameRuleInput')?.closest('.setting-item');
-      body.appendChild(gameModeBox);
-      if (gameRule) body.appendChild(gameRule);
+    const gameRuleItem = scroller.querySelector('#gameRuleInput')?.closest('.setting-item');
+    if (windowPage && gameModeBox) {
+      const rulesCount = Array.isArray(s.gameModeRules) ? s.gameModeRules.length : 0;
+      const fold = wrapSettingsFold('settings-fold-gameMode', gameRuleItem ? [gameModeBox, gameRuleItem] : [gameModeBox],
+        tr('settings.fold.gameMode.title', '游戏模式'),
+        tr('settings.fold.gameMode.sub', '全屏或进程规则触发时临时生效；展开可逐项调整'),
+        `<span class="chip-mini">${rulesCount > 0
+          ? tr('settings.fold.gameMode.rulesCount', '已配置 {n} 条进程规则', { n: rulesCount })
+          : esc(tr('settings.other.rules.empty', '暂无规则'))}</span>`);
+      windowPage.querySelector('.settings-page-body').appendChild(fold);
     }
+
+    // 头饰微调整段收进折叠块，summary 显示当前坐标/缩放/旋转。
+    const accessorySection = byId.get('accessory');
+    if (windowPage && accessorySection) {
+      const coords = document.getElementById('accessoryCoords')?.textContent?.trim() || '';
+      const fold = wrapSettingsFold('settings-fold-accessory', [accessorySection],
+        tr('settings.fold.accessory.title', '头饰位置微调'),
+        tr('settings.fold.accessory.sub', '拖动滑条微调；每个头饰独立保存，仅本地生效'),
+        coords ? `<span class="chip-mini">${esc(coords)}</span>` : '');
+      windowPage.querySelector('.settings-page-body').appendChild(fold);
+    }
+
+    // 自定义显示模块：折叠块内直接内联配置列表/编辑表单（不再弹窗）。
+    if (windowPage) {
+      const fold = wrapSettingsFold('settings-fold-widgets', [],
+        tr('widgets.title', '自定义显示模块'),
+        tr('widgets.sub', '在底栏或角色上显示本机服务提供的图片'), '');
+      appendFoldHelp(fold, 'https://github.com/DanielToyama/WuwaTappoNative/blob/main/docs/custom-widgets.md',
+        tr('widgets.help', '查看 AI 提示词与接入说明'));
+      const inline = document.createElement('div');
+      inline.className = 'widget-inline-host';
+      inline.id = 'widgetInline';
+      fold.querySelector('.settings-fold-body').appendChild(inline);
+      windowPage.querySelector('.settings-page-body').appendChild(fold);
+      // 首次展开时才读取模块列表，避免每次渲染设置页都请求一次。
+      fold.addEventListener('toggle', () => {
+        if (fold.open && inline.dataset.loaded !== '1') {
+          inline.dataset.loaded = '1';
+          renderWidgetsInline(inline);
+        }
+      });
+    }
+
+    // ServerChan 推送：折叠块内直接内联配置表单（不再弹窗）；summary 显示当前状态。
+    const programPage = pagesHost.querySelector('.settings-page[data-page="program"]');
+    if (programPage) {
+      const sc = state.boot?.serverchan || {};
+      const scStatus = !isLogged()
+        ? tr('settings.serverchan.stateLoginRequired', '未登录')
+        : sc.enabled
+          ? (sc.hasUrl ? `${tr('settings.serverchan.stateOn', '已启用')} · ${sc.maskedUrl || ''}` : tr('settings.serverchan.stateNoUrl', '已启用但未配置地址'))
+          : (sc.hasUrl ? tr('settings.serverchan.stateOff', '已保存，未启用') : tr('settings.serverchan.stateEmpty', '未配置'));
+      const fold = wrapSettingsFold('settings-fold-serverchan', [],
+        tr('settings.serverchan.title', 'ServerChan推送'),
+        tr('settings.serverchan.sub', '向你的 Webhook 发送 start/exit/chest；支持 ServerChan、TappoHang 个人链接或本地服务'),
+        `<span class="chip-mini">${esc(scStatus)}</span>`);
+      // 帮助问号紧贴折叠标题右侧，避免单独占一行。
+      const helpLink = appendFoldHelp(fold,
+        'https://github.com/DanielToyama/WuwaTappoNative/blob/main/docs/serverchan-push-ai-prompt.md',
+        tr('settings.serverchan.help', '查看 AI 提示词与接入说明'));
+      helpLink.id = 'scHelp';
+      const body = fold.querySelector('.settings-fold-body');
+      body.innerHTML = serverChanInlineHtml();
+      bindServerChanInline(body);
+      programPage.querySelector('.settings-page-body').appendChild(fold);
+    }
+
+    // 快捷键列表收进彩色折叠块（默认收起），summary 显示常用三键当前值。
+    const inputPage = pagesHost.querySelector('.settings-page[data-page="input"]');
+    const hotkeyList = scroller.querySelector('#hotkeyList');
+    if (inputPage && hotkeyList) {
+      const nodes = [hotkeyList];
+      const resetRow = hotkeyList.nextElementSibling;
+      if (resetRow && resetRow.matches('div')) nodes.push(resetRow);
+      const hk = s.hotkeys || {};
+      const quick = HOTKEY_ACTIONS.filter(a => ['game', 'monitor', 'visibility'].includes(a.id))
+        .map(a => `${esc(hotkeyLabel(a))} ${String(hk[a.id] || '').trim() || esc(tr('common.notSet', '未设置'))}`)
+        .join(' · ');
+      const fold = wrapSettingsFold('settings-fold-hotkeys', nodes,
+        tr('settings.fold.hotkeys.title', '快捷键列表'),
+        tr('settings.fold.hotkeys.sub', '点击输入框后按下新组合键；修改后自动保存'),
+        `<span class="chip-mini">${quick}</span>`);
+      const section = hotkeyList.closest('.section');
+      if (section) section.insertBefore(fold, hotkeyList);
+      else inputPage.querySelector('.settings-page-body').appendChild(fold);
+    }
+
+    // 宝箱通知过滤矩阵收进折叠块，summary 显示当前开启的稀有度。
+    const autoPage = pagesHost.querySelector('.settings-page[data-page="auto"]');
+    const matrixItem = scroller.querySelector('#chestNotifyMatrix')?.closest('.setting-item');
+    if (autoPage && matrixItem) {
+      const enabled = CHEST_NOTIFY_RARITIES
+        .filter(r => (chestNotifyRuleOf(s, r) || {}).enabled === true)
+        .map(r => rarityText(r));
+      const fold = wrapSettingsFold('settings-fold-notify', [matrixItem],
+        tr('settings.fold.notify.title', '宝箱通知过滤'),
+        tr('settings.fold.notify.sub', '只有稀有度和分类都勾选时才通知'),
+        `<span class="chip-mini">${enabled.length ? enabled.map(esc).join(' · ') : esc(tr('settings.other.rules.empty', '暂无规则'))}</span>`);
+      autoPage.querySelector('.settings-page-body').appendChild(fold);
+    }
+
+    // 搜索结果容器：搜索时替代首页/子页显示，点击结果跳转对应分类。
+    const results = document.createElement('div');
+    results.className = 'settings-search-results hidden';
+    results.id = 'settingsSearchResults';
+    results.innerHTML = `<div class="settings-search-results-head">${esc(tr('settings.search.resultsTitle', '搜索结果'))}</div><div class="settings-search-results-list" id="settingsSearchResultsList"></div>`;
+    scroller.insertBefore(results, home.nextSibling);
+
+    // 交互绑定：卡片进入子页、返回首页、「你可能在寻找」跨页跳转并定位高亮。
+    grid.querySelectorAll('.settings-card').forEach(card =>
+      card.addEventListener('click', () => navigateSettingsPage(card.dataset.page)));
+    scroller.querySelectorAll('[data-back-page]').forEach(btn =>
+      btn.addEventListener('click', () => navigateSettingsPage('home')));
+    scroller.querySelectorAll('[data-maybe-page]').forEach(btn =>
+      btn.addEventListener('click', () => {
+        navigateSettingsPage(btn.dataset.maybePage);
+        locateSettingTarget(btn.dataset.maybeSel);
+      }));
+
+    applySettingsView();
   }
 
   function themePresetPreviewHtml(preset, activeId) {
@@ -6980,19 +7314,12 @@
         toast(tr('guide.notFound', '没有找到对应的设置项'));
         return;
       }
-      const group = row.closest('.settings-group');
-      if (group && group.tagName === 'DETAILS' && !group.open) {
-        group.open = true;
-        if (group.dataset.groupId) {
-          state.settingsOpenGroups.add(group.dataset.groupId);
-          saveSettingsOpenGroups();
-        }
-      }
+      // 先切到目标设置项所在的分类子页，再展开包含它的折叠块并定位。
+      const page = row.closest('.settings-page');
+      if (page) navigateSettingsPage(page.dataset.page);
+      openSettingsFoldsContaining(row);
       scrollSettingsElementIntoView(row, 'auto', 'center');
-      row.classList.remove('guide-target-flash');
-      void row.offsetWidth;
-      row.classList.add('guide-target-flash');
-      setTimeout(() => row.classList.remove('guide-target-flash'), 2400);
+      flashSettingsRow(row);
       toast(tr('guide.located', '已定位到：{v}', { v: row.dataset.guideName || '' }));
     }, 80);
   }
@@ -7146,16 +7473,13 @@
     openStarPrompt();
   }
 
-  async function showWidgets() {
+  // 自定义显示模块：配置界面直接内联在设置页折叠块里（不再使用弹窗）。
+  async function renderWidgetsInline(host) {
+    if (!host) return;
     let items;
     try { items = await tryCall('widgets.list'); } catch { return; }
+    if (!host.isConnected) return;
     const anchorText = a => a === 'bar' ? tr('widgets.bar', '底栏') : tr('widgets.overlay', '角色叠图');
-    const title = tr('widgets.title', '自定义显示模块');
-    const heading = text => `<div class="serverchan-title-row">
-        <div class="about-title">${text}</div>
-        <a class="serverchan-help" href="https://github.com/DanielToyama/WuwaTappoNative/blob/main/docs/custom-widgets.md"
-          target="_blank" rel="noreferrer" title="${esc(tr('widgets.help', '查看 AI 提示词与接入说明'))}">?</a>
-      </div>`;
 
     async function save(next) {
       const previous = items;
@@ -7170,62 +7494,66 @@
     }
 
     function list() {
-      modal(`${heading(title)}
-        <div class="setting-sub">${tr('widgets.hint', '用本机服务的图片替换底栏计数或时钟，或叠在角色上；模块不显示在 OBS 采集窗口中')}</div>
-        ${items.map((w, i) => `<div class="widget-row" data-index="${i}">
+      host.innerHTML = `<div class="widget-inline">
+        <div class="widget-inline-head">
+          <div class="setting-sub">${tr('widgets.hint', '用本机服务的图片替换底栏计数或时钟，或叠在角色上；模块不显示在 OBS 采集窗口中')}</div>
+        </div>
+        ${items.length ? items.map((w, i) => `<div class="widget-row" data-index="${i}">
           <div><strong>${esc(w.name)}</strong><div class="muted">${anchorText(w.anchor)} · ${esc(w.url)}</div></div>
           <button class="btn ghost" data-edit>${tr('common.edit', '修改')}</button>
           <button class="btn danger" data-remove>${tr('common.delete', '删除')}</button>
           <div class="switch ${w.enabled ? 'on' : ''}"></div>
-        </div>`).join('')}
-        <div class="modal-actions">
-          <button class="btn ghost" data-close>${tr('common.close', '关闭')}</button>
+        </div>`).join('') : `<div class="setting-sub widget-inline-empty">${esc(tr('widgets.empty', '还没有添加显示模块'))}</div>`}
+        <div class="widget-inline-actions">
           <button class="btn" id="widgetAdd">${tr('widgets.add', '添加显示模块')}</button>
-        </div>`, host => {
-        host.querySelector('[data-close]').onclick = closeModal;
-        host.querySelector('#widgetAdd').onclick = () => edit(-1);
-        host.querySelectorAll('.widget-row').forEach(row => {
-          const i = Number(row.dataset.index);
-          row.querySelector('[data-edit]').onclick = () => edit(i);
-          const toggle = row.querySelector('.switch');
-          toggle.onclick = async () => {
-            const enabled = !items[i].enabled;
-            toggle.classList.toggle('on', enabled);
-            if (!await save(items.map((w, j) => j === i ? { ...w, enabled } : w))) toggle.classList.toggle('on', items[i].enabled);
-          };
-          row.querySelector('[data-remove]').onclick = () => {
-            confirmRoomAction(tr('widgets.remove', '删除显示模块？'), items[i].name, tr('common.delete', '删除'), async () => {
-              await save(items.filter((_, j) => j !== i));
-              list();
-            });
-          };
-        });
-      }, 'widget-modal');
+        </div>
+      </div>`;
+      host.querySelector('#widgetAdd').onclick = () => edit(-1);
+      host.querySelectorAll('.widget-row').forEach(row => {
+        const i = Number(row.dataset.index);
+        row.querySelector('[data-edit]').onclick = () => edit(i);
+        const toggle = row.querySelector('.switch');
+        toggle.onclick = async () => {
+          const enabled = !items[i].enabled;
+          toggle.classList.toggle('on', enabled);
+          if (!await save(items.map((w, j) => j === i ? { ...w, enabled } : w))) toggle.classList.toggle('on', items[i].enabled);
+        };
+        row.querySelector('[data-remove]').onclick = () => {
+          confirmRoomAction(tr('widgets.remove', '删除显示模块？'), items[i].name, tr('common.delete', '删除'), async () => {
+            await save(items.filter((_, j) => j !== i));
+            list();
+          });
+        };
+      });
     }
 
-    // restore：从取色器返回时，按离开前的预览结果和填写内容重建编辑窗口。
-    function edit(index, restore) {
+    // 内联编辑：取色器弹窗关闭后编辑表单仍在原处，直接更新颜色输入即可。
+    function edit(index) {
       const old = items[index];
-      modal(`${heading(old ? esc(old.name) : tr('widgets.add', '添加显示模块'))}
+      host.innerHTML = `<div class="widget-inline widget-inline-editor">
+        <div class="widget-inline-head">
+          <div class="setting-title">${old ? esc(old.name) : tr('widgets.add', '添加显示模块')}</div>
+        </div>
         <div class="sc-field">
           <div class="setting-title">${tr('widgets.url', '本机模块清单地址')}</div>
           <div class="sc-input-row">
-            <input class="input" id="widgetUrl" autocomplete="off" spellcheck="false" value="${esc(restore?.url ?? old?.url)}" placeholder="http://127.0.0.1:8765/widget">
+            <input class="input" id="widgetUrl" autocomplete="off" spellcheck="false" value="${esc(old?.url)}" placeholder="http://127.0.0.1:8765/widget">
             <button class="btn ghost" id="widgetPreview">${tr('widgets.preview', '预览')}</button>
           </div>
         </div>
         <div id="widgetFields"></div>
-        <div class="modal-actions">
+        <div class="widget-inline-actions">
           <button class="btn ghost" data-cancel>${tr('common.cancel', '取消')}</button>
           <button class="btn" id="widgetSave" disabled>${tr('common.save', '保存')}</button>
-        </div>`, host => {
-        const url = host.querySelector('#widgetUrl');
-        const fields = host.querySelector('#widgetFields');
-        const preview = host.querySelector('#widgetPreview');
-        const submit = host.querySelector('#widgetSave');
-        let revision = 0;
-        let readDraft = null;
-        host.querySelector('[data-cancel]').onclick = list;
+        </div>
+      </div>`;
+      const url = host.querySelector('#widgetUrl');
+      const fields = host.querySelector('#widgetFields');
+      const preview = host.querySelector('#widgetPreview');
+      const submit = host.querySelector('#widgetSave');
+      let revision = 0;
+      let readDraft = null;
+      host.querySelector('[data-cancel]').onclick = list;
         url.oninput = () => {
           revision++;
           readDraft = null;
@@ -7303,13 +7631,13 @@
               const color = normalizeHexColor(input.value, '');
               if (color) button.style.background = color;
             };
-            // 取色器会替换当前弹窗，关闭后回到编辑窗口并刷新预览。
-            const back = value => {
-              if (value) input.value = value;
-              const state = { url: url.value, result: { ...result, config: readDraft(), error: null } };
-              queueMicrotask(() => edit(index, state));
+            // 取色器是独立弹层，关闭后内联编辑表单仍在原处，直接回填颜色即可。
+            const apply = value => {
+              input.value = value;
+              button.style.background = normalizeHexColor(value, '#e7b77c');
+              input.dispatchEvent(new Event('input', { bubbles: true }));
             };
-            button.onclick = () => openColorPicker(input.value, back, null, () => back());
+            button.onclick = () => openColorPicker(input.value, apply, null, null);
           });
           readDraft = () => {
             const int = (name, min, max) => Math.max(min, Math.min(max, Math.round(Number(control(name).value) || 0)));
@@ -7327,26 +7655,23 @@
           submit.disabled = false;
         }
 
-        if (restore) {
-          render(restore.result);
-          preview.click();
-        } else if (old) preview.click();
+        if (old) preview.click();
         else url.focus();
-      }, 'widget-modal');
     }
     list();
   }
 
-  // ServerChan/Webhook 配置。URL 含密钥，只通过独立命令读写，不进入 settings.set。
-  function showServerChanModal() {
+  // ServerChan/Webhook 配置直接内联在设置页折叠块里。URL 含密钥，只通过独立命令读写，不进入 settings.set。
+  function serverChanInlineHtml() {
     const sc = state.boot?.serverchan || {};
     const hasUrl = !!sc.hasUrl;
-    modal(`<div class="about serverchan-dialog">
-      <div class="serverchan-title-row">
-        <div class="about-title">${tr('settings.serverchan.title', 'ServerChan推送')}</div>
-        <a class="serverchan-help" id="scHelp" href="https://github.com/DanielToyama/WuwaTappoNative/blob/main/docs/serverchan-push-ai-prompt.md"
-          target="_blank" rel="noreferrer" title="${esc(tr('settings.serverchan.help', '查看 AI 提示词与接入说明'))}">?</a>
-      </div>
+    const guideAttrs = `data-guide="guide-push" data-guide-name="${esc(tr('guide.link.push', 'ServerChan'))}"`;
+    if (!isLogged()) {
+      return `<div class="serverchan-inline" ${guideAttrs}>
+        <div class="about-note"><p>${tr('settings.serverchan.loginRequired', '登录后才会自动发送推送；游客/未登录时已禁用')}</p></div>
+      </div>`;
+    }
+    return `<div class="serverchan-inline" ${guideAttrs}>
       <div class="serverchan-scroll">
         <div class="sc-field sc-field-row sc-enable-row">
           <div><div class="setting-title">${tr('settings.serverchan.enabled', '启用推送')}</div><div class="setting-sub">${tr('settings.serverchan.enabledSub', '关闭时下方配置不可编辑，也不会发送任何推送')}</div></div>
@@ -7390,19 +7715,20 @@
       </div>
       <div class="serverchan-footer">
         ${hasUrl ? `<button class="btn ghost" id="scClear">${tr('settings.serverchan.clear', '解绑')}</button>` : ''}
-        <button class="btn ghost" id="scCancel">${tr('common.cancel', '取消')}</button>
+        ${hasUrl ? `<button class="btn ghost" id="serverChanTestBtn">${tr('settings.serverchan.test', '发送测试')}</button>` : ''}
         <button class="btn ghost" id="scSaveTest">${tr('settings.serverchan.saveTest', '保存并测试')}</button>
         <button class="btn" id="scSave">${tr('settings.serverchan.save', '保存')}</button>
       </div>
-    </div>`, host => {
-      document.getElementById('modalHost').onclick = null;
+    </div>`;
+  }
+
+  function bindServerChanInline(host) {
       host.querySelector('#scUrlToggle').onclick = () => {
         const input = host.querySelector('#scUrl');
         input.type = input.type === 'password' ? 'text' : 'password';
         host.querySelector('#scUrlToggle').textContent = input.type === 'password'
           ? tr('settings.serverchan.show', '显示') : tr('settings.serverchan.hide', '隐藏');
       };
-      host.querySelector('#scCancel').onclick = closeModal;
       const scEnabled = host.querySelector('#scEnabled');
       const scConfig = host.querySelector('#scConfig');
       const syncEnabled = () => {
@@ -7425,7 +7751,6 @@
       host.querySelector('#scSave').onclick = () => saveServerChan(host, false);
       host.querySelector('#scSaveTest').onclick = () => saveServerChan(host, true);
       host.querySelector('#scClear')?.addEventListener('click', () => {
-        closeModal();
         confirmRoomAction(
           tr('settings.serverchan.clearTitle', '解绑 ServerChan推送'),
           tr('settings.serverchan.clearBody', '将删除本机保存的 Webhook 地址并关闭推送。'),
@@ -7438,7 +7763,6 @@
             } catch { }
           });
       });
-    }, 'serverchan-modal');
   }
 
   async function saveServerChan(host, testAfter) {
@@ -7465,7 +7789,6 @@
       } else {
         toast(tr('settings.serverchan.saved', 'ServerChan 推送配置已保存'));
       }
-      closeModal();
       if (state.page === 'settings') renderSettings();
     } catch (e) {
       toast(e.message || tr('settings.serverchan.saveFailed', '保存失败'), 'err');
@@ -8344,10 +8667,6 @@
             <div class="switch ${s.barClockNoBlink ? 'on' : ''}" data-switch="barClockNoBlink"></div>
           </div>
           <div class="setting-item">
-            <div><div class="setting-title">${tr('widgets.title', '自定义显示模块')}</div><div class="setting-sub">${tr('widgets.sub', '在底栏或角色上显示本机服务提供的图片')}</div></div>
-            <button class="btn ghost" id="widgetManage">${tr('widgets.manage', '管理')}</button>
-          </div>
-          <div class="setting-item">
             <div><div class="setting-title">${tr('settings.window.hideRemoteBars.title', '隐藏远程角色底栏')}</div><div class="setting-sub">${tr('settings.window.hideRemoteBars.sub', '只隐藏联机角色的昵称条和手部压条，角色本体与表情气泡保持显示；隐藏后仍可通过快捷键恢复')}</div></div>
             <div class="switch ${s.hideRemoteBars ? 'on' : ''}" data-switch="hideRemoteBars"></div>
           </div>
@@ -8764,7 +9083,7 @@
             </div>
           </div>
           ${isLogged() ? `
-          <div class="setting-item">
+          <div class="setting-item" data-setting-row="leaderboard">
             <div><div class="setting-title">${tr('settings.leaderboard.title', '社区排行榜')}</div><div class="setting-sub">${tr('settings.leaderboard.sub', '数据来自社区第三方收集，不代表库洛官方数据；可随时暂停或退出')}${lb.consent === 'accepted:1' && !lb.canParticipate ? tr('settings.leaderboard.noRole', '；当前账号未绑定游戏角色，暂不能参与') : ''}</div></div>
             <div class="setting-content">
               <span class="muted" style="font-size:12px">${lb.consent === 'declined'
@@ -8780,25 +9099,10 @@
               ${lb.consent === 'accepted:1' ? `<button class="btn ghost" id="leaderboardPauseBtn">${lb.paused ? tr('settings.leaderboard.resume', '恢复上传') : tr('settings.leaderboard.pause', '暂停上传')}</button>` : ''}
               ${lb.consent === 'accepted:1' ? `<button class="btn danger" id="leaderboardWithdrawBtn">${tr('settings.leaderboard.withdraw', '退出排行榜')}</button>` : ''}
             </div>
-          </div>
-          <div class="setting-item" data-guide="guide-push" data-guide-name="${esc(tr('guide.link.push', 'ServerChan'))}">
-            <div><div class="setting-title">${tr('settings.serverchan.title', 'ServerChan推送')}</div><div class="setting-sub">${tr('settings.serverchan.sub', '向你的 Webhook 发送 start/exit/chest；支持 ServerChan、TappoHang 个人链接或本地服务')}</div></div>
-            <div class="setting-content" style="flex-wrap:wrap;justify-content:flex-end">
-              <span class="muted" style="font-size:12px">${sc.enabled
-                ? (sc.hasUrl ? `${tr('settings.serverchan.stateOn', '已启用')} · ${esc(sc.maskedUrl || '')}` : tr('settings.serverchan.stateNoUrl', '已启用但未配置地址'))
-                : (sc.hasUrl ? tr('settings.serverchan.stateOff', '已保存，未启用') : tr('settings.serverchan.stateEmpty', '未配置'))}</span>
-              ${sc.lastStatus ? `<span class="muted" style="font-size:12px">${esc(tr('settings.serverchan.last', '最近：{v}', { v: sc.lastDetail || sc.lastStatus }))}</span>` : ''}
-              <button class="btn ghost" id="serverChanConfigBtn">${tr('settings.serverchan.config', '配置')}</button>
-              <button class="btn ghost" id="serverChanTestBtn" ${sc.hasUrl ? '' : 'disabled'}>${tr('settings.serverchan.test', '发送测试')}</button>
-            </div>
           </div>` : `
-          <div class="setting-item">
+          <div class="setting-item" data-setting-row="leaderboard">
             <div><div class="setting-title">${tr('settings.leaderboard.title', '社区排行榜')}</div><div class="setting-sub">${tr('settings.leaderboard.loginRequired', '登录后可参与社区排行榜')}</div></div>
             <div class="setting-content"><span class="muted" style="font-size:12px">${tr('settings.leaderboard.loginState', '登录后可用')}</span></div>
-          </div>
-          <div class="setting-item">
-            <div><div class="setting-title">${tr('settings.serverchan.title', 'ServerChan推送')}</div><div class="setting-sub">${tr('settings.serverchan.loginRequired', '登录后才会自动发送推送；游客/未登录时已禁用')}</div></div>
-            <div class="setting-content"><span class="muted" style="font-size:12px">${tr('settings.serverchan.stateLoginRequired', '未登录')}</span></div>
           </div>`}
           <div class="setting-item">
             <div><div class="setting-title">${tr('settings.other.logs.title', '日志与数据')}</div><div class="setting-sub">%LOCALAPPDATA%\\WuwatappoNative</div></div>
@@ -8847,7 +9151,7 @@
           <span class="muted" id="updateCheckStatus"></span>
         </div>
       </div>`);
-    groupSettingsDom();
+    organizeSettingsPages();
 
     document.getElementById('updateDismiss')?.addEventListener('click', () => {
       state.updateDismissed = true;
@@ -8888,8 +9192,6 @@
           } catch { }
         });
     });
-    document.getElementById('widgetManage')?.addEventListener('click', showWidgets);
-    document.getElementById('serverChanConfigBtn')?.addEventListener('click', showServerChanModal);
     document.getElementById('serverChanTestBtn')?.addEventListener('click', async () => {
       const button = document.getElementById('serverChanTestBtn');
       button.disabled = true;

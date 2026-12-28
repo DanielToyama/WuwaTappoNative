@@ -305,10 +305,10 @@ internal static class Program
 
                     string initial = await core.ExecuteScriptAsync(@"
                       (() => {
-                        const group = document.getElementById('settings-group-theme');
-                        if (group) group.open = true;
+                        document.querySelector('.settings-card[data-page=""theme""]')?.click();
                         const section = document.getElementById('themeSection');
-                        if (section) section.scrollIntoView({ block: 'start' });
+                        const scroller = document.querySelector('.settings-scroll');
+                        if (section && scroller) scroller.scrollTop = 0;
                         const rows = [...document.querySelectorAll('.theme-preset-row')];
                         return JSON.stringify({
                           seedError: window.__uiSmokeSeedError || '',
@@ -433,8 +433,7 @@ internal static class Program
                     // 头饰微调：缩放/旋转保存、方向按钮保留 transform、归零同时复位四项并清掉脏值恢复。
                     await core.ExecuteScriptAsync(@"
                       (() => {
-                        const group = document.getElementById('settings-group-window');
-                        if (group) group.open = true;
+                        document.querySelector('.settings-card[data-page=""window""]')?.click();
                         const set = (id, value) => {
                           const el = document.getElementById(id);
                           if (!el) return;
@@ -445,7 +444,6 @@ internal static class Program
                         set('accOffsetY', 0);
                         set('accScale', 150);
                         set('accRotation', 30);
-                        document.getElementById('settings-group-window')?.scrollIntoView({ block: 'start' });
                       })()");
                     await Task.Delay(500);
                     string accInitial = await core.ExecuteScriptAsync(@"
@@ -1455,43 +1453,59 @@ internal static class Program
                         tabs: [...document.querySelectorAll('.tab span')].map(x => x.textContent.trim()),
                         title: document.getElementById('pageTitle')?.textContent || '',
                         locale: document.getElementById('setLocale')?.value || '',
-                        groups: [...document.querySelectorAll('.settings-group-title')].map(x => x.textContent.trim())
+                        cards: [...document.querySelectorAll('.settings-card-title')].map(x => x.textContent.trim()),
+                        basic: document.querySelector('#settingsHome .settings-group-title')?.textContent?.trim() || '',
+                        pages: document.querySelectorAll('.settings-page').length
                       }))()");
                     var enUi = JsonNode.Parse(JsonSerializer.Deserialize<string>(enUiJson)!)!.AsObject();
                     var enTabs = enUi["tabs"]!.AsArray().Select(x => x!.GetValue<string>()).ToArray();
-                    var enGroups = enUi["groups"]!.AsArray().Select(x => x!.GetValue<string>()).ToArray();
+                    var enCards = enUi["cards"]!.AsArray().Select(x => x!.GetValue<string>()).ToArray();
                     if (enUi["lang"]!.GetValue<string>() != "en"
                         || !enTabs.Contains("Bag") || !enTabs.Contains("Settings") || !enTabs.Contains("Custom companions")
                         || enUi["title"]!.GetValue<string>() != "Settings"
                         || enUi["locale"]!.GetValue<string>() != "en"
-                        || !enGroups.Contains("Basic helpers") || !enGroups.Contains("Account & redemption"))
-                        throw new InvalidOperationException("English i18n preview did not translate chrome/settings groups: " + enUiJson);
-                    await core.ExecuteScriptAsync("document.getElementById('serverChanConfigBtn')?.click()");
+                        || enUi["basic"]!.GetValue<string>() != "Basic helpers"
+                        || enUi["pages"]!.GetValue<int>() != 9
+                        || !enCards.Contains("Account & redemption") || !enCards.Contains("Pet & window"))
+                        throw new InvalidOperationException("English i18n preview did not translate chrome/settings cards: " + enUiJson);
+                    await core.ExecuteScriptAsync(@"
+                      (() => {
+                        document.querySelector('.settings-card[data-page=""program""]')?.click();
+                        const fold = document.getElementById('settings-fold-serverchan');
+                        if (fold) fold.open = true;
+                      })()");
                     await Task.Delay(250);
                     string scModalJson = await core.ExecuteScriptAsync(@"
-                      (() => JSON.stringify({
-                        title: document.querySelector('#modalHost .about-title')?.textContent || '',
-                        url: !!document.getElementById('scUrl'),
-                        save: !!document.getElementById('scSave'),
-                        test: !!document.getElementById('scSaveTest'),
-                        help: document.getElementById('scHelp')?.getAttribute('href') || '',
-                        enabledFirst: (() => {
-                          const e = document.getElementById('scEnabled');
-                          const u = document.getElementById('scUrl');
-                          return !!(e && u && (e.compareDocumentPosition(u) & Node.DOCUMENT_POSITION_FOLLOWING));
-                        })(),
-                        configDisabled: document.getElementById('scConfig')?.classList.contains('sc-config--disabled') || false,
-                        urlDisabled: !!document.getElementById('scUrl')?.disabled
-                      }))()");
+                      (() => {
+                        const fold = document.getElementById('settings-fold-serverchan');
+                        return JSON.stringify({
+                          modalHidden: document.getElementById('modalHost')?.classList.contains('hidden') || false,
+                          inFold: !!fold?.querySelector('#scUrl'),
+                          summary: fold?.querySelector('.settings-fold-title')?.textContent || '',
+                          url: !!document.getElementById('scUrl'),
+                          save: !!document.getElementById('scSave'),
+                          test: !!document.getElementById('scSaveTest'),
+                          help: document.getElementById('scHelp')?.getAttribute('href') || '',
+                          enabledFirst: (() => {
+                            const e = document.getElementById('scEnabled');
+                            const u = document.getElementById('scUrl');
+                            return !!(e && u && (e.compareDocumentPosition(u) & Node.DOCUMENT_POSITION_FOLLOWING));
+                          })(),
+                          configDisabled: document.getElementById('scConfig')?.classList.contains('sc-config--disabled') || false,
+                          urlDisabled: !!document.getElementById('scUrl')?.disabled
+                        });
+                      })()");
                     var scModal = JsonNode.Parse(JsonSerializer.Deserialize<string>(scModalJson)!)!.AsObject();
-                    if (!scModal["title"]!.GetValue<string>().Contains("ServerChan", StringComparison.Ordinal)
+                    if (!scModal["modalHidden"]!.GetValue<bool>()
+                        || !scModal["inFold"]!.GetValue<bool>()
+                        || !scModal["summary"]!.GetValue<string>().Contains("ServerChan", StringComparison.Ordinal)
                         || !scModal["url"]!.GetValue<bool>() || !scModal["save"]!.GetValue<bool>()
                         || !scModal["test"]!.GetValue<bool>()
                         || !scModal["help"]!.GetValue<string>().Contains("serverchan-push-ai-prompt.md", StringComparison.Ordinal)
                         || !scModal["enabledFirst"]!.GetValue<bool>()
                         || !scModal["configDisabled"]!.GetValue<bool>()
                         || !scModal["urlDisabled"]!.GetValue<bool>())
-                        throw new InvalidOperationException("ServerChan settings modal did not render: " + scModalJson);
+                        throw new InvalidOperationException("ServerChan settings fold did not embed its configuration inline: " + scModalJson);
                     await core.ExecuteScriptAsync("document.getElementById('scEnabled')?.click()");
                     await Task.Delay(150);
                     string scEnabledJson = await core.ExecuteScriptAsync(@"
@@ -1502,8 +1516,7 @@ internal static class Program
                     var scEnabled = JsonNode.Parse(JsonSerializer.Deserialize<string>(scEnabledJson)!)!.AsObject();
                     if (scEnabled["configDisabled"]!.GetValue<bool>() || scEnabled["urlDisabled"]!.GetValue<bool>())
                         throw new InvalidOperationException("Enabling ServerChan must unlock the configuration fields: " + scEnabledJson);
-                    await core.ExecuteScriptAsync("document.getElementById('scCancel')?.click()");
-                    Console.WriteLine("PASS: ServerChan settings row opens its webhook configuration modal.");
+                    Console.WriteLine("PASS: ServerChan settings fold embeds its configuration inline and unlocks fields when enabled.");
 
                     var jaLoaded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                     core.NavigationCompleted += (_, ev) => jaLoaded.TrySetResult(ev.IsSuccess);
@@ -1516,17 +1529,19 @@ internal static class Program
                         tabs: [...document.querySelectorAll('.tab span')].map(x => x.textContent.trim()),
                         title: document.getElementById('pageTitle')?.textContent || '',
                         locale: document.getElementById('setLocale')?.value || '',
-                        groups: [...document.querySelectorAll('.settings-group-title')].map(x => x.textContent.trim())
+                        cards: [...document.querySelectorAll('.settings-card-title')].map(x => x.textContent.trim()),
+                        basic: document.querySelector('#settingsHome .settings-group-title')?.textContent?.trim() || ''
                       }))()");
                     var jaUi = JsonNode.Parse(JsonSerializer.Deserialize<string>(jaUiJson)!)!.AsObject();
                     var jaTabs = jaUi["tabs"]!.AsArray().Select(x => x!.GetValue<string>()).ToArray();
-                    var jaGroups = jaUi["groups"]!.AsArray().Select(x => x!.GetValue<string>()).ToArray();
+                    var jaCards = jaUi["cards"]!.AsArray().Select(x => x!.GetValue<string>()).ToArray();
                     if (jaUi["lang"]!.GetValue<string>() != "ja"
                         || !jaTabs.Contains("バッグ") || !jaTabs.Contains("設定") || !jaTabs.Contains("カスタムコンパニオン")
                         || jaUi["title"]!.GetValue<string>() != "設定"
                         || jaUi["locale"]!.GetValue<string>() != "ja"
-                        || !jaGroups.Contains("基本補助") || !jaGroups.Contains("アカウントと交換"))
-                        throw new InvalidOperationException("Japanese i18n preview did not translate chrome/settings groups: " + jaUiJson);
+                        || jaUi["basic"]!.GetValue<string>() != "基本補助"
+                        || !jaCards.Contains("アカウントと交換") || !jaCards.Contains("ペットとウィンドウ"))
+                        throw new InvalidOperationException("Japanese i18n preview did not translate chrome/settings cards: " + jaUiJson);
 
                     string roundTripJson = await core.ExecuteScriptAsync(@"
                       (() => {

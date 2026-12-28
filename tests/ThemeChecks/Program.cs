@@ -3205,13 +3205,13 @@ internal static class Program
             "The settings page must expose the keep-slot/auto-fill position strategy.");
         Assert(web.Contains("id=\"roomPositionSettingsBtn\"", StringComparison.Ordinal) &&
                web.Contains("openPositionStrategySettings", StringComparison.Ordinal) &&
-               web.Contains("settings-group-flash", StringComparison.Ordinal) &&
+               web.Contains("flashSettingsRow", StringComparison.Ordinal) &&
                i18n.Contains("room.positionStrategy.open", StringComparison.Ordinal),
             "The multiplayer page must link to the pet position group and highlight it.");
-        Assert(web.Contains("body.appendChild(gameModeBox)", StringComparison.Ordinal) &&
-               web.Contains("dataset.groupId === 'window'", StringComparison.Ordinal) &&
-               web.Contains("gameRule", StringComparison.Ordinal),
-            "The game-mode block and its process rules must move to the bottom of the Pet & window group.");
+        Assert(web.Contains("settings-fold-gameMode", StringComparison.Ordinal) &&
+               web.Contains("data-page=\"window\"", StringComparison.Ordinal) &&
+               web.Contains("gameRuleItem", StringComparison.Ordinal),
+            "The game-mode block and its process rules must move into the Pet & window page's fold.");
 
         Console.WriteLine("PASS: grid cells use the uniform selection box and the main pet has a dedicated tray toggle.");
     }

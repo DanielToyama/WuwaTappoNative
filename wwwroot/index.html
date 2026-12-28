@@ -133,8 +133,8 @@
       window.chrome.webview = {
         addEventListener(type, fn) { if (type === 'message') listeners.push(fn); },
         postMessage(msg) {
-          const reply = data => listeners.forEach(fn => {
-            try { fn({ data: { id: msg.id, ok: true, data } }); } catch { }
+          const reply = (data, ok = true) => listeners.forEach(fn => {
+            try { fn({ data: { id: msg.id, ok, data, error: ok ? undefined : String(data ?? '操作失败') } }); } catch { }
           });
           if (msg.cmd === 'boot') {
             reply(buildPreviewBoot());
@@ -398,6 +398,71 @@
           }
           else if (msg.cmd === 'synthesize') {
             reply({ asset_id: 101 });
+          }
+          else if (msg.cmd === 'hotkeys.save') {
+            const hotkeys = { ...(msg.data?.hotkeys || {}) };
+            previewSettings = { ...previewSettings, hotkeys };
+            savePreviewSettings();
+            reply({ ok: true, hotkeys });
+          }
+          else if (msg.cmd === 'widgets.list') {
+            reply([]);
+          }
+          else if (msg.cmd === 'widgets.save') {
+            reply(true);
+          }
+          else if (msg.cmd === 'widgets.preview') {
+            reply('预览模式未接入模块服务（真实面板会请求本机 HTTP 服务）', false);
+          }
+          else if (msg.cmd === 'theme.preview' || msg.cmd === 'theme.preview.clear') {
+            reply({ ok: true });
+          }
+          else if (msg.cmd === 'serverchan.status' || msg.cmd === 'serverchan.save' || msg.cmd === 'serverchan.clear') {
+            reply({ enabled: false, hasUrl: false, maskedUrl: '', notifyOnStart: true, notifyOnExit: true, notifyOnChest: false, regionScope: 'all', lastStatus: '', lastError: '', lastAttemptMs: 0 });
+          }
+          else if (msg.cmd === 'serverchan.test') {
+            reply({ ok: true, detail: '预览模式：模拟发送成功' });
+          }
+          else if (msg.cmd === 'appearance.offset') {
+            const data = msg.data || {};
+            const boot = buildPreviewBoot();
+            const acc = boot.appearance || (boot.appearance = {});
+            if (data.reset) {
+              acc.accessoryOffsetX = 0; acc.accessoryOffsetY = 0;
+              acc.accessoryScalePercent = 100; acc.accessoryRotationDegrees = 0;
+            } else {
+              if (data.dx != null) acc.accessoryOffsetX = Math.max(-160, Math.min(160, Number(acc.accessoryOffsetX || 0) + Number(data.dx || 0)));
+              if (data.dy != null) acc.accessoryOffsetY = Math.max(-160, Math.min(160, Number(acc.accessoryOffsetY || 0) + Number(data.dy || 0)));
+              if (data.x != null) acc.accessoryOffsetX = Number(data.x || 0);
+              if (data.y != null) acc.accessoryOffsetY = Number(data.y || 0);
+              if (data.scale != null) acc.accessoryScalePercent = Math.max(25, Math.min(175, Number(data.scale || 100)));
+              if (data.rotation != null) acc.accessoryRotationDegrees = Math.max(-180, Math.min(180, Number(data.rotation || 0)));
+            }
+            reply({ x: acc.accessoryOffsetX, y: acc.accessoryOffsetY, scale: acc.accessoryScalePercent, rotation: acc.accessoryRotationDegrees, accessoryId: acc.accessoryAssetId, boot });
+          }
+          else if (msg.cmd === 'user.refresh') {
+            reply(buildPreviewBoot());
+          }
+          else if (msg.cmd === 'clicks.boost') {
+            const boot = buildPreviewBoot();
+            boot.auth.clicks = Number(boot.auth.clicks || 0) + 10000;
+            boot.auth.clickTotal = Number(boot.auth.clickTotal || 0) + 10000;
+            reply({ accepted: true, clicks: boot.auth.clicks, clickTotal: boot.auth.clickTotal, clickConsume: boot.auth.clickConsume || 0, boot });
+          }
+          else if (msg.cmd === 'update.check') {
+            reply({ update: null });
+          }
+          else if (msg.cmd === 'update.download' || msg.cmd === 'update.cancel' || msg.cmd === 'update.install') {
+            reply({ ok: true });
+          }
+          else if (msg.cmd === 'compatibility.check') {
+            reply(null);
+          }
+          else if (msg.cmd === 'open.log' || msg.cmd === 'room.resetOrder' || msg.cmd === 'guest.set' || msg.cmd === 'ui.newbieGuideShown' || msg.cmd === 'leaderboard.pause' || msg.cmd === 'leaderboard.withdraw' || msg.cmd === 'logout') {
+            reply({ ok: true });
+          }
+          else if (msg.cmd === 'redeem') {
+            reply('预览模式未接入真实兑换', false);
           }
           else reply(null);
         },
