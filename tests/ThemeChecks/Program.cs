@@ -42,6 +42,7 @@ internal static class Program
             CheckKeyboardTheme();
             CheckAccessoryTransform();
             CheckCompressionAndCache();
+            CheckAtlasAliasResolution();
             CheckThemePresetPayloadMapping();
             CheckPresetsAndRotation();
             CheckLegacyPresetFile();
@@ -1573,6 +1574,25 @@ internal static class Program
         Assert(smallName.EndsWith(".png", StringComparison.OrdinalIgnoreCase), "Small PNG should stay PNG.");
         Assert(File.Exists(Path.Combine(ThemeBackgroundStore.Dir, smallName)), "Small image must be saved in cache.");
 
+        // 系统文件选择器直接选中的图片也必须走同一套校验/压缩/落盘路径。
+        string pickSource = Path.Combine(Path.GetTempPath(), "wuwa-theme-pick-" + Guid.NewGuid().ToString("N") + ".png");
+        File.WriteAllBytes(pickSource, small);
+        try
+        {
+            string pickedName = ThemeBackgroundStore.SaveFile(pickSource);
+            Assert(pickedName.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
+                   && File.Exists(Path.Combine(ThemeBackgroundStore.Dir, pickedName)),
+                "SaveFile must save a small PNG into the theme cache.");
+        }
+        finally { try { File.Delete(pickSource); } catch { } }
+        string pickText = Path.Combine(Path.GetTempPath(), "wuwa-theme-pick-" + Guid.NewGuid().ToString("N") + ".txt");
+        File.WriteAllText(pickText, "not an image");
+        bool rejectedText = false;
+        try { ThemeBackgroundStore.SaveFile(pickText); }
+        catch (InvalidDataException) { rejectedText = true; }
+        finally { try { File.Delete(pickText); } catch { } }
+        Assert(rejectedText, "SaveFile must reject non-image extensions.");
+
         string orphan = ThemeBackgroundStore.SaveDataUrl("data:image/png;base64," + Convert.ToBase64String(TinyPng(2)));
         ThemeBackgroundStore.CleanupOrphans(new[] { smallName });
         Assert(!File.Exists(Path.Combine(ThemeBackgroundStore.Dir, orphan)), "Unreferenced theme file must be cleaned.");
@@ -1591,6 +1611,43 @@ internal static class Program
             "Chunk-uploaded >4MB image must be compressed before landing in the cache.");
         Console.WriteLine("PASS: theme.image chunk upload of >4MB image commits a compressed cache file.");
         Console.WriteLine("PASS: cache cleanup removes unreferenced files and keeps referenced files.");
+    }
+
+    static void CheckAtlasAliasResolution()
+    {
+        // 官方目录重排 id 后，旧图鉴接口的 1583/1584 要映射到新目录 3222/3225 并命中正片。
+        var catalog = new Catalog();
+        var root = JsonNode.Parse("""
+        {
+          "accessory": {
+            "3223": { "url": "accessory/new-a.png", "offset_x": 0, "offset_y": 0 },
+            "3224": { "url": "accessory/new-b.png", "offset_x": 0, "offset_y": 0 }
+          },
+          "accessory_atlas": {
+            "3222": { "height_light_id": 3223, "url": "accessory_atlas/new-a.png" },
+            "3225": { "height_light_id": 3224, "url": "accessory_atlas/new-b.png" }
+          }
+        }
+        """);
+        Invoke(catalog, "Parse", root);
+        Assert(catalog.ResolveAtlasId("accessory_atlas", 1583) == 3222
+               && catalog.ResolveAtlasId("accessory_atlas", 1584) == 3225,
+            "Legacy atlas accessory ids 1583/1584 must alias to rekeyed catalog ids 3222/3225.");
+        Assert(catalog.FindAtlas("accessory_atlas", 1583)?.HeightLightId == 3223
+               && catalog.FindAtlas("accessory_atlas", 1584)?.HeightLightId == 3224,
+            "Aliased atlas entries must resolve to the new main accessory ids.");
+        Assert(catalog.AtlasThumb("accessory_atlas", 1583).EndsWith("accessory_atlas/new-a.png", StringComparison.Ordinal)
+               && catalog.AtlasThumb("accessory_atlas", 1584).EndsWith("accessory_atlas/new-b.png", StringComparison.Ordinal),
+            "Aliased atlas thumbnails must resolve to the rekeyed CDN images.");
+        Assert(catalog.ResolveAtlasId("accessory_atlas", 3222) == 3222,
+            "Current atlas ids must resolve unchanged.");
+        Assert(catalog.ThumbUrl("accessory", "accessory_1108.png").EndsWith("accessory_atlas/accessory_1108.png", StringComparison.Ordinal),
+            "Catalog thumbnail must fall back to asset_name CDN path when the atlas id is missing.");
+        string panel = ReadRepoSource("src", "Ui", "PanelWindow.cs");
+        Assert(panel.Contains("_ownedAssetIdByName.TryGetValue(BagAssetKey(assetName), out long bagId)", StringComparison.Ordinal)
+                && panel.Contains("if (string.IsNullOrEmpty(thumb)) thumb = _app.Catalog.ThumbUrl(baseType, assetName);", StringComparison.Ordinal),
+            "Atlas loading must match owned items by asset_name and fall back to asset_name thumbnails.");
+        Console.WriteLine("PASS: rekeyed official accessory atlas ids resolve and unresolved rows are skipped.");
     }
 
     static void CheckThemePresetPayloadMapping()
@@ -2781,7 +2838,37 @@ internal static class Program
             "Invalid server time must fall back to 30 minutes.");
         Assert(ChestCooldownPolicy.Compute(now, now + 99 * 60 * 60_000) == TimeSpan.FromHours(6),
             "Chest cooldown must be capped to avoid a bad server timestamp blocking forever.");
-        Console.WriteLine("PASS: chest 70006 cooldown is 30min floor, follows server timestamp and caps at 6h.");
+        // 官方把 0/缺失的宝箱时间戳视为“未生成但已可开启”：按钮常显可点击，绘制宝箱按钮而不是 --:-- 气泡。
+        Assert(PetComposer.ChestReady(0, now) && PetComposer.ChestReady(-1, now),
+            "Zero/negative chest timestamp must be treated as ready to generate/open.");
+        Assert(PetComposer.ChestVisible(0, now, alwaysShow: false, hovering: false),
+            "Ungenerated chest button must be visible without hover when AlwaysShowChest is off.");
+        Assert(!PetComposer.ChestVisible(now + 60_000, now, alwaysShow: false, hovering: false)
+               && PetComposer.ChestVisible(now + 60_000, now, alwaysShow: true, hovering: false)
+               && PetComposer.ChestVisible(now + 60_000, now, alwaysShow: false, hovering: true),
+            "Future chest timestamps must remain controlled by AlwaysShowChest/hover.");
+        using (var button = new Bitmap(84, 60, PixelFormat.Format32bppPArgb))
+        {
+            using (var g = Graphics.FromImage(button)) g.Clear(Color.FromArgb(255, 255, 0, 255));
+            using var head = ArtTop(Color.FromArgb(200, 80, 120, 220));
+            using var body = ArtTop(Color.FromArgb(200, 180, 90, 60));
+            var frames = new PetFrames { Head1 = head, Head2 = head, Body1 = body, Body2 = body, Body3 = body };
+            var info = new PetComposer.Info
+            {
+                ShowChestLeft = true,
+                ChestLeftTs = 0,
+                NowMs = now,
+                ChestButton = button,
+            };
+            using var bmp = new Bitmap(PetComposer.WindowW, PetComposer.WindowH, PixelFormat.Format32bppPArgb);
+            PetComposer.ComposeInto(bmp, frames, 1, 1, info);
+            var center = new Point(PetComposer.ChestLeftRect.X + PetComposer.ChestLeftRect.Width / 2,
+                PetComposer.ChestLeftRect.Y + PetComposer.ChestLeftRect.Height / 2);
+            var pixel = bmp.GetPixel(center.X, center.Y);
+            Assert(pixel.R > 220 && pixel.G < 40 && pixel.B > 220,
+                $"Ungenerated chest must draw the ready chest button art, got {pixel}.");
+        }
+        Console.WriteLine("PASS: chest 70006 cooldown is 30min floor, follows server timestamp and caps at 6h; ungenerated chest is shown as ready.");
     }
 
     static void CheckClickLedgerAndChestFixes()

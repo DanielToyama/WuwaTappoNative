@@ -49,6 +49,15 @@ public sealed class Catalog
     public readonly Dictionary<long, string> Rarities = new();
     public readonly Dictionary<string, long> AtlasIdByName = new(StringComparer.OrdinalIgnoreCase);
     public readonly Dictionary<string, long> IdByAssetName = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>
+    /// 官方外观目录重排 id 后，旧图鉴接口的 atlas asset_id 与目录不一致时的兼容映射：
+    /// 1583/1584（accessory_1108/1109，飞廉之猩/燎照之骑）在新目录中为 3222/3225。
+    /// </summary>
+    static readonly Dictionary<long, long> AtlasIdAliases = new()
+    {
+        [1583] = 3222,
+        [1584] = 3225,
+    };
     /// <summary>正片 id → 素材文件名（来自图鉴 height_light_id 反查），用于显示名称。</summary>
     public readonly Dictionary<long, string> AssetNameById = new();
     public readonly Dictionary<string, string> DictCharacter = new(StringComparer.OrdinalIgnoreCase);
@@ -413,6 +422,18 @@ public sealed class Catalog
         return "";
     }
 
+    /// <summary>把图鉴接口的旧 atlas id 解析到当前外观目录使用的 atlas id。</summary>
+    public long ResolveAtlasId(string atlasType, long atlasId)
+    {
+        if (!ByType.TryGetValue(atlasType ?? "", out var map)) return atlasId;
+        if (map.ContainsKey(atlasId)) return atlasId;
+        if (AtlasIdAliases.TryGetValue(atlasId, out long mapped) && map.ContainsKey(mapped)) return mapped;
+        return atlasId;
+    }
+
+    public AssetEntry FindAtlas(string atlasType, long atlasId)
+        => Find(atlasType, ResolveAtlasId(atlasType, atlasId));
+
     /// <summary>素材缩略图：先用 asset_name 找到图鉴 asset_id，再取 CDN 目录里的 atlas 图片。</summary>
     public string ThumbUrl(string assetType, string assetName)
     {
@@ -425,7 +446,7 @@ public sealed class Catalog
         };
         if (!string.IsNullOrEmpty(assetName) && AtlasIdByName.TryGetValue(assetName, out var atlasId))
         {
-            var entry = Find(atlasType, atlasId);
+            var entry = FindAtlas(atlasType, atlasId);
             if (entry != null && !string.IsNullOrEmpty(entry.Url)) return CdnUrl(entry.Url);
         }
         return CdnUrl(AtlasPath(assetType, assetName));
@@ -433,7 +454,7 @@ public sealed class Catalog
 
     public string AtlasThumb(string atlasType, long atlasId)
     {
-        var entry = Find(atlasType, atlasId);
+        var entry = FindAtlas(atlasType, atlasId);
         return entry != null && !string.IsNullOrEmpty(entry.Url) ? CdnUrl(entry.Url) : "";
     }
 
@@ -546,7 +567,9 @@ public sealed class Catalog
             {
                 atlasIdByName[assetName] = id;
                 // 图鉴 atlas 条目的 height_light_id 指向正片 id，用于把 asset_name 反查成可渲染的皮肤/配件 id
-                if (ByType.TryGetValue(type, out var atlasMap) && atlasMap.TryGetValue(id, out var atlasEntry) && atlasEntry.HeightLightId > 0)
+                if (ByType.TryGetValue(type, out var atlasMap)
+                    && atlasMap.TryGetValue(ResolveAtlasId(type, id), out var atlasEntry)
+                    && atlasEntry.HeightLightId > 0)
                 {
                     long baseId = atlasEntry.HeightLightId;
                     idByAssetName[assetName] = baseId;

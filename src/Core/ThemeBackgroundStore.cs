@@ -140,6 +140,31 @@ public static class ThemeBackgroundStore
         return SaveBytes(bytes, mime);
     }
 
+    /// <summary>直接保存用户通过系统文件选择器选中的图片，自动压缩超大图片并返回缓存文件名。</summary>
+    public static string SaveFile(string path)
+    {
+        path = (path ?? "").Trim();
+        if (path.Length == 0) throw new InvalidDataException("背景图路径为空");
+        var info = new FileInfo(path);
+        if (!info.Exists) throw new InvalidDataException("背景图文件不存在");
+        if (info.Length <= 0) throw new InvalidDataException("背景图为空");
+        if (info.Length > MaxSourceBytes) throw new InvalidDataException("背景图不能超过 20MB");
+        string ext = info.Extension.ToLowerInvariant();
+        if (ext != ".png" && ext != ".jpg" && ext != ".jpeg" && ext != ".webp" && ext != ".gif")
+            throw new InvalidDataException("只支持 PNG/JPG/WebP/GIF 背景图");
+        byte[] bytes = File.ReadAllBytes(path);
+        if (bytes.Length > CompressThresholdBytes && ext == ".webp")
+            throw new InvalidDataException("WebP 背景图超过 4MB，请压缩后重新选择");
+        string mime = ext switch
+        {
+            ".png" => "image/png",
+            ".gif" => "image/gif",
+            ".webp" => "image/webp",
+            _ => "image/jpeg",
+        };
+        return SaveBytes(bytes, mime);
+    }
+
     public static string BeginUpload(string mime)
     {
         mime = NormalizeMime(mime);

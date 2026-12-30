@@ -47,6 +47,8 @@ public sealed class PanelWindow : Form
     ReleaseInfo _updateInfo;
     bool _updateChecked;
     readonly Dictionary<string, HashSet<long>> _ownedAssets = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>官方旧图鉴 id 与当前目录不一致时，按 asset_name 从背包项取新 asset_id（忽略 .png 大小写）。</summary>
+    readonly Dictionary<string, long> _ownedAssetIdByName = new(StringComparer.OrdinalIgnoreCase);
     CancellationTokenSource _updateDownloadCts;
     string _updateDownloadPath = "";
     string _updateDownloadTag = "";
@@ -1706,6 +1708,29 @@ public sealed class PanelWindow : Form
                 }));
                 return true;
 
+            case "theme.image.pick":
+            {
+                // 通过 WinForms 系统文件对话框选择图片，避免 WebView2 原生 file input 在无边框/管理员窗口下的兼容问题。
+                await Task.Yield();
+                using var dialog = new OpenFileDialog
+                {
+                    Title = Localization.T("theme.bg.pickTitle", "选择背景图片"),
+                    Filter = Localization.T("theme.bg.pickFilter", "图片文件|*.png;*.jpg;*.jpeg;*.webp;*.gif|所有文件|*.*"),
+                    CheckFileExists = true,
+                    Multiselect = false,
+                };
+                if (dialog.ShowDialog(this) != DialogResult.OK)
+                    return new { cancelled = true };
+                string oldName = cfg.ThemeBackgroundImage;
+                string name = ThemeBackgroundStore.SaveFile(dialog.FileName);
+                cfg.ThemeBackgroundImage = name;
+                ConfigStore.Save(cfg);
+                _app.ThemePresets.ClearCurrentPreset();
+                _app.ThemePresets.CleanupImage(oldName);
+                Log.Write("主题背景图已更新 " + name);
+                return new { cancelled = false, name, url = ThemeBackgroundStore.DisplayUrl(name) };
+            }
+
             case "theme.image.begin":
                 return new { uploadId = ThemeBackgroundStore.BeginUpload(ApiClient.ReadString(data["mime"])) };
 
@@ -2714,6 +2739,7 @@ public sealed class PanelWindow : Form
         // 与自动升阶共用 App._bagGate 和只读重试；前端 bagLoadChain 只串行 JS 自己的请求，原生侧还要跨入口。
         var data = await _app.LoadBagAsync();
         _ownedAssets.Clear();
+        _ownedAssetIdByName.Clear();
         var list = new List<object>();
         if (data is JsonArray arr)
         {
@@ -2729,6 +2755,8 @@ public sealed class PanelWindow : Form
                         _ownedAssets[type] = owned = new HashSet<long>();
                     owned.Add(id);
                 }
+                string assetKey = BagAssetKey(assetName);
+                if (id > 0 && assetKey.Length > 0) _ownedAssetIdByName[assetKey] = id;
                 string rarity = ApiClient.ReadString(o["rarity"]).ToLowerInvariant();
                 if (rarity == "") rarity = _app.Catalog.Rarities.TryGetValue(id, out var r) ? r : "common";
                 string display = _app.Catalog.DisplayName(type, assetName);
@@ -2762,6 +2790,13 @@ public sealed class PanelWindow : Form
         _ownedAssetsCuid = auth.Cuid;
         _ownedAssetsAt = DateTimeOffset.UtcNow;
         return new { items = list, count = list.Count };
+    }
+
+    static string BagAssetKey(string assetName)
+    {
+        string key = (assetName ?? "").Trim();
+        if (key.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) key = key[..^4];
+        return key.ToLowerInvariant();
     }
 
     async Task EnsureOwnedAssetsAsync()
@@ -3114,6 +3149,8 @@ public sealed class PanelWindow : Form
         if (!_app.Auth.CanUseOnline) return LoadLocalAtlas(requested);
 
         var data = await _app.Catalog.FetchAtlasAsync(_app.Auth.Api, _app.Cfg.Locale);
+        try { await EnsureOwnedAssetsAsync(); }
+        catch (Exception ex) { Log.Write("图鉴读取背包映射失败 " + ex.Message); }
         var items = new List<object>();
         if (data is JsonArray arr)
         {
@@ -3127,14 +3164,22 @@ public sealed class PanelWindow : Form
                 string assetName = ApiClient.ReadString(o["asset_name"]);
                 string name = _app.Catalog.DisplayName(baseType, assetName);
                 if (string.IsNullOrEmpty(name)) name = StripExt(assetName);
-                long mainId = _app.Catalog.ResolveId(baseType, assetName);
-                var detail = _app.Catalog.Find(baseType, mainId) ?? _app.Catalog.Find(baseType + "_atlas", ApiClient.ReadLong(o["asset_id"]));
+                long atlasId = ApiClient.ReadLong(o["asset_id"]);
+                // 官方同款：已拥有条目优先采用背包返回的新 asset_id，再回退目录/兼容映射。
+                long mainId = 0;
+                if (_ownedAssetIdByName.TryGetValue(BagAssetKey(assetName), out long bagId) && bagId > 0)
+                    mainId = bagId;
+                if (mainId <= 0) mainId = _app.Catalog.ResolveId(baseType, assetName);
+                var detail = _app.Catalog.Find(baseType, mainId) ?? _app.Catalog.FindAtlas(atlasType, atlasId);
                 long gameRoleId = detail?.GameRoleId ?? 0;
                 string roleName = _app.Catalog.RoleNameByRoleId(gameRoleId);
                 if (string.IsNullOrEmpty(roleName)) roleName = _app.Catalog.RoleName(baseType, assetName);
+                // 缩略图先查当前目录；目录重编号未命中时按 asset_name 直接拼 CDN 路径兜底。
+                string thumb = _app.Catalog.AtlasThumb(atlasType, atlasId);
+                if (string.IsNullOrEmpty(thumb)) thumb = _app.Catalog.ThumbUrl(baseType, assetName);
                 items.Add(new
                 {
-                    id = ApiClient.ReadLong(o["asset_id"]),
+                    id = atlasId,
                     mainId,
                     type = baseType,
                     assetName,
@@ -3143,7 +3188,7 @@ public sealed class PanelWindow : Form
                     series = _app.Catalog.SeriesName(baseType, assetName),
                     gameRoleId,
                     roleName,
-                    thumb = _app.Catalog.AtlasThumb(atlasType, ApiClient.ReadLong(o["asset_id"])),
+                    thumb,
                 });
             }
         }

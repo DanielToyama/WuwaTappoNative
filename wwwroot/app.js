@@ -3831,7 +3831,7 @@
             ${slotPicker}
             <div class="modal-actions modal-actions--center" style="display:flex;gap:10px;margin-top:8px;flex-wrap:wrap">
               <button class="btn ghost" id="mClose">${tr('common.close', '关闭')}</button>
-              <button class="btn" id="mLocal">${accessoryEquipped ? tr('bag.unequipLocal', '取消头饰（本地）') : tr('atlas.applyLocal', '应用到本地')}</button>
+              <button class="btn" id="mLocal" ${x.mainId > 0 ? '' : 'disabled'}>${accessoryEquipped ? tr('bag.unequipLocal', '取消头饰（本地）') : tr('atlas.applyLocal', '应用到本地')}</button>
               ${bagItem && x.type !== 'emote' ? `<button class="btn ghost" id="mEquip">${accessoryEquipped ? tr('bag.unequipSync', '取消头饰并同步云端') : tr('bag.equipSync', '装备并同步云端')}</button>` : ''}
               ${emoteStatus?.canUpload ? `<button class="btn ghost" id="mEquipEmote">${tr('atlas.equipOnline', '装备到线上')}</button>` : ''}
             </div>
@@ -3842,6 +3842,7 @@
             h.querySelectorAll('[data-aslot]').forEach(e => e.classList.toggle('selected', e === el));
           });
           h.querySelector('#mLocal').onclick = async () => {
+            if (!x.mainId) { toast(tr('atlas.cannotApply', '该素材暂不支持应用'), 'err'); return; }
             try {
               // 未拥有的配饰也要能取消本地装扮：直接清空本地配饰，而不是重新应用。
               if (accessoryEquipped) {
@@ -8967,7 +8968,8 @@
           <div class="setting-item">
             <div><div class="setting-title">${tr('settings.theme.bg.title', '背景图像')}</div><div class="setting-sub">${tr('settings.theme.bg.sub', '支持 PNG/JPG/WebP/GIF，最大 20MB；超过 4MB 自动压缩并存入主题缓存')}</div></div>
             <div class="setting-content" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-              <input type="file" id="themeBgFile" accept="image/png,image/jpeg,image/webp,image/gif" style="max-width:220px;font-size:12px" />
+              <input type="file" id="themeBgFile" accept="image/png,image/jpeg,image/webp,image/gif" class="hidden" />
+              <button type="button" class="btn ghost" id="themeBgPick">${tr('settings.theme.bg.choose', '选择图片')}</button>
               <button class="btn ghost" id="themeBgClear" ${themeBgSet ? '' : 'disabled'}>${tr('common.remove', '移除')}</button>
               <span class="muted" id="themeBgStatus" style="font-size:12px">${themeBgSet ? tr('settings.theme.bg.set', '已设置背景图') : tr('settings.theme.bg.unset', '未设置')}</span>
             </div>
@@ -9925,6 +9927,39 @@
       if (!enabled) return;
       const source = themeBackgroundSource(state.boot?.settings || {});
       if (source) await maybeAutoApplyImagePalette(source);
+    });
+    document.getElementById('themeBgPick')?.addEventListener('click', async () => {
+      const input = document.getElementById('themeBgFile');
+      if (PREVIEW) {
+        // 预览页没有原生 WebView 桥，继续走浏览器 file input。
+        input?.click();
+        return;
+      }
+      const button = document.getElementById('themeBgPick');
+      if (button?.disabled) return;
+      const oldText = button?.textContent || tr('settings.theme.bg.choose', '选择图片');
+      if (button) { button.disabled = true; button.textContent = tr('settings.theme.bg.picking', '请选择图片…'); }
+      try {
+        // 用 WinForms 系统文件对话框选图并直接落盘，避免 WebView2 原生 file input 的兼容问题。
+        const result = await call('theme.image.pick');
+        if (!result || result.cancelled) return;
+        const url = result.url || '';
+        if (!url) throw new Error(tr('toast.bgSaveFailed', '背景图保存失败'));
+        writeThemeBackgroundLocal('');
+        if (state.boot?.settings) {
+          state.boot.settings.themeBackgroundImage = url;
+          state.boot.settings.themeBackgroundImageSet = true;
+        }
+        if (state.boot?.themeRotation) state.boot.themeRotation.currentPresetId = '';
+        applyTheme(state.boot?.settings || {});
+        updateThemeBackgroundControls();
+        toast(tr('toast.bgSaved', '背景图已保存'));
+        await maybeAutoApplyImagePalette(url);
+      } catch (err) {
+        toast(tr('toast.bgReadFailed', '读取背景图失败：{error}', { error: err?.message || err }), 'err');
+      } finally {
+        if (button) { button.disabled = false; button.textContent = oldText; }
+      }
     });
     document.getElementById('themeBgFile')?.addEventListener('change', async e => {
       const file = e.target.files?.[0];

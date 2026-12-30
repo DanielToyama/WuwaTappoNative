@@ -516,9 +516,9 @@ public sealed class PetWindow : Form
             AccOffsetY = accTransform.Y,
             AccScalePercent = accTransform.ScalePercent,
             AccRotationDegrees = accTransform.RotationDegrees,
-            // 关闭"总是显示宝箱"时：可领取按钮常显；鼠标悬停桌宠时像表情 UI 一样露出倒计时
-            ShowChestLeft = online && leftTs > 0 && (_cfg.AlwaysShowChest || _hovering || leftTs <= now),
-            ShowChestRight = online && rightTs > 0 && (_cfg.AlwaysShowChest || _hovering || rightTs <= now),
+            // 关闭"总是显示宝箱"时：可领取按钮常显；时间戳 0（未生成）也按可开启显示；悬停时露出倒计时。
+            ShowChestLeft = online && PetComposer.ChestVisible(leftTs, now, _cfg.AlwaysShowChest, _hovering),
+            ShowChestRight = online && PetComposer.ChestVisible(rightTs, now, _cfg.AlwaysShowChest, _hovering),
             ChestButton = _chestBtnArt,
             ChestCountdown = _chestBgArt,
             BarColor = barColor,
@@ -1324,8 +1324,8 @@ public sealed class PetWindow : Form
             long left = ApiClient.ReadLong(_auth.UserInfo?["left_treasure_chest"]);
             long right = ApiClient.ReadLong(_auth.UserInfo?["right_treasure_chest"]);
             // 宝箱倒计时没显示时不需要每秒重画整只桌宠。
-            bool showLeft = left > 0 && (_cfg.AlwaysShowChest || _hovering || left <= now);
-            bool showRight = right > 0 && (_cfg.AlwaysShowChest || _hovering || right <= now);
+            bool showLeft = PetComposer.ChestVisible(left, now, _cfg.AlwaysShowChest, _hovering);
+            bool showRight = PetComposer.ChestVisible(right, now, _cfg.AlwaysShowChest, _hovering);
             if (showLeft || showRight) RequestCompose();
         };
         _countdownTimer.Start();
@@ -1505,10 +1505,10 @@ public sealed class PetWindow : Form
         bool online = _auth.CanUseOnline;
         string chest = null;
         bool chestReady = false;
-        if (online && leftTs > 0 && (_cfg.AlwaysShowChest || _hovering || leftTs <= now) && PetComposer.ChestLeftRect.Contains(contentX, y))
-        { chest = "left"; chestReady = leftTs <= now; }
-        else if (online && rightTs > 0 && (_cfg.AlwaysShowChest || _hovering || rightTs <= now) && PetComposer.ChestRightRect.Contains(contentX, y))
-        { chest = "right"; chestReady = rightTs <= now; }
+        if (online && PetComposer.ChestVisible(leftTs, now, _cfg.AlwaysShowChest, _hovering) && PetComposer.ChestLeftRect.Contains(contentX, y))
+        { chest = "left"; chestReady = PetComposer.ChestReady(leftTs, now); }
+        else if (online && PetComposer.ChestVisible(rightTs, now, _cfg.AlwaysShowChest, _hovering) && PetComposer.ChestRightRect.Contains(contentX, y))
+        { chest = "right"; chestReady = PetComposer.ChestReady(rightTs, now); }
         return new HitZone(cat, counter, kb, menu, activate, chest, chestReady);
     }
 

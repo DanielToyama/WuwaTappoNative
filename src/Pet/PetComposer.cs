@@ -294,6 +294,10 @@ public static class PetComposer
     public static readonly Rectangle ChestLeftRect = new(183, 263, 62, 44);
     public static readonly Rectangle ChestRightRect = new(193, 215, 62, 44);
     const long ChestCycleMs = 30 * 60 * 1000;
+    /// <summary>宝箱时间戳为 0/缺失时表示尚未生成，官方按“已到点可开启”处理。</summary>
+    public static bool ChestReady(long ts, long now) => ts <= 0 || now >= ts;
+    public static bool ChestVisible(long ts, long now, bool alwaysShow, bool hovering)
+        => alwaysShow || hovering || ChestReady(ts, now);
 
     public static Bitmap Compose(PetFrames f, int bodyFrame, int headFrame, Size pixelSize, Info info, double opacity = 1.0)
     {
@@ -972,7 +976,7 @@ public static class PetComposer
     {
         bool has = ts > 0;
         long remain = has ? Math.Max(0, ts - now) : 0;
-        bool ready = has && remain <= 0;
+        bool ready = ChestReady(ts, now);
         double progress = has ? Math.Clamp(1.0 - remain / (double)ChestCycleMs, 0, 1) : 0;
         var box = Scaled(rect, s);
 

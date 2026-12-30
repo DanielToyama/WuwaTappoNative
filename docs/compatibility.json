@@ -1,13 +1,13 @@
 {
   "schema": 1,
   "messageLocked": true,
-  "updatedAt": "2026-12-30T08:26:07Z",
+  "updatedAt": "2026-12-30T09:30:00Z",
   "status": "safe",
-  "message": "官方客户端 1.0.7 引入了设备会话体系；Wuwatappo Native 已适配 1.0.7，建议使用 0.4.8.1。",
-  "messageEn": "Official client 1.0.7 introduced device sessions; Wuwatappo Native now supports 1.0.7. Version 0.4.8.1 is recommended.",
-  "messageJa": "公式クライアント 1.0.7 ではデバイスセッションが導入されました。Wuwatappo Native は 1.0.7 に対応しました。0.4.8.1 を推奨します。",
+  "message": "官方客户端 1.0.7 引入了设备会话体系；Wuwatappo Native 已适配 1.0.7，建议使用 0.4.8.2。",
+  "messageEn": "Official client 1.0.7 introduced device sessions; Wuwatappo Native now supports 1.0.7. Version 0.4.8.2 is recommended.",
+  "messageJa": "公式クライアント 1.0.7 ではデバイスセッションが導入されました。Wuwatappo Native は 1.0.7 に対応しました。0.4.8.2 を推奨します。",
   "native": {
-    "latest": "0.4.8.1",
+    "latest": "0.4.8.2",
     "minSafe": "0.3.5"
   },
   "official": {

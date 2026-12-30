@@ -315,6 +315,8 @@ internal static class Program
                           lsPresets: (localStorage.getItem('wuwa.preview.themePresets.v1') || '').length,
                           lsRotation: (localStorage.getItem('wuwa.preview.themeRotation.v1') || '').length,
                           rows: rows.length,
+                          bgPick: !!document.getElementById('themeBgPick'),
+                          bgFileHidden: !!document.getElementById('themeBgFile')?.classList.contains('hidden'),
                           names: rows.map(r => r.querySelector('.theme-preset-name')?.textContent || ''),
                           deleteIds: rows.map(r => r.querySelector('[data-theme-preset-delete]')?.dataset.themePresetDelete || ''),
                           applyIds: rows.map(r => r.querySelector('[data-theme-preset-apply]')?.dataset.themePresetApply || '')
@@ -326,6 +328,8 @@ internal static class Program
                         throw new InvalidOperationException("Preview seed failed: " + initialState["seedError"]);
                     if (initialState["rows"]!.GetValue<int>() != 2)
                         throw new InvalidOperationException("Expected 2 seeded theme presets, got " + initialState["rows"]);
+                    if (!initialState["bgPick"]!.GetValue<bool>() || !initialState["bgFileHidden"]!.GetValue<bool>())
+                        throw new InvalidOperationException("Theme background image picker button/hidden file input missing: " + initial);
                     var names = initialState["names"]!.AsArray().Select(n => n!.GetValue<string>()).ToArray();
                     if (names[0] != "说的是" || names[1] != "是的是的是的")
                         throw new InvalidOperationException("Preset names rendered incorrectly: " + string.Join(" | ", names));
