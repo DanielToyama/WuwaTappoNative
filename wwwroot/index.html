@@ -73,6 +73,19 @@
       let previewRotation = { enabled: false, intervalMinutes: 30, currentPresetId: '', lastAppliedMs: 0 };
       let previewAppearanceRotation = { enabled: false, intervalMinutes: 30, characterIds: [], accessoryIds: [], lastAppliedUtcMs: 0 };
       let previewCompanions = null;
+      let previewAuthSleeping = params.get('sleeping') === '1';
+      let previewDevices = [
+        { deviceId: 'preview-device-local', name: 'PREVIEW-PC', platform: 'windows', lastActiveAt: Date.now() },
+        { deviceId: 'preview-device-other', name: 'Laptop-Other', platform: 'windows', lastActiveAt: Date.now() - 86400000 },
+      ];
+      const previewDevicePayload = () => ({
+        devices: previewDevices.map(d => ({ ...d, lastActiveAt: d.lastActiveAt || null })),
+        count: previewDevices.length,
+        limit: 2,
+        activeDeviceId: previewAuthSleeping ? 'preview-device-other' : 'preview-device-local',
+        pendingDeviceId: '',
+        localDeviceId: 'preview-device-local',
+      });
       try { previewSettings = JSON.parse(localStorage.getItem(previewSettingsKey) || '{}') || {}; } catch { previewSettings = {}; }
       try { previewPresets = JSON.parse(localStorage.getItem(previewPresetsKey) || '[]') || []; } catch { previewPresets = []; }
       try { previewRotation = { ...previewRotation, ...(JSON.parse(localStorage.getItem(previewRotationKey) || '{}') || {}) }; } catch { }
@@ -113,6 +126,15 @@
         if (!previewCompanions && mode === 'companion')
           previewCompanions = Array.isArray(boot.companions) ? boot.companions.slice() : [];
         boot.companions = previewCompanions || [];
+        boot.auth = {
+          ...(boot.auth || {}),
+          state: previewAuthSleeping ? 'sleeping' : (boot.auth?.state || 'valid'),
+          onlineAvailable: !previewAuthSleeping,
+          deviceSleeping: previewAuthSleeping,
+          activeDeviceId: previewAuthSleeping ? 'preview-device-other' : (boot.auth?.activeDeviceId || 'preview-device-local'),
+          localDeviceId: 'preview-device-local',
+          localDeviceName: 'PREVIEW-PC',
+        };
         try {
           const image = localStorage.getItem(previewImageKey) || '';
           boot.settings.themeBackgroundImage = image;
@@ -442,6 +464,25 @@
           }
           else if (msg.cmd === 'user.refresh') {
             reply(buildPreviewBoot());
+          }
+          else if (msg.cmd === 'auth.activate') {
+            previewAuthSleeping = false;
+            reply(buildPreviewBoot());
+          }
+          else if (msg.cmd === 'devices.list') {
+            reply(previewDevicePayload());
+          }
+          else if (msg.cmd === 'devices.remove') {
+            const id = String(msg.data?.deviceId || '');
+            if (!id) reply('缺少要登出的设备', false);
+            else {
+              previewDevices = previewDevices.filter(d => d.deviceId !== id);
+              reply(previewDevicePayload());
+            }
+          }
+          else if (msg.cmd === 'devices.removePending') {
+            previewDevices = previewDevices.filter(d => d.deviceId !== String(msg.data?.deviceId || ''));
+            reply({ loggedIn: true, nickname: '测试玩家' });
           }
           else if (msg.cmd === 'clicks.boost') {
             const boot = buildPreviewBoot();

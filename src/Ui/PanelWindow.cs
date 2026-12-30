@@ -109,7 +109,9 @@ public sealed class PanelWindow : Form
     {
         string message = code == 90002
             ? Localization.T("room.forcedOtherDevice", "账号已在其他设备登录，房间已断开")
-            : Localization.F("room.forcedClosed", "房间已关闭（{0}）", code);
+            : code == 90003
+                ? Localization.T("room.forcedSleeping", "设备已休眠，请在面板中激活")
+                : Localization.F("room.forcedClosed", "房间已关闭（{0}）", code);
         Push("room.error", new { kind = "forced", message });
         Push("room", _app.RoomState());
     });
@@ -660,10 +662,14 @@ public sealed class PanelWindow : Form
             loggedIn = _app.Auth.IsLoggedIn,
             hasToken = _app.Auth.HasToken,
             onlineAvailable = _app.Auth.CanUseOnline,
+            deviceSleeping = _app.Auth.IsDeviceSleeping,
             state = _app.Auth.StateName,
             stateMessage = _app.Auth.StateMessage,
             lastCheckedAt = _app.Auth.LastCheckedAtMs,
             credentialValid = _app.Auth.LastProbeCredentialValid,
+            activeDeviceId = _app.Auth.ActiveDeviceId,
+            localDeviceId = _app.Auth.LocalDeviceId,
+            localDeviceName = _app.Auth.LocalDeviceName,
             nickname = _app.Auth.Nickname,
             cuid = _app.Auth.Cuid,
             uid = _app.Auth.PlayerId > 0 ? _app.Auth.PlayerId : _app.Auth.UserId,
@@ -1052,12 +1058,52 @@ public sealed class PanelWindow : Form
                 await _app.ReconnectAfterAuthAsync();
                 return BootPayload();
 
+            case "auth.activate":
+                if (!await _app.ActivateDeviceAsync())
+                    throw new ApiException(-1, auth.StateMessage);
+                return BootPayload();
+
+            case "devices.list":
+            {
+                var payload = await auth.GetDevicesAsync();
+                return payload.ToUiPayload(auth.LocalDeviceId);
+            }
+
+            case "devices.remove":
+            {
+                string deviceId = ApiClient.ReadString(data["deviceId"]);
+                await auth.RemoveDeviceAsync(deviceId);
+                var payload = await auth.GetDevicesAsync();
+                return payload.ToUiPayload(auth.LocalDeviceId);
+            }
+
+            case "devices.removePending":
+            {
+                string deviceId = ApiClient.ReadString(data["deviceId"]);
+                await auth.RemovePendingDeviceAndLoginAsync(deviceId);
+                _app.Pet.BeginInvoke(new Action(() => _app.Pet.ApplySettings()));
+                if (auth.CanUseOnline)
+                {
+                    await _app.Room.EnsureLobbyAsync();
+                    await _app.ResumeLastRoomAsync();
+                    _app.CheckAutoChestNow();
+                }
+                return new { loggedIn = true, nickname = auth.Nickname };
+            }
+
             case "login.sendCode":
                 await auth.SendUidCodeAsync(ApiClient.ReadString(data["uid"]));
                 return new { sent = true };
 
             case "login.submit":
-                await auth.LoginWithUidAsync(ApiClient.ReadString(data["uid"]), ApiClient.ReadString(data["code"]));
+                try
+                {
+                    await auth.LoginWithUidAsync(ApiClient.ReadString(data["uid"]), ApiClient.ReadString(data["code"]));
+                }
+                catch (LoginDeviceLimitException limit)
+                {
+                    return new { deviceLimit = limit.Limit.ToUiPayload(auth.LocalDeviceId) };
+                }
                 _app.Pet.BeginInvoke(new Action(() => _app.Pet.ApplySettings()));
                 await _app.Room.EnsureLobbyAsync();
                 await _app.ResumeLastRoomAsync();
@@ -1069,7 +1115,14 @@ public sealed class PanelWindow : Form
                 return new { sent = true };
 
             case "login.phone.submit":
-                await auth.LoginWithPhoneAsync(ApiClient.ReadString(data["phone"]), ApiClient.ReadString(data["code"]));
+                try
+                {
+                    await auth.LoginWithPhoneAsync(ApiClient.ReadString(data["phone"]), ApiClient.ReadString(data["code"]));
+                }
+                catch (LoginDeviceLimitException limit)
+                {
+                    return new { deviceLimit = limit.Limit.ToUiPayload(auth.LocalDeviceId) };
+                }
                 _app.Pet.BeginInvoke(new Action(() => _app.Pet.ApplySettings()));
                 await _app.Room.EnsureLobbyAsync();
                 await _app.ResumeLastRoomAsync();
@@ -1088,8 +1141,15 @@ public sealed class PanelWindow : Form
                 var session = login.ShowLogin(this);
                 if (session == null)
                     throw new ApiException(-1, string.IsNullOrWhiteSpace(login.ErrorMessage) ? "已取消网页登录" : login.ErrorMessage);
-                await auth.LoginWithForeignSessionAsync(
-                    session.Cuid, session.Puid, session.UserId, session.UserName, session.AccessToken);
+                try
+                {
+                    await auth.LoginWithForeignSessionAsync(
+                        session.Cuid, session.Puid, session.UserId, session.UserName, session.AccessToken);
+                }
+                catch (LoginDeviceLimitException limit)
+                {
+                    return new { deviceLimit = limit.Limit.ToUiPayload(auth.LocalDeviceId) };
+                }
                 _app.Pet.BeginInvoke(new Action(() => _app.Pet.ApplySettings()));
                 await _app.Room.EnsureLobbyAsync();
                 await _app.ResumeLastRoomAsync();
@@ -1102,9 +1162,17 @@ public sealed class PanelWindow : Form
                 if (await auth.TryRestoreAsync())
                 {
                     _app.Pet.BeginInvoke(new Action(() => _app.Pet.ApplySettings()));
-                    await _app.Room.EnsureLobbyAsync();
-                    await _app.ResumeLastRoomAsync();
-                    _app.CheckAutoChestNow();
+                    if (auth.CanUseOnline)
+                    {
+                        await _app.Room.EnsureLobbyAsync();
+                        await _app.ResumeLastRoomAsync();
+                        _app.CheckAutoChestNow();
+                    }
+                    return new { loggedIn = true, nickname = auth.Nickname };
+                }
+                if (auth.IsDeviceSleeping)
+                {
+                    _app.Pet.BeginInvoke(new Action(() => _app.Pet.ApplySettings()));
                     return new { loggedIn = true, nickname = auth.Nickname };
                 }
                 throw new ApiException(-1, auth.State == AuthState.Invalid ? "token 无效或已过期" : auth.StateMessage);
@@ -1141,6 +1209,7 @@ public sealed class PanelWindow : Form
                     auth.SetTokenManually(token.Value);
                     restored = await auth.TryRestoreAsync();
                 }
+                if (!restored && auth.IsDeviceSleeping) restored = true;
 
                 // 若 Cookie token 失效/过期，但提取到了海外通行证会话，则自动调用接口重新签发新 Token
                 if (!restored && extracted.ForeignSession != null)
@@ -1151,6 +1220,10 @@ public sealed class PanelWindow : Form
                         await auth.LoginWithForeignSessionAsync(fs.Cuid, fs.Puid, fs.UserId, fs.UserName, fs.AccessToken);
                         restored = true;
                     }
+                    catch (LoginDeviceLimitException limit)
+                    {
+                        return new { deviceLimit = limit.Limit.ToUiPayload(auth.LocalDeviceId) };
+                    }
                     catch (Exception ex)
                     {
                         Log.Write("使用官方海外通行证刷新登录失败：" + ex.Message);
@@ -1160,9 +1233,12 @@ public sealed class PanelWindow : Form
                 if (restored)
                 {
                     _app.Pet.BeginInvoke(new Action(() => _app.Pet.ApplySettings()));
-                    await _app.Room.EnsureLobbyAsync();
-                    await _app.ResumeLastRoomAsync();
-                    _app.CheckAutoChestNow();
+                    if (auth.CanUseOnline)
+                    {
+                        await _app.Room.EnsureLobbyAsync();
+                        await _app.ResumeLastRoomAsync();
+                        _app.CheckAutoChestNow();
+                    }
                     return new { loggedIn = true, nickname = auth.Nickname };
                 }
 

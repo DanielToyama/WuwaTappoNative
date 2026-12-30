@@ -278,6 +278,9 @@ public static class PetComposer
         public Image ChestButton, ChestCountdown;
         public bool Loading;
         public double LoadingPhase;
+        /// <summary>官方 1.0.7 设备休眠形态：闭眼、角色灰度化，左上角冒出 Zzz。</summary>
+        public bool Sleeping;
+        public double SleepingPhase;
         public int AccOffsetX, AccOffsetY;
         public int AccScalePercent = 100, AccRotationDegrees;
         public Color BarColor;
@@ -309,19 +312,26 @@ public static class PetComposer
     static void ComposeInto(Bitmap bmp, PetFrames f, int bodyFrame, int headFrame, Info info, double opacity, FrameCache cache)
     {
         float s = bmp.Width / (float)WindowW;
-        Image head = headFrame == 2 ? f.Head2 ?? f.Head1 : f.Head1;
+        // 休眠时固定使用闭眼帧（Head2），忽略眨眼计时器当前的睁/闭状态。
+        int effectiveHeadFrame = info.Sleeping ? 2 : headFrame;
+        Image head = effectiveHeadFrame == 2 ? f.Head2 ?? f.Head1 : f.Head1;
         Image body = bodyFrame switch { 2 => f.Body2 ?? f.Body1, 3 => f.Body3 ?? f.Body1, _ => f.Body1 };
         var cat = Scaled(CatRect, s);
         if (cache != null && !cache.PrepareFrame(bmp, f, info, s, cat, head, body)) return;
 
         using var g = Graphics.FromImage(bmp);
         Configure(g);
+        // 休眠时所有原有内容整体右移，让横条正左侧腾出按钮位置；窗口本身会同步左移同样像素，
+        // 因此猫、底栏、图标在屏幕上的位置和相对居中关系完全不变。
+        var contentState = g.Save();
+        if (info.Sleeping) g.TranslateTransform(SleepingContentPad * s, 0);
         if (cache == null)
         {
             DrawCharacter(g, s, head, body, f.Accessory, f.AccOffsetX + info.AccOffsetX, f.AccOffsetY + info.AccOffsetY,
-                info.AccScalePercent, info.AccRotationDegrees, cat, info.Mirror);
+                info.AccScalePercent, info.AccRotationDegrees, cat, info.Mirror, info.Sleeping);
         }
-        else cache.PaintCharacter(g, cat);
+        else cache.PaintCharacter(g, cat, info.Sleeping);
+        if (info.Sleeping) DrawSleepingZzz(g, s, info.SleepingPhase, cat);
         DrawOverlays(g, info.Overlays);
         if (info.Selected)
             DrawSelection(g, new RectangleF(cat.X, cat.Y, cat.Width, cat.Height), s);
@@ -344,6 +354,17 @@ public static class PetComposer
             else cache.PaintStrip(g, cat);
         }
         if (info.Loading) DrawLoading(g, s, info.LoadingPhase, CatX + CatSize - 30, CatY + 30);
+        if (info.Sleeping)
+        {
+            g.Restore(contentState);
+            if (info.ShowBar)
+            {
+                // 按钮在横条外正左侧，使用窗口坐标并保留主题色（不受内容整体右移/灰度影响）。
+                var button = GetStripLayout(s, true).ActivateButton;
+                button.Offset(SleepingContentPad * s, 0);
+                DrawActivateButton(g, s, button, info);
+            }
+        }
         cache?.FinishFrame(bmp, info);
         if (opacity < 0.999)
         {
@@ -374,22 +395,30 @@ public static class PetComposer
         foreach (var overlay in overlays) DrawWidget(g, overlay.Image, overlay.Bounds);
     }
 
-    // 拖动缩放滑块时先沿用上一帧，等模块返回新尺寸后恢复逐像素绘制。
-    static void DrawWidget(Graphics g, Bitmap image, Rectangle bounds)
+    static void DrawWidget(Graphics g, Bitmap image, Rectangle bounds, ImageAttributes attrs = null)
     {
-        if (image.Size == bounds.Size) g.DrawImageUnscaled(image, bounds.Location);
-        else g.DrawImage(image, bounds, 0, 0, image.Width, image.Height, GraphicsUnit.Pixel);
+        if (attrs == null)
+        {
+            if (image.Size == bounds.Size) g.DrawImageUnscaled(image, bounds.Location);
+            else g.DrawImage(image, bounds, 0, 0, image.Width, image.Height, GraphicsUnit.Pixel);
+        }
+        else g.DrawImage(image, bounds, 0, 0, image.Width, image.Height, GraphicsUnit.Pixel, attrs);
     }
 
     // 先把模块图片铺在底色上，再一次填充整条底栏，圆角与原生底栏同样平滑。
-    static Brush WidgetBrush(Bitmap image, Rectangle counter, Rectangle bar, Color barColor)
+    static Brush WidgetBrush(Bitmap image, Rectangle counter, Rectangle bar, Color barColor, bool grayscale = false)
     {
         using var fill = new Bitmap(bar.Width, bar.Height, PixelFormat.Format32bppPArgb);
         using (var g = Graphics.FromImage(fill))
         {
             g.Clear(barColor);
             counter.Offset(-bar.X, -bar.Y);
-            DrawWidget(g, image, counter);
+            if (grayscale)
+            {
+                using var attrs = CreateGrayscaleAttributes();
+                DrawWidget(g, image, counter, attrs);
+            }
+            else DrawWidget(g, image, counter);
         }
         var brush = new TextureBrush(fill, WrapMode.Clamp);
         brush.TranslateTransform(bar.X, bar.Y);
@@ -405,9 +434,10 @@ public static class PetComposer
     }
 
     static void DrawCharacter(Graphics g, float s, Image head, Image body, Image accessory, double offsetX, double offsetY,
-        int scalePercent, int rotationDegrees, Rectangle cat, bool mirror)
+        int scalePercent, int rotationDegrees, Rectangle cat, bool mirror, bool grayscale = false)
     {
         GraphicsState mirrorState = null;
+        using var attrs = grayscale ? CreateGrayscaleAttributes() : null;
         try
         {
             if (mirror)
@@ -417,8 +447,8 @@ public static class PetComposer
                 MirrorCharacter(g, cat);
             }
 
-            if (head != null) g.DrawImage(head, cat);
-            if (body != null) g.DrawImage(body, cat);
+            DrawCharacterImage(g, head, cat, attrs);
+            DrawCharacterImage(g, body, cat, attrs);
             if (accessory != null)
             {
                 int ax = (int)Math.Round((CatX + offsetX) * s);
@@ -427,6 +457,7 @@ public static class PetComposer
                     AccessoryTransform.MinScalePercent, AccessoryTransform.MaxScalePercent);
                 rotationDegrees = Math.Clamp(rotationDegrees,
                     AccessoryTransform.MinRotationDegrees, AccessoryTransform.MaxRotationDegrees);
+                var dest = new Rectangle(ax, ay, cat.Width, cat.Height);
                 if (scalePercent != 100 || rotationDegrees != 0)
                 {
                     // 只对头饰做围绕自身中心的缩放/旋转，头和身体保持原样。
@@ -439,13 +470,13 @@ public static class PetComposer
                         g.RotateTransform(rotationDegrees);
                         g.ScaleTransform(scalePercent / 100f, scalePercent / 100f);
                         g.TranslateTransform(-cx, -cy);
-                        g.DrawImage(accessory, ax, ay, cat.Width, cat.Height);
+                        DrawCharacterImage(g, accessory, dest, attrs);
                     }
                     finally { g.Restore(state); }
                 }
                 else
                 {
-                    g.DrawImage(accessory, ax, ay, cat.Width, cat.Height);
+                    DrawCharacterImage(g, accessory, dest, attrs);
                 }
             }
         }
@@ -453,6 +484,65 @@ public static class PetComposer
         {
             if (mirrorState != null) g.Restore(mirrorState);
         }
+    }
+
+    static void DrawCharacterImage(Graphics g, Image image, Rectangle dest, ImageAttributes attrs)
+    {
+        if (image == null) return;
+        if (attrs == null) g.DrawImage(image, dest);
+        else g.DrawImage(image, dest, 0, 0, image.Width, image.Height, GraphicsUnit.Pixel, attrs);
+    }
+
+    static ImageAttributes CreateGrayscaleAttributes()
+    {
+        var attrs = new ImageAttributes();
+        var matrix = new ColorMatrix(new[]
+        {
+            new[] { 0.299f, 0.299f, 0.299f, 0f, 0f },
+            new[] { 0.587f, 0.587f, 0.587f, 0f, 0f },
+            new[] { 0.114f, 0.114f, 0.114f, 0f, 0f },
+            new[] { 0f, 0f, 0f, 1f, 0f },
+            new[] { 0f, 0f, 0f, 0f, 1f },
+        });
+        attrs.SetColorMatrix(matrix);
+        return attrs;
+    }
+
+    static void DrawSleepingZzz(Graphics g, float s, double phase, Rectangle cat)
+    {
+        float t = (float)(phase - Math.Floor(phase));
+        for (int i = 0; i < 3; i++)
+        {
+            double local = (t + i * 0.27) % 1.0;
+            float rise = (float)Math.Sin(local * Math.PI) * 4.5f;
+            float x = cat.X + (8 + i * 9) * s;
+            float y = cat.Y + (25 - i * 11 - rise) * s;
+            float size = (10f + i * 4.5f) * s;
+            int alpha = Math.Clamp((int)(135 + 95 * Math.Sin(local * Math.PI)), 0, 255);
+            using var outline = new Pen(Color.FromArgb(Math.Min(255, alpha + 20), 250, 250, 245), 3.0f * s)
+            {
+                StartCap = LineCap.Round,
+                EndCap = LineCap.Round,
+                LineJoin = LineJoin.Round,
+            };
+            using var pen = new Pen(Color.FromArgb(alpha, 118, 128, 140), 1.6f * s)
+            {
+                StartCap = LineCap.Round,
+                EndCap = LineCap.Round,
+                LineJoin = LineJoin.Round,
+            };
+            DrawZGlyph(g, outline, x, y, size);
+            DrawZGlyph(g, pen, x, y, size);
+        }
+    }
+
+    static void DrawZGlyph(Graphics g, Pen pen, float x, float y, float size)
+    {
+        float w = size * 0.82f;
+        float h = size * 1.05f;
+        g.DrawLine(pen, x, y, x + w, y);
+        g.DrawLine(pen, x + w, y, x, y + h);
+        g.DrawLine(pen, x, y + h, x + w, y + h);
     }
 
     /// <summary>按需缓存两种头部、三种身体帧，另存覆盖底栏的手部区域。</summary>
@@ -464,11 +554,11 @@ public static class PetComposer
         Bitmap _head, _body, _hands, _accessory, _strip, _lastFrame;
         int _stripTop;
         (PetFrames Frames, Size Size, bool Mirror) _layout;
-        (Image Head, Image Body, Overlay[] Overlays) _pose;
+        (Image Head, Image Body, Overlay[] Overlays, bool Sleeping) _pose;
         (Image Image, double X, double Y, int Scale, int Rotation) _accessoryKey;
         (bool ShowBar, bool ShowLoggedOut, bool ShowClock, string ClockText, long Clicks, Bitmap BarImage,
             bool KeyboardOn, Color BarColor, Color BarTextColor, Color BarAccentColor, Color BarAccentMutedColor,
-            Color LoggedOutColor, string Locale) _stripKey;
+            Color LoggedOutColor, string Locale, bool Sleeping) _stripKey;
 
         // 目标位图和状态都未变时直接复用上一帧。外部改写过位图后须先使其失效。
         internal void Invalidate() => _lastFrame = null;
@@ -477,13 +567,13 @@ public static class PetComposer
         {
             var size = target.Size;
             var layout = (f, size, info.Mirror);
-            var pose = (head, body, info.Overlays);
+            var pose = (head, body, info.Overlays, info.Sleeping);
             var accessory = (f.Accessory, X: f.AccOffsetX + info.AccOffsetX, Y: f.AccOffsetY + info.AccOffsetY,
                 info.AccScalePercent, info.AccRotationDegrees);
             bool counter = info.ShowBar && !info.ShowLoggedOut && info.BarImage == null;
             var strip = (info.ShowBar, info.ShowLoggedOut, info.ShowClock, counter && info.ShowClock ? info.ClockText : null,
                 counter && !info.ShowClock ? info.Clicks : 0L, info.BarImage, info.KeyboardOn, info.BarColor, info.BarTextColor,
-                info.BarAccentColor, info.BarAccentMutedColor, info.LoggedOutColor, Localization.Current);
+                info.BarAccentColor, info.BarAccentMutedColor, info.LoggedOutColor, Localization.Current, info.Sleeping);
             bool reset = _layout != layout;
             if (!reset && _lastFrame == target && _pose == pose && _accessoryKey == accessory && _stripKey == strip && IsStatic(info))
                 return false;
@@ -545,14 +635,20 @@ public static class PetComposer
         }
 
         static bool IsStatic(Info info) =>
-            !info.Loading && !info.Selected && !info.ShowChestLeft && !info.ShowChestRight
+            !info.Loading && !info.Sleeping && !info.Selected && !info.ShowChestLeft && !info.ShowChestRight
             && info.Bubbles?.Active != true && info.KeyBubbles?.Active != true && info.Wheel?.Open != true;
 
-        internal void PaintCharacter(Graphics g, Rectangle cat)
+        internal void PaintCharacter(Graphics g, Rectangle cat, bool sleeping)
         {
-            if (_head != null) g.DrawImageUnscaled(_head, cat.Location);
-            if (_body != null) g.DrawImageUnscaled(_body, cat.Location);
-            if (_accessory != null) g.DrawImageUnscaled(_accessory, 0, 0);
+            using var attrs = sleeping ? CreateGrayscaleAttributes() : null;
+            if (_head != null) DrawCharacterImage(g, _head, cat, attrs);
+            if (_body != null) DrawCharacterImage(g, _body, cat, attrs);
+            if (_accessory != null)
+            {
+                var rect = new Rectangle(0, 0, _accessory.Width, _accessory.Height);
+                if (attrs == null) g.DrawImageUnscaled(_accessory, 0, 0);
+                else g.DrawImage(_accessory, rect, 0, 0, rect.Width, rect.Height, GraphicsUnit.Pixel, attrs);
+            }
         }
 
         internal void PaintStrip(Graphics g, Rectangle cat)
@@ -648,11 +744,12 @@ public static class PetComposer
         Bitmap _bitmap;
         (int W, int H, int Radius, int Blur, int Color) _key;
 
-        public void Draw(Graphics g, float s, Rectangle bar, Color barColor)
+        public void Draw(Graphics g, float s, Rectangle bar, Color barColor, bool grayscale = false)
         {
             int radius = Math.Max(2, (int)Math.Round(StripRadius(s)));
             int blur = StripBlur(s);
-            var shadowColor = Color.FromArgb(85, PetWindow.BlendColor(InkStrong, barColor, 0.10f));
+            var shadowBase = grayscale ? GrayscaleColor(InkStrong) : InkStrong;
+            var shadowColor = Color.FromArgb(85, PetWindow.BlendColor(shadowBase, barColor, 0.10f));
             var key = (bar.Width, bar.Height, radius, blur, shadowColor.ToArgb());
             if (_bitmap == null || _key != key)
             {
@@ -677,23 +774,30 @@ public static class PetComposer
     {
         if (!info.ShowBar) return;
         // 官方底栏是一整块圆角奶油条：计数与右侧按钮共用一个轮廓，不再画成两个分离的小胶囊。
-        var counter = CounterBounds(s);
-        var bar = StripBounds(counter, s);
-
-        var barColor = info.BarColor.IsEmpty ? Cream : info.BarColor;
+        var layout = GetStripLayout(s, info.Sleeping);
+        var counter = layout.Counter;
+        var bar = layout.Bar;
+        Color rawBarColor = info.BarColor.IsEmpty ? Cream : info.BarColor;
+        // 休眠时整块底板（背景、计数文字、键盘/菜单图标、阴影、自定义底栏图）一起灰度化；
+        // 只有横条正左侧的“激活”按钮保留主题色。
+        Color barColor = info.Sleeping ? GrayscaleColor(rawBarColor) : rawBarColor;
         if (shadow == null)
         {
-            lock (SharedShadow) SharedShadow.Draw(g, s, bar, barColor);
+            lock (SharedShadow) SharedShadow.Draw(g, s, bar, barColor, info.Sleeping);
         }
-        else shadow.Draw(g, s, bar, barColor);
+        else shadow.Draw(g, s, bar, barColor, info.Sleeping);
         using (var path = Rounded(bar, StripRadius(s)))
-        using (var brush = info.BarImage == null ? new SolidBrush(barColor) : WidgetBrush(info.BarImage, counter, bar, barColor))
+        using (var brush = info.BarImage == null ? new SolidBrush(barColor) : WidgetBrush(info.BarImage, counter, bar, barColor, info.Sleeping))
             g.FillPath(brush, path);
 
-        using (var font = new Font("Microsoft YaHei UI", 18f * s, FontStyle.Bold, GraphicsUnit.Pixel))
-        using (var brush = new SolidBrush(info.ShowLoggedOut
+        Color baseTextColor = info.ShowLoggedOut
             ? (info.LoggedOutColor.IsEmpty ? Color.FromArgb(179, 74, 63) : info.LoggedOutColor)
-            : (info.BarTextColor.IsEmpty ? InkStrong : info.BarTextColor)))
+            : (info.BarTextColor.IsEmpty ? InkStrong : info.BarTextColor);
+        Color textColor = info.Sleeping
+            ? PetWindow.EnsureBarIconReadable(GrayscaleColor(baseTextColor), barColor)
+            : baseTextColor;
+        using (var font = new Font("Microsoft YaHei UI", 18f * s, FontStyle.Bold, GraphicsUnit.Pixel))
+        using (var brush = new SolidBrush(textColor))
         using (var fmt = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center })
         {
             // 计数/时间的字形光学中心比行盒略高，整体微调 1px 与底栏中心对齐。
@@ -706,17 +810,22 @@ public static class PetComposer
         }
 
         // 键盘图标：描边粗细、可见高度和中心线与右侧菜单图标保持一致。
-        var kb = Scaled(KeyboardRect, s);
+        var kb = layout.Keyboard;
         // 绘制端再兜底一次：即使调用方仍把原始主题色直接塞进 Info，也不会在浅色底栏上画出不可见图标。
         Color iconColor = PetWindow.EnsureBarIconReadable(
-            info.BarAccentColor.IsEmpty ? Ink : info.BarAccentColor, barColor);
+            info.BarAccentColor.IsEmpty ? Ink : info.BarAccentColor, rawBarColor);
         // 键盘关闭时不再用 75% 透明叠加（会把已经贴近阈值的图标重新压到不可读），
         // 改用同色相、已校正对比度的次要图标色。
         Color mutedIconColor = PetWindow.EnsureBarIconReadable(
             info.BarAccentMutedColor.IsEmpty
-                ? PetWindow.BlendColor(iconColor, barColor, 0.28f)
+                ? PetWindow.BlendColor(iconColor, rawBarColor, 0.28f)
                 : info.BarAccentMutedColor,
-            barColor);
+            rawBarColor);
+        if (info.Sleeping)
+        {
+            iconColor = PetWindow.EnsureBarIconReadable(GrayscaleColor(iconColor), barColor);
+            mutedIconColor = PetWindow.EnsureBarIconReadable(GrayscaleColor(mutedIconColor), barColor);
+        }
         float iconStroke = Math.Max(1.2f, 2.2f * s);
         using (var pen = new Pen(info.KeyboardOn ? iconColor : mutedIconColor, iconStroke))
         {
@@ -728,7 +837,7 @@ public static class PetComposer
             g.DrawLine(pen, r.X + r.Width * 0.34f, r.Y + r.Height / 2f, r.X + r.Width * 0.66f, r.Y + r.Height / 2f);
         }
         // 菜单图标 ≡：比原来短一点，线宽稍加厚，圆头端点让三条横线更有质感。
-        var menu = Scaled(MenuRect, s);
+        var menu = layout.Menu;
         using (var pen = new Pen(iconColor, iconStroke) { StartCap = LineCap.Round, EndCap = LineCap.Round })
         {
             float cx = menu.X + menu.Width / 2f, cy = menu.Y + menu.Height / 2f;
@@ -739,6 +848,64 @@ public static class PetComposer
     }
 
     static string FormatClicks(long n) => n.ToString();
+
+    /// <summary>休眠时按钮位于横条正左侧的额外宽度（逻辑像素）；Compose 会把所有原有内容整体右移同样宽度。</summary>
+    internal const float SleepingContentPad = 40f;
+    internal const float ActivateButtonWidth = 52f;
+    const float ActivateButtonGap = 6f;
+
+    internal readonly record struct StripLayout(Rectangle Bar, Rectangle Counter, RectangleF ActivateButton, Rectangle Keyboard, Rectangle Menu);
+
+    /// <summary>底栏逻辑布局（内容坐标）；休眠时激活按钮位于横条正左侧，其他部件位置保持不变。</summary>
+    internal static StripLayout GetStripLayout(float scale, bool sleeping)
+    {
+        var counter = CounterBounds(scale);
+        var bar = StripBounds(counter, scale);
+        var kb = Scaled(KeyboardRect, scale);
+        var menu = Scaled(MenuRect, scale);
+        RectangleF button = default;
+        if (sleeping)
+        {
+            float w = ActivateButtonWidth * scale;
+            float h = Math.Min(bar.Height - 4f * scale, 28f * scale);
+            float x = bar.X - ActivateButtonGap * scale - w;
+            float y = bar.Y + (bar.Height - h) / 2f;
+            button = new RectangleF(x, y, w, h);
+        }
+        return new StripLayout(bar, counter, button, kb, menu);
+    }
+
+    /// <summary>休眠“激活”按钮配色：跟随主题底栏与主题强调色，文字始终满足可读对比度。</summary>
+    internal static (Color Fill, Color Border, Color Text) ActivateButtonColors(Info info)
+    {
+        var bar = info.BarColor.IsEmpty ? Cream : info.BarColor;
+        var accentSeed = info.BarAccentColor.IsEmpty ? Ink : info.BarAccentColor;
+        var accent = PetWindow.EnsureBarIconReadable(accentSeed, bar);
+        var fill = PetWindow.BlendColor(bar, accent, 0.16f);
+        var text = PetWindow.EnsureBarIconReadable(accent, fill);
+        return (fill, accent, text);
+    }
+
+    internal static Color GrayscaleColor(Color c)
+    {
+        int v = Math.Clamp((int)Math.Round(c.R * 0.299 + c.G * 0.587 + c.B * 0.114), 0, 255);
+        return Color.FromArgb(c.A, v, v, v);
+    }
+
+    static void DrawActivateButton(Graphics g, float s, RectangleF rect, Info info)
+    {
+        var (fill, border, text) = ActivateButtonColors(info);
+        float radius = rect.Height / 2f;
+        using (var path = Rounded(rect, radius))
+        using (var fillBrush = new SolidBrush(fill))
+            g.FillPath(fillBrush, path);
+        using (var path = Rounded(rect, radius))
+        using (var pen = new Pen(border, Math.Max(1.2f, 1.6f * s)))
+            g.DrawPath(pen, path);
+        using var font = new Font("Microsoft YaHei UI", 14f * s, FontStyle.Bold, GraphicsUnit.Pixel);
+        using var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+        DrawClickCount(g, Localization.T("pet.activate", "激活"), font, text, rect, fmt);
+    }
 
     /// <summary>
     /// 点击数字用矢量文字路径填充，而不是 DrawString 的 ClearType 子像素渲染。

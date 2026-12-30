@@ -48,6 +48,7 @@ public sealed class App : ApplicationContext
     System.Threading.Timer _clickRefreshTimer;
     int _autoBoostBusy;
     int _clickRefreshBusy;
+    int _petActivateBusy;
     readonly RetryBackoff _clickRefreshBackoff = new(new[] { 60, 120, 300, 600 });
     System.Threading.Timer _autoClickTimer;
     System.Threading.Timer _gameModeRuleTimer;
@@ -140,7 +141,7 @@ public sealed class App : ApplicationContext
         ServerChan = new ServerChanService();
         // 未登录/游客/登录态异常时不再自动发送 start/exit/chest；正常登录后恢复。
         ServerChan.AccountActive = () => !Cfg.GuestMode && Auth.IsLoggedIn
-            && Auth.State is not (AuthState.Conflict or AuthState.Invalid or AuthState.NetworkUnknown);
+            && Auth.State is not (AuthState.Conflict or AuthState.Invalid or AuthState.NetworkUnknown or AuthState.DeviceSleeping);
         SystemEvents.SessionEnding += OnSessionEnding;
         _clickUserId = Auth.UserId;
         Room = new RoomManager(Auth, Cfg, () => OnlineBlockedReason);
@@ -169,6 +170,7 @@ public sealed class App : ApplicationContext
 
         Pet.OpenPanelRequested += OpenPanel;
         Pet.OpenMainPanelRequested += OpenMainPanel;
+        Pet.ActivateRequested += () => _ = ActivateFromPetAsync();
         Pet.AutoSettingsChanged += ApplyAutoSettings;
         Pet.ChestOpenRequested += place => _ = OpenChestSafeAsync(place);
         Pet.KeyboardModeChanged += ApplyKeyboardMode;
@@ -527,6 +529,49 @@ public sealed class App : ApplicationContext
         try { Pet.BeginInvoke(new Action(Pet.RefreshHud)); } catch { }
         PushRoom();
         return credentialValid;
+    }
+
+    async Task ActivateFromPetAsync()
+    {
+        if (Interlocked.Exchange(ref _petActivateBusy, 1) == 1) return;
+        try
+        {
+            if (await ActivateDeviceAsync())
+                Pet.Notify(Localization.T("notify.deviceActivated", "设备已激活"));
+            else
+                Pet.Notify(Localization.T("auth.msg.sleeping", "当前设备处于非活跃状态，请先激活设备。"));
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("桌宠激活按钮失败：" + ex.Message, "device");
+            Pet.Notify(Localization.F("notify.deviceActivateFailed", "激活设备失败：{0}", ex.Message));
+        }
+        finally { Interlocked.Exchange(ref _petActivateBusy, 0); }
+    }
+
+    /// <summary>
+    /// 用户点击“激活设备”：调用官方 1.0.7 activate 接口，成功后恢复大厅/上次房间。
+    /// </summary>
+    public async Task<bool> ActivateDeviceAsync()
+    {
+        bool ok = await Auth.TryActivateDeviceAsync();
+        if (!ok) return false;
+        try { Pet.BeginInvoke(new Action(() => Pet.ApplySettings())); } catch { }
+        PushAuth();
+        if (Auth.CanUseOnline)
+        {
+            try
+            {
+                await Room.EnsureLobbyAsync();
+                if (!_stressMode) await ResumeLastRoomAsync();
+            }
+            catch (Exception ex) { Log.Write("激活设备后恢复联机失败：" + ex.Message); }
+            Room.SyncServerClicks(Auth.TotalClickCount, Auth.TotalClickConsume);
+            CheckAutoChestNow();
+        }
+        PushRoom();
+        try { Pet.BeginInvoke(new Action(Pet.RefreshHud)); } catch { }
+        return true;
     }
 
     /// <summary>
@@ -1280,16 +1325,21 @@ public sealed class App : ApplicationContext
         if (Keyboard.CurrentMode == KeyboardWindow.Mode.Hidden || !Pet.Visible) return;
         double scale = Cfg.Scale * Pet.DeviceDpi / 96.0;
         bool mainBarHidden = Cfg.HideMainBar;
-        Keyboard.FollowPet(Pet.Location, Pet.Size, scale, mainBarHidden);
+        // 休眠时窗口左边界临时向左扩展；用内容原点对应的窗口坐标对齐键盘，避免 40px 错位。
+        int petLeft = Pet.Left + Pet.SleepingPadPx;
+        var petLocation = new Point(petLeft, Pet.Top);
+        var petBounds = new Rectangle(petLeft, Pet.Top, Pet.Width, Pet.Height);
+        Keyboard.FollowPet(petLocation, Pet.Size, scale, mainBarHidden);
         if (Pet.IsDragging) return;
-        int lift = Keyboard.ComputeLift(Pet.Bounds, scale, mainBarHidden);
+        int lift = Keyboard.ComputeLift(petBounds, scale, mainBarHidden);
         if (lift > 0)
         {
             Pet.Location = new Point(Pet.Left, Pet.Top - lift);
-            Cfg.PetX = Pet.Left;
+            Cfg.PetX = Pet.Left + Pet.SleepingPadPx;
             Cfg.PetY = Pet.Top;
             ConfigStore.Save(Cfg);
-            Keyboard.FollowPet(Pet.Location, Pet.Size, scale, mainBarHidden);
+            petLocation = new Point(Pet.Left + Pet.SleepingPadPx, Pet.Top);
+            Keyboard.FollowPet(petLocation, Pet.Size, scale, mainBarHidden);
         }
     }
 

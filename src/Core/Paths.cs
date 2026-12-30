@@ -38,6 +38,8 @@ public static class Paths
     public static string ServerChanFile => Path.Combine(Root, "serverchan.json");
     /// <summary>多账号切换的登录态列表；token 使用 DPAPI 加密。</summary>
     public static string AccountsFile => Path.Combine(Root, "accounts.json");
+    /// <summary>本机设备标识（device_id/device_name/platform），官方 1.0.7 设备会话使用；不含凭据。</summary>
+    public static string LoginDeviceFile => Path.Combine(Root, "login_device.json");
     public static string UpdatesDir => Path.Combine(Root, "updates");
     /// <summary>日志根目录；按天滚动的 app/diag 日志和合成 JSONL 都放在这里。</summary>
     public static string LogsDir => Path.Combine(Root, "logs");

@@ -628,6 +628,47 @@ internal static class Program
                     await core.ExecuteScriptAsync("document.getElementById('synthMemorialOk')?.click()");
                     await Task.Delay(200);
 
+                    // 平阶一键选择：优先当前分类（表情），且不会跨类型自动选中角色。
+                    await core.ExecuteScriptAsync("document.querySelector('[data-sm=\"same\"]')?.click()");
+                    await Task.Delay(500);
+                    await core.ExecuteScriptAsync("document.querySelector('[data-st=\"emote\"]')?.click()");
+                    await Task.Delay(700);
+                    await core.ExecuteScriptAsync("document.getElementById('synthOne')?.click()");
+                    await Task.Delay(900);
+                    string synthPickJson = await core.ExecuteScriptAsync(@"
+                      (() => JSON.stringify({
+                        mode: document.querySelector('[data-sm].active')?.dataset.sm || '',
+                        type: document.querySelector('[data-st].active')?.dataset.st || '',
+                        filled: document.querySelectorAll('.synth-slot.filled').length,
+                        cards: [...document.querySelectorAll('.card.selected')].map(x => x.dataset.id)
+                      }))()");
+                    var synthPick = JsonNode.Parse(JsonSerializer.Deserialize<string>(synthPickJson)!)!.AsObject();
+                    var synthPickCards = synthPick["cards"]!.AsArray().Select(x => x!.GetValue<string>()).ToArray();
+                    if (synthPick["mode"]!.GetValue<string>() != "same"
+                        || synthPick["type"]!.GetValue<string>() != "emote"
+                        || synthPick["filled"]!.GetValue<int>() != 5
+                        || synthPickCards.Length != 1 || synthPickCards[0] != "103")
+                        throw new InvalidOperationException("Flat-tier auto select must prefer the current emote category: " + synthPickJson);
+
+                    // 当前分类（配件）不足 5 件时，平阶一键选择转向另一非角色分类（表情），不会选角色。
+                    await core.ExecuteScriptAsync("document.querySelector('[data-st=\"accessory\"]')?.click()");
+                    await Task.Delay(700);
+                    await core.ExecuteScriptAsync("document.getElementById('synthOne')?.click()");
+                    await Task.Delay(900);
+                    string synthFallbackJson = await core.ExecuteScriptAsync(@"
+                      (() => JSON.stringify({
+                        type: document.querySelector('[data-st].active')?.dataset.st || '',
+                        filled: document.querySelectorAll('.synth-slot.filled').length,
+                        cards: [...document.querySelectorAll('.card.selected')].map(x => x.dataset.id)
+                      }))()");
+                    var synthFallback = JsonNode.Parse(JsonSerializer.Deserialize<string>(synthFallbackJson)!)!.AsObject();
+                    var synthFallbackCards = synthFallback["cards"]!.AsArray().Select(x => x!.GetValue<string>()).ToArray();
+                    if (synthFallback["type"]!.GetValue<string>() != "emote"
+                        || synthFallback["filled"]!.GetValue<int>() != 5
+                        || synthFallbackCards.Length != 1 || synthFallbackCards[0] != "103")
+                        throw new InvalidOperationException("Flat-tier auto select must skip characters when the current category is insufficient: " + synthFallbackJson);
+                    Console.WriteLine("PASS: Flat-tier auto select prefers the current category and excludes character skins.");
+
                     // 登录态异常：顶部常驻条、桌宠统一“未登录”、暂停页和重新连接入口。
                     synthBoot["auth"]!["state"] = "conflict";
                     synthBoot["auth"]!["loggedIn"] = true;
@@ -667,6 +708,36 @@ internal static class Program
                         || !invalidState["login"]!.GetValue<bool>())
                         throw new InvalidOperationException("Auth invalid UI did not switch to login with the credential-expired notice.");
 
+                    // 设备休眠（官方 1.0.7）：顶部提示 + 暂停页 + 激活按钮；点击后恢复。
+                    synthBoot["auth"]!["state"] = "sleeping";
+                    synthBoot["auth"]!["loggedIn"] = true;
+                    synthBoot["auth"]!["onlineAvailable"] = false;
+                    synthBoot["auth"]!["stateMessage"] = "当前设备处于非活跃状态，请先激活设备。";
+                    core.PostWebMessageAsJson(JsonSerializer.Serialize(new { evt = "boot", data = synthBoot }));
+                    await Task.Delay(700);
+                    string sleepingUi = await core.ExecuteScriptAsync(@"
+                      (() => JSON.stringify({
+                        notice: document.querySelector('.auth-notice .official-notice-title')?.textContent || '',
+                        paused: !!document.querySelector('.auth-paused-card'),
+                        activate: !!document.querySelector('[data-auth-activate]')
+                      }))()");
+                    var sleepingState = JsonNode.Parse(JsonSerializer.Deserialize<string>(sleepingUi)!)!.AsObject();
+                    if (!sleepingState["notice"]!.GetValue<string>().Contains("休眠", StringComparison.Ordinal)
+                        || !sleepingState["paused"]!.GetValue<bool>()
+                        || !sleepingState["activate"]!.GetValue<bool>())
+                        throw new InvalidOperationException("Auth sleeping UI did not render the notice/paused view/activate button.");
+                    await core.ExecuteScriptAsync("document.querySelector('[data-auth-activate]')?.click()");
+                    await Task.Delay(800);
+                    string activatedUi = await core.ExecuteScriptAsync(@"
+                      (() => JSON.stringify({
+                        notice: !!document.querySelector('.auth-notice'),
+                        paused: !!document.querySelector('.auth-paused-card')
+                      }))()");
+                    var activatedState = JsonNode.Parse(JsonSerializer.Deserialize<string>(activatedUi)!)!.AsObject();
+                    if (activatedState["notice"]!.GetValue<bool>() || activatedState["paused"]!.GetValue<bool>())
+                        throw new InvalidOperationException("Clicking activate did not clear the sleeping notice/paused view: " + activatedUi + " boot=" + await core.ExecuteScriptAsync("JSON.stringify({state: window.__previewMode, toast: document.getElementById('toastHost')?.textContent || '', modals: document.getElementById('modalHost')?.className || ''})"));
+                    Console.WriteLine("PASS: WebView2 sleeping device notice renders activate action and recovers after activation.");
+
                     synthBoot["auth"]!["state"] = "valid";
                     synthBoot["auth"]!["loggedIn"] = true;
                     synthBoot["auth"]!["onlineAvailable"] = true;
@@ -679,10 +750,59 @@ internal static class Program
                         chip: document.getElementById('userChip')?.textContent || '',
                         paused: !!document.querySelector('.auth-paused-card')
                       }))()");
-                    var validState = JsonNode.Parse(JsonSerializer.Deserialize<string>(validUi))!.AsObject();
+                    var validState = JsonNode.Parse(JsonSerializer.Deserialize<string>(validUi)!)!.AsObject();
                     if (validState["notice"]!.GetValue<bool>() || validState["paused"]!.GetValue<bool>()
                         || validState["chip"]!.GetValue<string>() != "测试玩家")
                         throw new InvalidOperationException("Auth recovery did not clear the pause UI and restore the nickname chip.");
+
+                    // 登录设备管理（官方 1.0.7）：设置账号页入口、设备列表与登出。
+                    var devicesLoaded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    core.NavigationCompleted += (_, ev) => devicesLoaded.TrySetResult(ev.IsSuccess);
+                    core.Navigate("https://wuwatappo.local/index.html?preview=settings#page=settings");
+                    if (!await devicesLoaded.Task) throw new InvalidOperationException("settings device preview navigation failed.");
+                    await Task.Delay(900);
+                    string devicesBootJson = JsonSerializer.Deserialize<string>(
+                        await core.ExecuteScriptAsync("JSON.stringify(window.__previewBoot(window.__previewMode))"));
+                    var devicesBoot = JsonNode.Parse(devicesBootJson) as JsonObject
+                        ?? throw new InvalidOperationException("settings device preview boot missing");
+                    boot = devicesBoot;
+                    core.PostWebMessageAsJson(JsonSerializer.Serialize(new { evt = "boot", data = devicesBoot }));
+                    await Task.Delay(700);
+                    await core.ExecuteScriptAsync("document.querySelector('.settings-card[data-page=\"account\"]')?.click()");
+                    await Task.Delay(500);
+                    string devicesEntry = JsonSerializer.Deserialize<string>(
+                        await core.ExecuteScriptAsync("String(!!document.getElementById('loginDevicesBtn'))")) ?? "";
+                    if (devicesEntry != "true")
+                        throw new InvalidOperationException("Settings account page must expose the login devices entry.");
+                    await core.ExecuteScriptAsync("document.getElementById('loginDevicesBtn')?.click()");
+                    await Task.Delay(600);
+                    string devicesModal = await core.ExecuteScriptAsync(@"
+                      (() => JSON.stringify({
+                        rows: document.querySelectorAll('.devices-dialog .device-row').length,
+                        current: document.querySelectorAll('.devices-dialog .device-row.current').length,
+                        remove: document.querySelectorAll('.devices-dialog [data-device-remove]').length
+                      }))()");
+                    var devicesModalState = JsonNode.Parse(JsonSerializer.Deserialize<string>(devicesModal)!)!.AsObject();
+                    if (devicesModalState["rows"]!.GetValue<int>() != 2
+                        || devicesModalState["current"]!.GetValue<int>() != 1
+                        || devicesModalState["remove"]!.GetValue<int>() != 1)
+                        throw new InvalidOperationException("Devices modal did not render 2 rows with one current/removable row: " + devicesModal);
+                    await core.ExecuteScriptAsync("document.querySelector('.devices-dialog [data-device-remove]')?.click()");
+                    await Task.Delay(400);
+                    await core.ExecuteScriptAsync("document.getElementById('deviceRemoveConfirm')?.click()");
+                    await Task.Delay(800);
+                    string devicesAfter = await core.ExecuteScriptAsync(@"
+                      (() => JSON.stringify({
+                        rows: document.querySelectorAll('.devices-dialog .device-row').length,
+                        toast: document.getElementById('toastHost')?.textContent || ''
+                      }))()");
+                    var devicesAfterState = JsonNode.Parse(JsonSerializer.Deserialize<string>(devicesAfter)!)!.AsObject();
+                    if (devicesAfterState["rows"]!.GetValue<int>() != 1
+                        || !devicesAfterState["toast"]!.GetValue<string>().Contains("已登出", StringComparison.Ordinal))
+                        throw new InvalidOperationException("Removing a device did not refresh the list/toast: " + devicesAfter);
+                    await core.ExecuteScriptAsync("document.getElementById('devicesClose')?.click()");
+                    await Task.Delay(200);
+                    Console.WriteLine("PASS: WebView2 login devices modal lists devices and signs out another device.");
 
                     // 背包收藏置顶：角色/配件/表情分类里，收藏物品应进入最上方的“收藏”组。
                     var bagLoaded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1592,6 +1712,33 @@ internal static class Program
         }
     }
 
+    static JsonArray PreviewDevices(JsonObject boot)
+    {
+        if (boot["_previewDevices"] is JsonArray existing) return existing;
+        var list = new JsonArray
+        {
+            new JsonObject { ["deviceId"] = "preview-device-local", ["name"] = "PREVIEW-PC", ["platform"] = "windows", ["lastActiveAt"] = 1760000000000L },
+            new JsonObject { ["deviceId"] = "preview-device-other", ["name"] = "Laptop-Other", ["platform"] = "windows", ["lastActiveAt"] = 1759900000000L },
+        };
+        boot["_previewDevices"] = list;
+        return list;
+    }
+
+    static JsonObject BuildDevicePayload(JsonObject boot)
+    {
+        var auth = boot["auth"] as JsonObject ?? new JsonObject();
+        var devices = PreviewDevices(boot);
+        return new JsonObject
+        {
+            ["devices"] = devices.DeepClone(),
+            ["count"] = devices.Count,
+            ["limit"] = 2,
+            ["activeDeviceId"] = auth["activeDeviceId"]?.GetValue<string>() ?? "preview-device-local",
+            ["pendingDeviceId"] = "",
+            ["localDeviceId"] = auth["localDeviceId"]?.GetValue<string>() ?? "preview-device-local",
+        };
+    }
+
     static JsonNode HandleCommand(string cmd, JsonObject data, ref JsonObject boot, ThemePresetManager manager, ref string lastDeleteId)
     {
         if (boot == null) return null;
@@ -1599,6 +1746,29 @@ internal static class Program
         var settings = boot["settings"] as JsonObject ?? new JsonObject();
         switch (cmd)
         {
+            case "auth.activate":
+            {
+                var auth = boot["auth"] as JsonObject ?? new JsonObject();
+                boot["auth"] = auth;
+                auth["state"] = "valid";
+                auth["onlineAvailable"] = true;
+                auth["deviceSleeping"] = false;
+                auth["activeDeviceId"] = auth["localDeviceId"]?.GetValue<string>() ?? "preview-device-local";
+                return boot.DeepClone();
+            }
+            case "devices.list":
+                return BuildDevicePayload(boot);
+            case "devices.remove":
+            {
+                string id = data["deviceId"]?.GetValue<string>() ?? "";
+                var list = PreviewDevices(boot);
+                foreach (var item in list.OfType<JsonObject>()
+                             .Where(x => (x["deviceId"]?.GetValue<string>() ?? "") == id).ToList())
+                    list.Remove(item);
+                return BuildDevicePayload(boot);
+            }
+            case "devices.removePending":
+                return new JsonObject { ["loggedIn"] = true, ["nickname"] = boot["auth"]?["nickname"]?.GetValue<string>() ?? "测试玩家" };
             case "companions.list":
                 return (boot["companions"] as JsonArray)?.DeepClone() ?? new JsonArray();
             case "companions.save":

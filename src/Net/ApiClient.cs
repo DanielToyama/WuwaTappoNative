@@ -14,17 +14,20 @@ using WuwatappoNative.Core;
 
 namespace WuwatappoNative.Net;
 
-public sealed class ApiException : Exception
+public class ApiException : Exception
 {
     public int Code { get; }
     public string RequestId { get; }
     /// <summary>非 2xx 响应时的原始 HTTP 状态码；业务错误通常为 0。</summary>
     public int HttpStatus { get; }
-    public ApiException(int code, string message, string requestId = null, int httpStatus = 0) : base(message ?? "请求失败")
+    /// <summary>错误响应信封里的 data/result 原始数据（例如 12001 设备列表）；无则为 null。</summary>
+    public JsonNode Payload { get; }
+    public ApiException(int code, string message, string requestId = null, int httpStatus = 0, JsonNode data = null) : base(message ?? "请求失败")
     {
         Code = code;
         RequestId = requestId;
         HttpStatus = httpStatus;
+        Payload = data;
     }
 }
 
@@ -64,7 +67,7 @@ public sealed class ApiClient : IDisposable
     /// 探针、显式登录/退出/恢复流程通过 bypassGate 绕过。
     /// </summary>
     public Func<string, string> Gate { get; set; }
-    /// <summary>账号相关请求返回 401/403/10002/10003/90002 时触发，用于统一登录态判定。</summary>
+    /// <summary>账号相关请求返回 401/403/10002/10003/90002/12002 时触发，用于统一登录态判定。</summary>
     public event Action<string, ApiException> RequestFailed;
 
     public ApiClient(string cid, string baseUrl = null, string acceptLanguage = null)
@@ -141,6 +144,7 @@ public sealed class ApiClient : IDisposable
             int bizCode = 0;
             string bizMessage = null;
             string bizRequestId = null;
+            JsonNode bizData = null;
             try
             {
                 if (JsonNode.Parse(text) is JsonObject error)
@@ -148,6 +152,7 @@ public sealed class ApiClient : IDisposable
                     bizCode = ReadInt(error["code"]);
                     bizMessage = error["message"]?.GetValue<string>();
                     bizRequestId = error["request_id"]?.GetValue<string>();
+                    bizData = error["data"]?.DeepClone() ?? error["result"]?.DeepClone();
                 }
             }
             catch { }
@@ -160,7 +165,7 @@ public sealed class ApiClient : IDisposable
             string httpRequestId = bizRequestId ?? ResponseRequestId(resp);
             Log.Write($"API HTTP 错误 status={status} code={httpCode} message={bizMessage ?? ""} request_id={httpRequestId ?? ""} path={path}");
             LogSlowRequest(requestWatch, method, path, status, httpRequestId);
-            var failure = new ApiException(httpCode, httpMessage, httpRequestId, status);
+            var failure = new ApiException(httpCode, httpMessage, httpRequestId, status, bizData);
             if (!bypassGate && ShouldRaiseRequestFailed(status, bizCode, hasBusinessCode))
                 RequestFailed?.Invoke(path, failure);
             throw failure;
@@ -186,7 +191,8 @@ public sealed class ApiClient : IDisposable
         {
             Log.Write($"API 业务错误 code={code} message={message} request_id={requestId} path={path}");
             LogSlowRequest(requestWatch, method, path, status, requestId);
-            var failure = new ApiException(code, DescribeCode(code, message), requestId);
+            JsonNode errorData = obj["data"]?.DeepClone() ?? obj["result"]?.DeepClone();
+            var failure = new ApiException(code, DescribeCode(code, message), requestId, 0, errorData);
             if (!bypassGate && IsAuthFailureCode(code))
                 RequestFailed?.Invoke(path, failure);
             throw failure;
@@ -221,7 +227,7 @@ public sealed class ApiClient : IDisposable
     }
 
     static bool IsAuthFailureCode(int code)
-        => code == 401 || code == 403 || code == 10002 || code == 10003 || code == 90002;
+        => code == 401 || code == 403 || code == 10002 || code == 10003 || code == 90002 || code == 12002;
 
     /// <summary>
     /// 非 2xx 响应是否要通知登录态监听者。普通 HTTP 403 仍按临时拒绝处理（由 AuthService 复用探针确认）；
@@ -252,6 +258,13 @@ public sealed class ApiClient : IDisposable
             10032 => Localization.T("api.code.10032", "验证码发送失败，请稍后再试，或改用继承官方登录"),
             10034 => Localization.T("api.code.10034", "验证码已失效，请重新获取"),
             10035 => Localization.T("api.code.10035", "验证码不正确或已过期"),
+            12001 => Localization.T("api.code.12001", "已达设备登录上限，请先移除一台设备"),
+            12002 => Localization.T("api.code.12002", "当前设备处于非活跃状态，请先激活设备"),
+            12003 => Localization.T("api.code.12003", "设备不存在或已退出"),
+            12004 => Localization.T("api.code.12004", "该设备已激活"),
+            12005 => Localization.T("api.code.12005", "设备标识请求异常"),
+            12006 => Localization.T("api.code.12006", "临时凭证请求超时，请尝试重新登录"),
+            12007 or 12008 => Localization.T("api.code.12007", "设备状态校验失败，请重试"),
             20017 => Localization.T("api.code.20017", "当前角色不能使用该表情"),
             41000 => Localization.T("api.code.41000", "需要完成人机验证后重试"),
             50002 => Localization.T("api.code.50002", "收集物合成失败，请稍后再试"),
@@ -279,6 +292,7 @@ public sealed class ApiClient : IDisposable
             80025 => Localization.T("api.code.80025", "暂无可加入的公开房间，请稍后再试"),
             80026 => Localization.T("api.code.80026", "加入房间过于频繁，请稍后再试"),
             90002 => Localization.T("api.code.90002", "账号已在其他设备登录"),
+            90003 => Localization.T("api.code.90003", "设备已休眠，请先激活设备"),
             601 => Localization.T("api.code.601", "当前服务正在维护中，请稍后再试"),
             _ => null
         };

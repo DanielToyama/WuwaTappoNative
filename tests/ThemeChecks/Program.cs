@@ -35,6 +35,7 @@ internal static class Program
             CheckBarIconContrast();
             CheckBarVisibilityAndHotkeys();
             CheckLoggedOutStrip();
+            CheckSleepingPetForm();
             CheckBarClockColonSetting();
             CheckWidgets();
             CheckKeyboardMenuModes();
@@ -55,6 +56,7 @@ internal static class Program
             CheckControllerProtocolExtensionWiring();
             CheckAuthStateBasics();
             CheckBusinessErrorMessages();
+            CheckDeviceSession();
             CheckAnnouncementBoard();
             CheckAuthPauseDoesNotLeaveRoom();
             CheckAutoSynthResultPayload();
@@ -202,6 +204,91 @@ internal static class Program
     /// 底栏按钮图标不能直接使用浅色主题色：派生色必须在实际底栏背景上达到 3:1，
     /// 同时保留主题色相，并覆盖浅色/深色、标准/独立底栏、真实绘制、实时预览和主题预设路径。
     /// </summary>
+    /// <summary>官方 1.0.7 设备休眠形态：闭眼帧 + 角色灰度化 + 左上角 Zzz，且缓存路径同步。</summary>
+    static void CheckSleepingPetForm()
+    {
+        using var open = new Bitmap(PetComposer.CatSize, PetComposer.CatSize, PixelFormat.Format32bppPArgb);
+        using (var g = Graphics.FromImage(open)) g.Clear(Color.FromArgb(255, 255, 0, 0));
+        using var closed = new Bitmap(PetComposer.CatSize, PetComposer.CatSize, PixelFormat.Format32bppPArgb);
+        using (var g = Graphics.FromImage(closed)) g.Clear(Color.FromArgb(255, 0, 255, 0));
+        using var body = new Bitmap(PetComposer.CatSize, PetComposer.CatSize, PixelFormat.Format32bppPArgb);
+        var frames = new PetFrames { Head1 = open, Head2 = closed, Body1 = body, Body2 = body, Body3 = body };
+
+        var awakeInfo = new PetComposer.Info { Sleeping = false };
+        using var awake = new Bitmap(PetComposer.WindowW, PetComposer.WindowH, PixelFormat.Format32bppPArgb);
+        PetComposer.ComposeInto(awake, frames, 1, 1, awakeInfo);
+        var awakePixel = awake.GetPixel(PetComposer.CatX + PetComposer.CatSize / 2, PetComposer.CatY + PetComposer.CatSize / 2);
+        Assert(awakePixel.R > 200 && awakePixel.G < 50 && awakePixel.B < 50,
+            $"Awake pet must render the open-eye head (red), got {awakePixel}.");
+
+        var sleepInfo = new PetComposer.Info { Sleeping = true, SleepingPhase = 0.25 };
+        using var sleep = new Bitmap(PetComposer.WindowW, PetComposer.WindowH, PixelFormat.Format32bppPArgb);
+        PetComposer.ComposeInto(sleep, frames, 1, 1, sleepInfo);
+        int pad = (int)PetComposer.SleepingContentPad;
+        var sleepPixel = sleep.GetPixel(PetComposer.CatX + pad + PetComposer.CatSize / 2, PetComposer.CatY + PetComposer.CatSize / 2);
+        Assert(Math.Abs(sleepPixel.R - sleepPixel.G) < 4 && Math.Abs(sleepPixel.G - sleepPixel.B) < 4,
+            $"Sleeping pet character must be grayscale, got {sleepPixel}.");
+        Assert(sleepPixel.R > 110 && sleepPixel.R < 190,
+            $"Sleeping pet must use the closed-eye head frame before grayscale, got {sleepPixel}.");
+
+        bool zzzFound = false;
+        for (int y = PetComposer.CatY; y < Math.Min(sleep.Height, PetComposer.CatY + 55) && !zzzFound; y++)
+        for (int x = PetComposer.CatX + pad; x < Math.Min(sleep.Width, PetComposer.CatX + pad + 75); x++)
+        {
+            var p = sleep.GetPixel(x, y);
+            if (p.A > 150 && p.R > 215 && p.G > 215 && p.B > 215)
+            {
+                zzzFound = true;
+                break;
+            }
+        }
+        Assert(zzzFound, "Sleeping pet must draw the Zzz glyphs in the upper-left corner.");
+
+        using var cached = new Bitmap(PetComposer.WindowW, PetComposer.WindowH, PixelFormat.Format32bppPArgb);
+        using var cache = new PetComposer.FrameCache();
+        PetComposer.ComposeInto(cached, frames, 1, 1, awakeInfo, cache);
+        PetComposer.ComposeInto(cached, frames, 1, 1, sleepInfo, cache);
+        var cachedSleepPixel = cached.GetPixel(PetComposer.CatX + pad + PetComposer.CatSize / 2, PetComposer.CatY + PetComposer.CatSize / 2);
+        Assert(Math.Abs(cachedSleepPixel.R - cachedSleepPixel.G) < 4 && cachedSleepPixel.R > 110 && cachedSleepPixel.R < 190,
+            "Cached pet composition must also apply the sleeping grayscale/closed-eye form.");
+
+        // 休眠底栏：整块底板灰度化，激活按钮在横条正左侧且保留主题色（浅/深底栏文字对比度达标）。
+        var sleepLayout = PetComposer.GetStripLayout(1f, true);
+        var button = sleepLayout.ActivateButton;
+        Assert(button.Right <= sleepLayout.Bar.X && sleepLayout.Bar.X - button.Right <= 8f && button.X + pad >= 0,
+            $"Activate button must sit directly left of the sleeping bar inside the window, button={button}, bar={sleepLayout.Bar}.");
+        var buttonColors = PetComposer.ActivateButtonColors(sleepInfo);
+        var buttonPixel = sleep.GetPixel((int)Math.Round(button.Right + pad - 6), (int)Math.Round(button.Y + button.Height / 2));
+        Assert(Math.Abs(buttonPixel.R - buttonColors.Fill.R) <= 3 && Math.Abs(buttonPixel.G - buttonColors.Fill.G) <= 3
+               && Math.Abs(buttonPixel.B - buttonColors.Fill.B) <= 3,
+            $"Sleeping bar must draw the activate button fill {buttonColors.Fill}, got {buttonPixel}.");
+        Assert(buttonPixel.R > buttonPixel.B + 8,
+            $"Activate button must keep the theme accent color instead of being grayscale, got {buttonPixel}.");
+        var platePixel = sleep.GetPixel(sleepLayout.Bar.X + pad + 116, sleepLayout.Bar.Y + sleepLayout.Bar.Height / 2);
+        Assert(platePixel.A > 200 && Math.Abs(platePixel.R - platePixel.G) < 4 && Math.Abs(platePixel.G - platePixel.B) < 4,
+            $"Sleeping bottom plate must be grayscale, got {platePixel}.");
+        var barLeftBefore = PetComposer.StripBounds(PetComposer.CounterBounds(1f), 1f);
+        Assert(sleepLayout.Bar == barLeftBefore && sleepLayout.Keyboard == PetComposer.KeyboardRect,
+            "Sleeping layout must not move the bar/keyboard relative to the character.");
+        var lightButton = PetComposer.ActivateButtonColors(new PetComposer.Info
+        {
+            BarColor = Color.FromArgb(250, 240, 220),
+            BarAccentColor = Color.FromArgb(220, 150, 70),
+        });
+        var darkButton = PetComposer.ActivateButtonColors(new PetComposer.Info
+        {
+            BarColor = Color.FromArgb(30, 35, 45),
+            BarAccentColor = Color.FromArgb(240, 200, 120),
+        });
+        Assert(KeyboardTheme.ContrastRatio(lightButton.Text, lightButton.Fill) >= 3.0,
+            $"Light-theme activate button text contrast is {KeyboardTheme.ContrastRatio(lightButton.Text, lightButton.Fill):F2}.");
+        Assert(KeyboardTheme.ContrastRatio(darkButton.Text, darkButton.Fill) >= 3.0,
+            $"Dark-theme activate button text contrast is {KeyboardTheme.ContrastRatio(darkButton.Text, darkButton.Fill):F2}.");
+        Assert(lightButton.Fill != darkButton.Fill && lightButton.Text != darkButton.Text,
+            "Activate button colors must follow the active theme bar/accent.");
+        Console.WriteLine("PASS: sleeping pet form uses closed eyes, grayscale character, upper-left Zzz and a theme-aware activate button.");
+    }
+
     static void CheckBarIconContrast()
     {
         var lightCfg = new Settings
@@ -1847,33 +1934,33 @@ internal static class Program
         var current = new OfficialVersionInfo
         {
             Available = true,
-            Version = "1.0.6",
+            Version = "1.0.7",
             ForceManualDownload = false,
         };
         Assert(OfficialVersionChecker.Evaluate(current).State == "verified",
-            "The compiled 1.0.6 baseline must cover the current official version even without compatibility.json.");
+            "The compiled 1.0.7 baseline must cover the current official version even without compatibility.json.");
         var official = new OfficialVersionInfo
         {
             Available = true,
-            Version = "1.0.7",
+            Version = "1.0.8",
             ForceManualDownload = false,
         };
         Assert(OfficialVersionChecker.Evaluate(official).State == "unverified",
             "A newer official version without a remote baseline must remain unverified.");
-        var verified = OfficialVersionChecker.Evaluate(official, "1.0.7");
+        var verified = OfficialVersionChecker.Evaluate(official, "1.0.8");
         Assert(verified.State == "verified",
             "Remote protocol.testedOfficial must be able to mark the current official version verified.");
-        Assert(verified.TestedVersion == "1.0.7",
+        Assert(verified.TestedVersion == "1.0.8",
             "Remote baseline must be reflected in the effective tested version.");
-        var stale = OfficialVersionChecker.Evaluate(current, "1.0.5");
-        Assert(stale.State == "verified" && stale.TestedVersion == "1.0.6",
+        var stale = OfficialVersionChecker.Evaluate(current, "1.0.6");
+        Assert(stale.State == "verified" && stale.TestedVersion == "1.0.7",
             "A remote baseline below the compiled floor must not downgrade compatibility.");
         var forced = OfficialVersionChecker.Evaluate(new OfficialVersionInfo
         {
             Available = true,
-            Version = "1.0.7",
+            Version = "1.0.8",
             ForceManualDownload = true,
-        }, "1.0.6");
+        }, "1.0.7");
         Assert(forced.State == "forced",
             "A newer forced official version must still block after a remote baseline update.");
         Console.WriteLine("PASS: remote TESTED BASELINE can verify a new official version without lowering the compiled floor.");
@@ -2313,6 +2400,15 @@ internal static class Program
             (80025, "暂无可加入的公开房间，请稍后再试"),
             (80026, "加入房间过于频繁，请稍后再试"),
             (90002, "账号已在其他设备登录"),
+            (90003, "设备已休眠，请先激活设备"),
+            (12001, "已达设备登录上限，请先移除一台设备"),
+            (12002, "当前设备处于非活跃状态，请先激活设备"),
+            (12003, "设备不存在或已退出"),
+            (12004, "该设备已激活"),
+            (12005, "设备标识请求异常"),
+            (12006, "临时凭证请求超时，请尝试重新登录"),
+            (12007, "设备状态校验失败，请重试"),
+            (12008, "设备状态校验失败，请重试"),
         };
         foreach (var (code, expected) in cases)
         {
@@ -2354,6 +2450,153 @@ internal static class Program
         Assert(!AuthService.IsDefinitiveInvalid(new ApiException(10007, "denied", null, 403)),
             "Business code 10007 must never be treated as a definitive invalid credential.");
         Console.WriteLine("PASS: business error codes and HTTP statuses are mapped to user-facing Chinese.");
+    }
+
+    /// <summary>官方 1.0.7 设备会话：设备标识生成/持久化、设备列表严格解析、激活/移除响应校验与静态接线。</summary>
+    static void CheckDeviceSession()
+    {
+        string devicePath = Paths.LoginDeviceFile;
+        if (File.Exists(devicePath)) File.Delete(devicePath);
+        LoginDeviceStore.ResetForTests();
+        var first = LoginDeviceStore.LoadOrCreate();
+        Assert(first.DeviceId.Length == 32 && first.DeviceId.All(c => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')),
+            "Generated device_id must be a 32-char lowercase hex GUID.");
+        Assert(first.Platform == "windows", "Login device platform must be windows.");
+        Assert(first.DeviceName.Length > 0 && first.DeviceName.Length <= 32, "Device name must be non-empty and <= 32 chars.");
+        Assert(File.Exists(devicePath), "Login device identity must be persisted to its own file.");
+        Assert(LoginDeviceStore.LoadOrCreate().DeviceId == first.DeviceId, "Cached device identity must be stable.");
+        LoginDeviceStore.ResetForTests();
+        Assert(LoginDeviceStore.LoadOrCreate().DeviceId == first.DeviceId, "Persisted device identity must survive reload.");
+        string ascii = "  " + new string('a', 40) + "  ";
+        Assert(LoginDeviceStore.TruncateField(ascii) == new string('a', 32), "Device fields must be trimmed and truncated to 32 chars.");
+        string emoji = string.Concat(Enumerable.Repeat("😀", 40));
+        Assert(LoginDeviceStore.TruncateField(emoji) == string.Concat(Enumerable.Repeat("😀", 32)),
+            "Device field truncation must count Unicode code points, not UTF-16 units.");
+        File.WriteAllText(devicePath, "{broken-json");
+        LoginDeviceStore.ResetForTests();
+        var recovered = LoginDeviceStore.LoadOrCreate();
+        Assert(recovered.DeviceId.Length == 32 && recovered.DeviceId != first.DeviceId && recovered.DeviceName.Length > 0,
+            "Corrupt login_device.json must regenerate a usable identity.");
+        LoginDeviceStore.ResetForTests();
+
+        // 设备列表严格解析：无效行跳过、类型错误回退默认。
+        var parsed = DeviceLimitPayload.Parse(JsonNode.Parse("""
+        {
+          "devices": [
+            { "device_id": "  dev-a  ", "device_name": " PC ", "platform": "windows", "last_active_at": 1760000000000 },
+            { "device_id": "   ", "device_name": "bad" },
+            { "device_id": "dev-b", "device_name": 123, "platform": "windows", "last_active_at": "1760" },
+            { "device_id": "dev-c", "last_active_at": 0 }
+          ],
+          "count": "3",
+          "limit": -2,
+          "active_device_id": 5,
+          "pending_device_id": "dev-p",
+          "kick_ticket": "tk",
+          "kick_expire_at": 1760000300000
+        }
+        """));
+        Assert(parsed != null && parsed.Devices.Count == 3, "Device list parser must skip rows with empty device_id.");
+        Assert(parsed.Devices[0].DeviceId == "dev-a" && parsed.Devices[0].LastActiveAt == 1760000000000L,
+            "Device id must be trimmed and valid timestamps preserved.");
+        Assert(parsed.Devices[1].DeviceName == "" && parsed.Devices[1].LastActiveAt == null,
+            "Non-string device_name falls back to empty and non-number timestamps are ignored.");
+        Assert(parsed.Devices[2].LastActiveAt == null, "Zero timestamp must be treated as missing.");
+        Assert(parsed.Count == 3 && parsed.Limit == null && parsed.ActiveDeviceId == "",
+            "Invalid count falls back to device count; invalid limit/active id fall back to null/empty.");
+        Assert(parsed.PendingDeviceId == "dev-p" && parsed.KickTicket == "tk" && parsed.KickExpireAt == 1760000300000L,
+            "Pending device and kick ticket fields must parse.");
+        var strict = DeviceLimitPayload.Parse(JsonNode.Parse("""
+        { "devices": [{ "device_id": "dev-a" }], "count": 1, "limit": 2, "active_device_id": "dev-a" }
+        """));
+        Assert(strict != null && strict.Count == 1 && strict.Limit == 2 && strict.ActiveDeviceId == "dev-a",
+            "Valid count/limit/active_device_id must be preserved.");
+        Assert(DeviceLimitPayload.Parse(JsonNode.Parse("""{ "devices": [{ "device_id": "" }] }""")) == null,
+            "A list whose rows are all invalid must be rejected.");
+        Assert(DeviceLimitPayload.Parse(JsonNode.Parse("""{ "nope": true }""")) == null,
+            "Non-device payload must be rejected.");
+
+        long now = 1_760_000_000_000L;
+        string validActivate = """{ "token": "tok", "is_active": 1, "device_id": "dev-a", "active_device_id": "dev-a", "expire_time": 1760000010000 }""";
+        Assert(DeviceSessionRules.TryValidateActivate(JsonNode.Parse(validActivate), "tok", now, out long exp, out _) && exp == 1760000010000L,
+            "Valid activate response must pass strict validation.");
+        Assert(!DeviceSessionRules.TryValidateActivate(JsonNode.Parse(validActivate), "other", now, out _, out _),
+            "Activate response with mismatched token must fail.");
+        Assert(!DeviceSessionRules.TryValidateActivate(JsonNode.Parse("""{ "token": "tok", "is_active": 0, "device_id": "dev-a", "active_device_id": "dev-a", "expire_time": 1760000010000 }"""), "tok", now, out _, out _),
+            "Activate response with is_active != 1 must fail.");
+        Assert(!DeviceSessionRules.TryValidateActivate(JsonNode.Parse("""{ "token": "tok", "is_active": 1, "device_id": "dev-a", "active_device_id": "dev-b", "expire_time": 1760000010000 }"""), "tok", now, out _, out _),
+            "Activate response with device_id != active_device_id must fail.");
+        Assert(!DeviceSessionRules.TryValidateActivate(JsonNode.Parse("""{ "token": "tok", "is_active": 1, "device_id": "dev-a", "active_device_id": "dev-a", "expire_time": 1759999990000 }"""), "tok", now, out _, out _),
+            "Expired activate response must fail.");
+        Assert(!DeviceSessionRules.TryValidateActivate(JsonNode.Parse("""{ "token": "tok", "is_active": "1", "device_id": "dev-a", "active_device_id": "dev-a", "expire_time": 1760000010000 }"""), "tok", now, out _, out _),
+            "String is_active must not be accepted as a number.");
+
+        string validRemove = """{ "is_active": 1, "device_id": "dev-p", "active_device_id": "dev-p", "expire_time": 1760000010000 }""";
+        Assert(DeviceSessionRules.TryValidateRemoval(JsonNode.Parse(validRemove), "tk", "dev-p", now, out long rexp, out _) && rexp == 1760000010000L,
+            "Valid kick_ticket remove response must pass validation.");
+        Assert(DeviceSessionRules.TryValidateRemoval(JsonNode.Parse("""{ "is_active": 1, "device_id": "dev-p", "active_device_id": "dev-p", "expire_time": 1760000010000, "token": null }"""), "tk", "dev-p", now, out _, out _),
+            "Remove response with null token is allowed.");
+        Assert(DeviceSessionRules.TryValidateRemoval(JsonNode.Parse("""{ "is_active": 1, "device_id": "dev-p", "active_device_id": "dev-p", "expire_time": 1760000010000, "token": "tk" }"""), "tk", "dev-p", now, out _, out _),
+            "Remove response with token equal to kick_ticket is allowed.");
+        Assert(!DeviceSessionRules.TryValidateRemoval(JsonNode.Parse("""{ "is_active": 1, "device_id": "dev-p", "active_device_id": "dev-p", "expire_time": 1760000010000, "token": "" }"""), "tk", "dev-p", now, out _, out _),
+            "Empty-string token is not treated as missing.");
+        Assert(!DeviceSessionRules.TryValidateRemoval(JsonNode.Parse("""{ "is_active": 1, "device_id": "dev-p", "active_device_id": "dev-p", "expire_time": 1760000010000, "token": "other" }"""), "tk", "dev-p", now, out _, out _),
+            "Remove response token mismatch must fail.");
+        Assert(!DeviceSessionRules.TryValidateRemoval(JsonNode.Parse("""{ "is_active": 1, "device_id": "dev-x", "active_device_id": "dev-x", "expire_time": 1760000010000 }"""), "tk", "dev-p", now, out _, out _),
+            "Remove response device_id must match pending_device_id when present.");
+        Assert(!DeviceSessionRules.TryValidateRemoval(JsonNode.Parse(validRemove), "tk", "dev-p", 1760000020000L, out _, out _),
+            "Expired ticket removal response must fail.");
+        Assert(DeviceSessionRules.ListShowsActiveDevice(strict, "dev-a", true) &&
+               !DeviceSessionRules.ListShowsActiveDevice(strict, "dev-b", true) &&
+               DeviceSessionRules.ListShowsActiveDevice(strict, "dev-b", false) &&
+               !DeviceSessionRules.ListShowsActiveDevice(DeviceLimitPayload.Parse(JsonNode.Parse("""{ "devices": [], "active_device_id": "legacy" }""")), "", false),
+            "Legacy active_device_id must never count as active.");
+
+        Assert(RoomManager.TryAcceptClickReconcile("c1", "c2", 150, 100, 100, out _) == false,
+            "cr reconcile must require unchanged cuid.");
+        Assert(RoomManager.TryAcceptClickReconcile("c1", "c1", 100, 100, 100, out _) == false,
+            "cr reconcile total must be greater than sent num.");
+        Assert(RoomManager.TryAcceptClickReconcile("c1", "c1", 150, 100, 151, out _) == false,
+            "cr reconcile total must not be below local server total.");
+        Assert(RoomManager.TryAcceptClickReconcile("c1", "c1", 9007199254740992L, 100, 100, out _) == false,
+            "cr reconcile must reject non-safe integer totals.");
+        Assert(RoomManager.TryAcceptClickReconcile("c1", "c1", 150, 100, 100, out long accepted) && accepted == 150,
+            "Valid cr reconcile total must be accepted.");
+
+        string auth = ReadRepoSource("src", "Net", "AuthService.cs");
+        Assert(auth.Contains("device_id = device.DeviceId", StringComparison.Ordinal)
+               && auth.Contains("device_name = device.DeviceName", StringComparison.Ordinal)
+               && auth.Contains("platform = device.Platform", StringComparison.Ordinal),
+            "Login/uid-login requests must carry device_id/device_name/platform.");
+        Assert(auth.Contains("api/frontend/user/devices/activate", StringComparison.Ordinal)
+               && auth.Contains("api/frontend/user/devices/update", StringComparison.Ordinal)
+               && auth.Contains("api/frontend/user/devices/remove", StringComparison.Ordinal)
+               && auth.Contains("\"legacy\"", StringComparison.Ordinal),
+            "AuthService must implement device activate/update/remove and legacy migration.");
+        string room = ReadRepoSource("src", "Net", "RoomManager.cs");
+        Assert(room.Contains("code == 90003", StringComparison.Ordinal)
+               && room.Contains("ReportDeviceSleepingAsync", StringComparison.Ordinal)
+               && room.Contains("TryAcceptClickReconcile", StringComparison.Ordinal),
+            "RoomManager must handle fd 90003 sleeping and cr 80022 reconciliation.");
+        int sleepIndex = room.IndexOf("if (code == 90003)", StringComparison.Ordinal);
+        int takeoverIndex = room.IndexOf("ReportSessionTakenOverAsync(\"房间 fd 90002\")", StringComparison.Ordinal);
+        Assert(sleepIndex > 0 && takeoverIndex > sleepIndex, "fd 90003 must be handled separately from 90002 takeover.");
+        string app = ReadRepoSource("wwwroot", "app.js");
+        Assert(!app.Contains("scrollIntoView(", StringComparison.Ordinal), "Frontend must not use scrollIntoView.");
+        string en = ReadRepoSource("wwwroot", "locales", "native-en.json");
+        string ja = ReadRepoSource("wwwroot", "locales", "native-ja.json");
+        foreach (string key in new[] { "api.code.12001", "api.code.12006", "api.code.90003", "auth.pause.sleeping", "auth.msg.sleeping", "notify.deviceSleeping", "room.forcedSleeping" })
+        {
+            Assert(en.Contains("\"" + key + "\"", StringComparison.Ordinal), "native-en.json must define " + key);
+            Assert(ja.Contains("\"" + key + "\"", StringComparison.Ordinal), "native-ja.json must define " + key);
+        }
+        var catalog = new Catalog();
+        string absoluteAsset = "https://kurowuwabuddy2602.test.modiarts.com/character/31e0c826.png";
+        Assert(catalog.CdnUrl(absoluteAsset) == absoluteAsset,
+            "Absolute catalog asset URLs must not be prefixed with AssetsHost.");
+        Assert(catalog.CdnUrl("//cdn.example.com/a.png") == "https://cdn.example.com/a.png",
+            "Protocol-relative catalog asset URLs must keep a single scheme.");
+        Console.WriteLine("PASS: official 1.0.7 device identity, device list parsing, session validation and wiring.");
     }
 
     /// <summary>
@@ -3549,7 +3792,7 @@ internal static class Program
             @"protected\s+override\s+void\s+OnMouseUp\(MouseEventArgs\s+e\)[\s\S]*?\n    \}").Value;
         int guard = mouseUp.IndexOf("if (!_dragGesture) return;", StringComparison.Ordinal);
         int snap = mouseUp.IndexOf("SnapToWorkingArea(Location, Cursor.Position)", StringComparison.Ordinal);
-        int saveX = mouseUp.IndexOf("_cfg.PetX = Left;", StringComparison.Ordinal);
+        int saveX = mouseUp.IndexOf("_cfg.PetX = Left", StringComparison.Ordinal);
         int saveCfg = mouseUp.IndexOf("Save();", StringComparison.Ordinal);
         int geometry = mouseUp.IndexOf("GeometryChanged?.Invoke();", StringComparison.Ordinal);
         int overlaps = mouseUp.IndexOf("ResolveOverlaps();", StringComparison.Ordinal);
@@ -3558,7 +3801,7 @@ internal static class Program
         Assert(snap > guard && saveX > guard && saveCfg > guard && geometry > guard && overlaps > guard,
             "Snap/save/geometry/overlap finalization must run only after the explicit drag-gesture guard.");
         Assert(Regex.IsMatch(mouseUp,
-                @"bool\s+dragged\s*=\s*_moved;[\s\S]*?if\s*\(dragged\)\s*\{[\s\S]*?SnapToWorkingArea\(Location,\s*Cursor\.Position\);[\s\S]*?if\s*\(dragged\)\s*\{[\s\S]*?_cfg\.PetX\s*=\s*Left;"),
+                @"bool\s+dragged\s*=\s*_moved;[\s\S]*?if\s*\(dragged\)\s*\{[\s\S]*?SnapToWorkingArea\(Location,\s*Cursor\.Position\);[\s\S]*?if\s*\(dragged\)\s*\{[\s\S]*?_cfg\.PetX\s*=\s*Left"),
             "Position save must be gated by an actual moved drag, not by stale _moved.");
 
         Assert(pet.Contains("SnapToScreenEdges", StringComparison.Ordinal)

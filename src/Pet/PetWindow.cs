@@ -74,6 +74,8 @@ public sealed class PetWindow : Form
     string _clockText = "";
     long _clockBucket = -1;
     bool _clockNoBlink;
+    /// <summary>休眠时窗口向左临时扩展的像素数，使内容整体右移后屏幕位置保持不变。</summary>
+    int _sleepingPadPx;
     string _clockShownText = "";
     int _bodyFrame = 1, _headFrame = 1;
     bool _dragging, _moved;
@@ -163,6 +165,8 @@ public sealed class PetWindow : Form
 
     public event Action OpenPanelRequested;
     public event Action OpenMainPanelRequested;
+    /// <summary>设备休眠时点击底栏“激活”按钮。</summary>
+    public event Action ActivateRequested;
     /// <summary>自动敲击/自动表情开关变化后，让 App 立即启停相关定时器。</summary>
     public event Action AutoSettingsChanged;
     public event Action<string> ChestOpenRequested;
@@ -209,9 +213,12 @@ public sealed class PetWindow : Form
         _room.MemberRemoved += id => Safe(() => RemoveCat(id));
         _room.MemberEmote += (id, name) => Safe(() => { if (_cats.TryGetValue(id, out var c)) c.ShowEmote(name); });
         _room.StateChanged += () => Safe(RefreshCats);
-        _room.ForcedDisconnect += code => Safe(() => Notify(code == 90002
-            ? Localization.T("notify.accountOtherDevice", "账号已在其他设备登录")
-            : Localization.T("notify.roomClosed", "房间已关闭")));
+        _room.ForcedDisconnect += code => Safe(() =>
+        {
+            if (code == 90002) Notify(Localization.T("notify.accountOtherDevice", "账号已在其他设备登录"));
+            else if (code == 90003) Notify(Localization.T("notify.deviceSleeping", "设备已休眠，请在面板中激活"));
+            else Notify(Localization.T("notify.roomClosed", "房间已关闭"));
+        });
         _room.SocketClosed += reason => Safe(() =>
         {
             // 登录态异常由顶部条/未登录态统一提示，不再用气泡重复“连接断开”。
@@ -332,6 +339,7 @@ public sealed class PetWindow : Form
 
     void OnAuthChanged()
     {
+        SyncSleepingPad();
         SyncWidgets();
         if (_lastSkin != _cfg.CharacterAssetId || _lastAcc != _cfg.AccessoryAssetId)
         {
@@ -340,6 +348,8 @@ public sealed class PetWindow : Form
             ReloadFrames();
         }
         else Compose();
+        // 设备休眠形态需要持续重绘 Zzz 动画。
+        if (_auth.IsDeviceSleeping) RequestCompose();
         // 登录态变化可能让游客底栏时钟生效/失效。
         SyncClockTimer();
     }
@@ -379,9 +389,28 @@ public sealed class PetWindow : Form
         if (Visible) RequestCompose();
     }
 
+    void SyncSleepingPad()
+    {
+        if (!IsHandleCreated || IsDisposed) return;
+        int desired = _auth.IsDeviceSleeping
+            ? (int)Math.Round(PetComposer.SleepingContentPad * (Width / (float)PetComposer.WindowW))
+            : 0;
+        if (desired == _sleepingPadPx) return;
+        int delta = desired - _sleepingPadPx;
+        _sleepingPadPx = desired;
+        // 休眠时窗口左边界向左延伸同样像素，内容在窗口内部右移后屏幕上的角色/底栏位置不变。
+        Location = new Point(Left - delta, Top);
+        GeometryChanged?.Invoke();
+    }
+
+    int ContentLeft => Left + _sleepingPadPx;
+    internal int SleepingPadPx => _sleepingPadPx;
+    float SleepingPadLogical => _auth.IsDeviceSleeping ? PetComposer.SleepingContentPad : 0f;
+
     void Compose()
     {
         if (!IsHandleCreated) return;
+        SyncSleepingPad();
         if (_frames == null || (!_frames.Ready && !_frames.Loading)) return;
         // OOM 后 10 秒内不重试：窗口仍在，等下一轮按键/计数/计时器重绘时再重新分配缓冲。
         if (Environment.TickCount64 < _renderBlockedUntilMs) return;
@@ -395,6 +424,8 @@ public sealed class PetWindow : Form
             _clockShownText = info.ClockText ?? "";
             info.Loading = _frames.Loading;
             info.LoadingPhase = (Environment.TickCount64 % 1000) / 1000.0;
+            info.Sleeping = _auth.IsDeviceSleeping;
+            info.SleepingPhase = (Environment.TickCount64 % 1800) / 1800.0;
             // 高频重绘（每次按键、每次计数变化）复用同一张后缓冲。
             var surface = _surface.Begin(Size.Width, Size.Height);
             if (_frames.Ready)
@@ -478,7 +509,9 @@ public sealed class PetWindow : Form
             NowMs = now,
             Selected = _selfSelected,
             Mirror = _cfg.MainMirrored,
-            ShowBar = !_cfg.HideMainBar,
+            Sleeping = _auth.IsDeviceSleeping,
+            // 休眠时即使平时隐藏底栏也显示“激活”按钮，避免只能开面板操作。
+            ShowBar = !_cfg.HideMainBar || _auth.IsDeviceSleeping,
             AccOffsetX = accTransform.X,
             AccOffsetY = accTransform.Y,
             AccScalePercent = accTransform.ScalePercent,
@@ -841,7 +874,7 @@ public sealed class PetWindow : Form
         if (!Bounds.Contains(screen) || WindowFromPoint(new POINT { X = screen.X, Y = screen.Y }) != Handle) return null;
         var p = PointToClient(screen);
         float s = Size.Width / (float)PetComposer.WindowW;
-        return _wheel.Open && _wheel.Hit(new PointF(p.X / s, p.Y / s), PetComposer.CatX, PetComposer.CatY, out _) ? null : p;
+        return _wheel.Open && _wheel.Hit(new PointF(p.X / s - SleepingPadLogical, p.Y / s), PetComposer.CatX, PetComposer.CatY, out _) ? null : p;
     }
 
     /// <summary>按当前合成位图的 alpha 判断光标是否落在实际可见内容上，透明留白不触发悬停。</summary>
@@ -862,7 +895,7 @@ public sealed class PetWindow : Form
         var pt = PointToClient(p);
         if (pt.X < 0 || pt.Y < 0 || pt.X >= Width || pt.Y >= Height) return false;
         float s = Width / (float)PetComposer.WindowW;
-        float logicalX = pt.X / s;
+        float logicalX = pt.X / s - SleepingPadLogical;
         float logicalY = pt.Y / s;
         float centerX = PetComposer.CatX + PetComposer.CatSize / 2f;
         float centerY = PetComposer.CatY + PetComposer.CatSize / 2f;
@@ -1025,7 +1058,7 @@ public sealed class PetWindow : Form
                 if (_selfSelected) SnapMainToGrid();
                 if (_selfSelected)
                 {
-                    _cfg.PetX = Left;
+                    _cfg.PetX = Left + _sleepingPadPx;
                     _cfg.PetY = Top;
                 }
                 AutoFillGridGaps();
@@ -1037,7 +1070,7 @@ public sealed class PetWindow : Form
                 SnapSelectedPetsToGrid();
                 if (_selfSelected)
                 {
-                    _cfg.PetX = Left;
+                    _cfg.PetX = Left + _sleepingPadPx;
                     _cfg.PetY = Top;
                 }
                 foreach (var id in _selectedCatIds)
@@ -1281,7 +1314,7 @@ public sealed class PetWindow : Form
             bool active = _bubbles.Tick();
             bool keyActive = _keyBubbles.Tick();
             Compose();
-            if (!active && !keyActive && !_wheel.Animating) _composeTimer.Stop();
+            if (!active && !keyActive && !_wheel.Animating && !_auth.IsDeviceSleeping) _composeTimer.Stop();
         };
         _countdownTimer = new System.Windows.Forms.Timer { Interval = 1000 };
         _countdownTimer.Tick += (s, e) =>
@@ -1449,18 +1482,22 @@ public sealed class PetWindow : Form
 
     // ---------- 鼠标 ----------
 
-    sealed record HitZone(bool Cat, bool Counter, bool Keyboard, bool Menu, string Chest, bool ChestReady);
+    sealed record HitZone(bool Cat, bool Counter, bool Keyboard, bool Menu, bool Activate, string Chest, bool ChestReady);
 
     HitZone HitTest(Point p)
     {
         float s = Size.Width / (float)PetComposer.WindowW;
         int x = (int)Math.Round(p.X / s), y = (int)Math.Round(p.Y / s);
-        // 底栏隐藏时不保留不可见的点击热区，避免误触打开面板/切换键盘。
-        bool barVisible = !_cfg.HideMainBar;
-        bool kb = barVisible && PetComposer.KeyboardRect.Contains(x, y);
-        bool menu = barVisible && PetComposer.MenuRect.Contains(x, y);
-        bool counter = barVisible && PetComposer.CounterRect.Contains(x, y) && !kb && !menu;
-        bool cat = PetComposer.CatRect.Contains(x, y);
+        int contentX = x - (int)Math.Round(SleepingPadLogical);
+        // 底栏隐藏时不保留不可见的点击热区，避免误触打开面板/切换键盘；休眠时强制显示激活按钮。
+        bool sleeping = _auth.IsDeviceSleeping;
+        bool barVisible = !_cfg.HideMainBar || sleeping;
+        var layout = PetComposer.GetStripLayout(1f, sleeping);
+        bool kb = barVisible && layout.Keyboard.Contains(contentX, y);
+        bool menu = barVisible && layout.Menu.Contains(contentX, y);
+        bool activate = barVisible && sleeping && layout.ActivateButton.Contains(contentX, y);
+        bool counter = barVisible && !sleeping && layout.Counter.Contains(contentX, y) && !kb && !menu;
+        bool cat = PetComposer.CatRect.Contains(contentX, y);
 
         long now = _auth.ServerNowMs;
         long leftTs = ApiClient.ReadLong(_auth.UserInfo?["left_treasure_chest"]);
@@ -1468,11 +1505,11 @@ public sealed class PetWindow : Form
         bool online = _auth.CanUseOnline;
         string chest = null;
         bool chestReady = false;
-        if (online && leftTs > 0 && (_cfg.AlwaysShowChest || _hovering || leftTs <= now) && PetComposer.ChestLeftRect.Contains(x, y))
+        if (online && leftTs > 0 && (_cfg.AlwaysShowChest || _hovering || leftTs <= now) && PetComposer.ChestLeftRect.Contains(contentX, y))
         { chest = "left"; chestReady = leftTs <= now; }
-        else if (online && rightTs > 0 && (_cfg.AlwaysShowChest || _hovering || rightTs <= now) && PetComposer.ChestRightRect.Contains(x, y))
+        else if (online && rightTs > 0 && (_cfg.AlwaysShowChest || _hovering || rightTs <= now) && PetComposer.ChestRightRect.Contains(contentX, y))
         { chest = "right"; chestReady = rightTs <= now; }
-        return new HitZone(cat, counter, kb, menu, chest, chestReady);
+        return new HitZone(cat, counter, kb, menu, activate, chest, chestReady);
     }
 
     /// <summary>
@@ -1522,7 +1559,7 @@ public sealed class PetWindow : Form
         var zone = HitTest(e.Location);
 
         float scale = Size.Width / (float)PetComposer.WindowW;
-        var logical = new PointF(e.X / scale, e.Y / scale);
+        var logical = new PointF(e.X / scale - SleepingPadLogical, e.Y / scale);
         if (_wheel.Open && _wheel.Hit(logical, PetComposer.CatX, PetComposer.CatY, out long emoteId))
         {
             Log.Write("DBG wheel click emote=" + emoteId + " at " + logical.X + "," + logical.Y);
@@ -1538,9 +1575,17 @@ public sealed class PetWindow : Form
             ChestOpenRequested?.Invoke(zone.Chest);
             return;
         }
+        if (zone.Activate)
+        {
+            Log.Write("DBG activate click");
+            ActivateRequested?.Invoke();
+            Compose();
+            return;
+        }
         bool ctrl = (Control.ModifierKeys & Keys.Control) != 0;
         // 底栏模块按下即响应。叠图常盖住角色，Ctrl 仍用于多选，按住仍可拖动，松开时没有移动才算点击模块。
-        string widget = _widgets?.Press(e.Location);
+        var widgetPoint = _sleepingPadPx != 0 ? new Point(e.X - _sleepingPadPx, e.Y) : e.Location;
+        string widget = _widgets?.Press(widgetPoint);
         if (widget == "overlay" && ctrl && zone.Cat) widget = null;
         // 与点计数区相同，点模块也算一次点击。
         if (widget != null && _auth.CanUseOnline) _room.AddClicks(1);
@@ -1780,7 +1825,7 @@ public sealed class PetWindow : Form
             _moved = false;
             if (dragged)
             {
-                _cfg.PetX = Left;
+                _cfg.PetX = Left + _sleepingPadPx;
                 _cfg.PetY = Top;
                 Save();
                 GeometryChanged?.Invoke();
@@ -2648,7 +2693,7 @@ public sealed class PetWindow : Form
         if (!Visible || _hiddenByHotkey) return Rectangle.Empty;
         float s = Width / (float)PetComposer.WindowW;
         return new Rectangle(
-            Left + (int)Math.Round(PetComposer.CatX * s),
+            ContentLeft + (int)Math.Round(PetComposer.CatX * s),
             Top + (int)Math.Round(PetComposer.CatY * s),
             (int)Math.Round(PetComposer.CatSize * s),
             (int)Math.Round(PetComposer.CatSize * s));
@@ -3151,8 +3196,8 @@ public sealed class PetWindow : Form
         var wa = target.WorkingArea;
         int targetX = wa.Right - Width - 40;
         int targetY = wa.Bottom - Height - 60;
-        Location = new Point(targetX, targetY);
-        _cfg.PetX = Left;
+        Location = new Point(targetX - _sleepingPadPx, targetY);
+        _cfg.PetX = Left + _sleepingPadPx;
         _cfg.PetY = Top;
 
         if (!string.Equals(source.DeviceName, target.DeviceName, StringComparison.OrdinalIgnoreCase))
@@ -3599,7 +3644,7 @@ public sealed class PetWindow : Form
         _menu.Items.Add(_keyboardMenuItem);
 
         _menu.Items.Add(new ToolStripSeparator());
-        _menu.Items.Add(Localization.T("tray.resetPosition", "重置位置"), null, (s, e) => { Location = DefaultLocation(); _cfg.PetX = Left; _cfg.PetY = Top; Save(); GeometryChanged?.Invoke(); });
+        _menu.Items.Add(Localization.T("tray.resetPosition", "重置位置"), null, (s, e) => { Location = DefaultLocation(); _cfg.PetX = Left + _sleepingPadPx; _cfg.PetY = Top; Save(); GeometryChanged?.Invoke(); });
         _menu.Items.Add(Localization.T("tray.restart", "重启桌宠"), null, (s, e) => RestartPetApp());
         _menu.Items.Add(Localization.T("tray.exit", "退出"), null, (s, e) => Close());
         _menu.Opening += (s, e) =>
@@ -4297,7 +4342,7 @@ public sealed class PetWindow : Form
             ? (int)Math.Round((PetComposer.CatY + PetComposer.CatSize * BodyVisibleBottomFraction()) * ms)
             : (int)Math.Round((PetComposer.InfoY + PetComposer.CounterH) * ms);
         int localY = Math.Max(wa.Top, wa.Bottom - contentBottom);
-        Location = new Point(localX, localY);
+        Location = new Point(localX - _sleepingPadPx, localY);
         _cfg.PetX = localX;
         _cfg.PetY = localY;
 
@@ -4404,14 +4449,14 @@ public sealed class PetWindow : Form
                     // 右侧列保持不动，主角整体移到这些角色的左侧。
                     int mainVisibleRightTarget = blockLeft - gap;
                     localX = mainVisibleRightTarget - mainVisibleOffsetX - mainVisibleW;
-                    Location = new Point(localX, localY);
+                    Location = new Point(localX - _sleepingPadPx, localY);
                     _cfg.PetX = localX;
                 }
                 else if (!vertical && blockTop != int.MaxValue)
                 {
                     // 底部两排保持不动，主角整体上移到这些角色的上方外侧。
                     localY = blockTop - gap - (int)Math.Round((PetComposer.CatY + PetComposer.CatSize) * ms);
-                    Location = new Point(localX, localY);
+                    Location = new Point(localX - _sleepingPadPx, localY);
                     _cfg.PetY = localY;
                 }
             }
@@ -4485,7 +4530,7 @@ public sealed class PetWindow : Form
     {
         float s = Width / (float)PetComposer.WindowW;
         return new Rectangle(
-            Left + (int)Math.Round(PetComposer.CatX * s),
+            ContentLeft + (int)Math.Round(PetComposer.CatX * s),
             Top + (int)Math.Round(PetComposer.CatY * s),
             (int)Math.Round(PetComposer.CatSize * s),
             (int)Math.Round(PetComposer.CatSize * s));
@@ -4496,12 +4541,12 @@ public sealed class PetWindow : Form
         if (!Visible || _hiddenByHotkey) return Rectangle.Empty;
         float s = Width / (float)PetComposer.WindowW;
         var cat = new Rectangle(
-            Left + (int)Math.Round(PetComposer.CatX * s),
+            ContentLeft + (int)Math.Round(PetComposer.CatX * s),
             Top + (int)Math.Round(PetComposer.CatY * s),
             (int)Math.Round(PetComposer.CatSize * s),
             (int)Math.Round(PetComposer.CatSize * BodyVisibleBottomFraction() * s));
         var hud = new Rectangle(
-            Left + (int)Math.Round(PetComposer.CatX * s),
+            ContentLeft + (int)Math.Round(PetComposer.CatX * s),
             Top + (int)Math.Round(PetComposer.InfoY * s),
             (int)Math.Round(PetComposer.CatSize * s),
             (int)Math.Round(PetComposer.CounterH * s));
@@ -4588,7 +4633,7 @@ public sealed class PetWindow : Form
                 obstacles.Add(CatGridRect(cat));
         var target = PetGridLogic.SnapVisibleRect(box, wa, cell, catY, obstacles, _cfg.GridAlignRight);
         // 网格坐标以角色本体为准；窗口左侧还有 CatX 的透明留白，转换回窗口左上角。
-        target.X -= catX;
+        target.X -= catX + _sleepingPadPx;
         if (Location == target) return false;
         Location = target;
         return true;
@@ -4602,7 +4647,7 @@ public sealed class PetWindow : Form
         bool mainMoved = SnapMainToGrid();
         if (mainMoved)
         {
-            _cfg.PetX = Left;
+            _cfg.PetX = Left + _sleepingPadPx;
             _cfg.PetY = Top;
             changed = true;
         }
@@ -4790,7 +4835,7 @@ public sealed class PetWindow : Form
             // 自动补位：主角先落格，再让联机角色按固定队列整组压紧；任何布局变化都走这里。
             if (SnapMainToGrid())
             {
-                _cfg.PetX = Left;
+                _cfg.PetX = Left + _sleepingPadPx;
                 _cfg.PetY = Top;
                 Save();
                 GeometryChanged?.Invoke();
@@ -4838,7 +4883,8 @@ public sealed class PetWindow : Form
         float s = windowBounds.Width / (float)PetComposer.WindowW;
         int leftOffset = (int)Math.Round(PetComposer.CatX * s);
         int rightOffset = (int)Math.Round(Math.Max(PetComposer.ToolbarX + PetComposer.ToolbarW, PetComposer.ChestRightRect.Right) * s);
-        return new Rectangle(windowBounds.Left + leftOffset, windowBounds.Top,
+        int contentLeft = windowBounds.Left + _sleepingPadPx;
+        return new Rectangle(contentLeft + leftOffset, windowBounds.Top,
             Math.Max(1, rightOffset - leftOffset), windowBounds.Height);
     }
 
@@ -4853,7 +4899,7 @@ public sealed class PetWindow : Form
     Point MainWindowPoint(Point visiblePoint, Size windowSize)
     {
         float s = windowSize.Width / (float)PetComposer.WindowW;
-        return new Point(visiblePoint.X - (int)Math.Round(PetComposer.CatX * s), visiblePoint.Y);
+        return new Point(visiblePoint.X - (int)Math.Round(PetComposer.CatX * s) - _sleepingPadPx, visiblePoint.Y);
     }
 
     /// <summary>联机/伙伴窗口顶部有气泡净空，锚定和 clamp 只针对可见猫体。</summary>
@@ -4894,7 +4940,7 @@ public sealed class PetWindow : Form
         var point = MainWindowPoint(visiblePoint, Size);
         if (Location == point) return false;
         Location = point;
-        _cfg.PetX = Left;
+        _cfg.PetX = Left + _sleepingPadPx;
         _cfg.PetY = Top;
         _cfg.HasPetPosition = true;
         return true;
@@ -5240,7 +5286,7 @@ public sealed class PetWindow : Form
         _hook.Dispose();
         _tray.Visible = false;
         _tray.Dispose();
-        _cfg.PetX = Left;
+        _cfg.PetX = Left + _sleepingPadPx;
         _cfg.PetY = Top;
         ConfigStore.Save(_cfg);
         base.OnClosed(e);

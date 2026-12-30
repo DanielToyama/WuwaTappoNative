@@ -328,6 +328,7 @@
       case 'conflict': return a.credentialValid ? tr('auth.conflictValid', '凭据有效 · 账号功能仍暂停') : tr('auth.conflict', '未登录 · 登录态正在其他客户端使用');
       case 'invalid': return a.credentialValid ? tr('auth.invalidValid', '凭据已恢复有效 · 账号功能仍暂停') : tr('auth.invalid', '未登录 · 当前登录凭据已失效');
       case 'network': return a.stateMessage || tr('auth.network', '网络不可用，暂时无法确认登录状态');
+      case 'sleeping': return tr('auth.sleeping', '设备休眠 · 需要激活');
       case 'valid': return tr('auth.valid', '正常');
       default: return tr('auth.loggedOut', '未登录');
     }
@@ -1533,6 +1534,11 @@
         go.textContent = tr('inherit.reading', '正在读取…');
         try {
           const r = await tryCall('token.inherit');
+          if (r?.deviceLimit) {
+            closeModal();
+            openLoginDeviceLimitModal(r.deviceLimit);
+            return;
+          }
           state.boot = await call('boot');
           closeModal();
           renderChrome();
@@ -1928,6 +1934,7 @@
     if (s === 'checking') return tr('auth.pausedChecking', '正在确认登录状态');
     if (s === 'conflict') return tr('auth.pausedConflict', '登录态正在其他客户端使用');
     if (s === 'network') return tr('auth.pausedNetwork', '网络不可用');
+    if (s === 'sleeping') return tr('auth.pausedSleeping', '当前设备处于休眠状态');
     return tr('auth.pausedAccount', '账号功能已暂停');
   }
 
@@ -1935,8 +1942,10 @@
     const a = authInfo();
     const s = authState();
     const canReconnect = s === 'conflict';
+    const canActivate = s === 'sleeping';
     const actions = `
-      ${s !== 'checking' ? `<button class="btn ghost" data-auth-recheck>${tr('auth.recheck', '重新检测')}</button>` : ''}
+      ${canActivate ? `<button class="btn" data-auth-activate>${tr('auth.activate', '激活设备')}</button>` : ''}
+      ${s !== 'checking' && !canActivate ? `<button class="btn ghost" data-auth-recheck>${tr('auth.recheck', '重新检测')}</button>` : ''}
       ${canReconnect ? `<button class="btn" data-auth-reconnect>${tr('auth.reconnect', '重新连接')}</button>` : ''}
       <button class="btn" data-auth-guest>${tr('auth.useGuest', '暂时使用游客模式')}</button>
       <button class="btn ghost" data-auth-account>${tr('auth.viewAccount', '查看账号')}</button>`;
@@ -1994,7 +2003,25 @@
     });
   }
 
+  async function runAuthActivate(button) {
+    if (button?.disabled) return;
+    const old = button?.textContent;
+    if (button) { button.disabled = true; button.textContent = tr('auth.activating', '正在激活…'); }
+    try {
+      const boot = await call('auth.activate');
+      if (boot) handleEvent('boot', boot);
+      toast(tr('auth.activateSuccess', '设备已激活'));
+    } catch (e) {
+      toast(e.message || tr('auth.activateFailed', '激活设备失败'), 'err');
+    } finally {
+      if (button && document.body.contains(button)) { button.disabled = false; button.textContent = old; }
+    }
+  }
+
   function bindAuthActions(root) {
+    root?.querySelectorAll('[data-auth-activate]').forEach(el => {
+      el.onclick = () => void runAuthActivate(el);
+    });
     root?.querySelectorAll('[data-auth-recheck]').forEach(el => {
       el.onclick = () => void runAuthRecheck(el);
     });
@@ -2013,6 +2040,103 @@
     root?.querySelectorAll('[data-auth-exit-guest]').forEach(el => {
       el.onclick = () => exitGuestMode();
     });
+  }
+
+  /* ---------------- 登录设备（官方 1.0.7） ---------------- */
+  function deviceLastActiveText(ts) {
+    const n = Number(ts);
+    if (!Number.isFinite(n) || n <= 0) return '—';
+    const d = new Date(n);
+    if (Number.isNaN(d.getTime())) return '—';
+    return d.toLocaleString('zh-CN', { hour12: false });
+  }
+
+  function deviceListModalHtml(data, pendingMode) {
+    const devices = Array.isArray(data?.devices) ? data.devices : [];
+    const localId = data?.localDeviceId || '';
+    const currentId = pendingMode ? (data?.pendingDeviceId || localId) : (data?.activeDeviceId || localId);
+    const count = Number.isFinite(Number(data?.count)) ? Number(data.count) : devices.length;
+    const limitNum = Number(data?.limit);
+    const limitText = Number.isFinite(limitNum) && limitNum > 0 ? String(limitNum) : '—';
+    const rows = devices.length ? devices.map(d => {
+      const id = String(d.deviceId || '');
+      const current = !!id && (id === currentId || (!pendingMode && !data?.activeDeviceId && id === localId));
+      const name = d.name && String(d.name).trim() ? String(d.name) : tr('devices.unknown', 'UNKNOW');
+      return `<div class="device-row ${current ? 'current' : ''}" data-device-id="${esc(id)}">
+        <div class="device-main">
+          <div class="device-name">${esc(name)}${current ? `<span class="device-current-tag">${tr('devices.current', '本设备')}</span>` : ''}</div>
+          <div class="device-meta">${esc(String(d.platform || '—'))} · ${tr('devices.lastActive', '最后活跃：{time}', { time: deviceLastActiveText(d.lastActiveAt) })}</div>
+        </div>
+        ${current ? '' : `<button class="btn ghost" data-device-remove="${esc(id)}">${tr('devices.remove', '登出')}</button>`}
+      </div>`;
+    }).join('') : `<div class="hint">${tr('devices.empty', '当前没有可管理的设备')}</div>`;
+    const help = pendingMode
+      ? tr('devices.limitHelp', '已达设备登录上限，请先移除一台设备。最多同时登录 {limit} 台设备。', { limit: limitText })
+      : tr('devices.help', '最多同时登录 {limit} 台设备。登出后，该设备将退出登录。', { limit: limitText });
+    return `<div class="about devices-dialog">
+      <div class="about-title">${tr('devices.title', '登录设备')}</div>
+      <div class="about-note"><p>${esc(help)}</p><p>${tr('devices.count', '当前已登录 {count} 台', { count })}</p></div>
+      <div class="device-list" id="deviceList">${rows}</div>
+      <div class="modal-actions" style="display:flex;justify-content:flex-end;margin-top:12px">
+        <button class="btn ghost" id="devicesClose">${tr('common.close', '关闭')}</button>
+      </div>
+    </div>`;
+  }
+
+  function renderDeviceListModal(data, pendingMode) {
+    modal(deviceListModalHtml(data, pendingMode), host => {
+      host.querySelector('#devicesClose').onclick = closeModal;
+      host.querySelectorAll('[data-device-remove]').forEach(btn => {
+        btn.onclick = () => confirmRemoveDevice(data, btn.dataset.deviceRemove, pendingMode);
+      });
+    }, 'devices-modal');
+  }
+
+  function confirmRemoveDevice(data, deviceId, pendingMode) {
+    const row = (Array.isArray(data?.devices) ? data.devices : []).find(x => String(x.deviceId) === String(deviceId));
+    const name = row?.name || deviceId;
+    modal(`<div class="about">
+      <div class="about-title">${tr('devices.confirmTitle', '登出该设备？')}</div>
+      <div class="about-note about-note--warn"><p>${tr('devices.confirmBody', '将登出设备“{name}”，该设备会退出登录。', { name })}</p></div>
+      <div class="modal-actions" style="display:flex;gap:10px;justify-content:flex-end;margin-top:12px">
+        <button class="btn ghost" id="deviceRemoveCancel">${tr('common.cancel', '取消')}</button>
+        <button class="btn danger" id="deviceRemoveConfirm">${tr('devices.remove', '登出')}</button>
+      </div>
+    </div>`, host => {
+      host.querySelector('#deviceRemoveCancel').onclick = () => renderDeviceListModal(data, pendingMode);
+      const go = host.querySelector('#deviceRemoveConfirm');
+      go.onclick = async () => {
+        if (go.disabled) return;
+        go.disabled = true;
+        try {
+          if (pendingMode) {
+            await tryCall('devices.removePending', { deviceId });
+            closeModal();
+            state.boot = await call('boot');
+            renderChrome();
+            navigate('bag');
+            toast(tr('devices.removed', '已登出该设备'));
+          } else {
+            const updated = await tryCall('devices.remove', { deviceId });
+            toast(tr('devices.removed', '已登出该设备'));
+            renderDeviceListModal(updated, false);
+          }
+        } catch {
+          if (pendingMode) closeModal();
+          else go.disabled = false;
+        }
+      };
+    });
+  }
+
+  async function openLoginDevicesModal() {
+    let data;
+    try { data = await tryCall('devices.list'); } catch { return; }
+    renderDeviceListModal(data, false);
+  }
+
+  function openLoginDeviceLimitModal(limit) {
+    renderDeviceListModal(limit || { devices: [], count: 0, limit: null }, true);
   }
 
   function setPage(html) { document.getElementById('pageHost').innerHTML = `<div class="page">${html}</div>`; }
@@ -2403,7 +2527,8 @@
         if (!uidValid(uid)) return toast(tr('login.toastUidInvalid', '请输入 9-10 位游戏 UID'), 'err');
         if (!/^[0-9]{6}$/.test(code)) return toast(tr('login.toastCodeInvalid', '请输入 6 位数字验证码'), 'err');
         try {
-          await tryCall('login.submit', { uid, code });
+          const res = await tryCall('login.submit', { uid, code });
+          if (res?.deviceLimit) { openLoginDeviceLimitModal(res.deviceLimit); return; }
           toast(tr('login.toastSuccess', '登录成功'));
           state.boot = await call('boot');
           renderChrome();
@@ -2431,7 +2556,8 @@
         if (!/^1[3-9]\d{9}$/.test(phone)) return toast(tr('login.toastPhoneInvalid', '请输入 11 位手机号'), 'err');
         if (!/^[0-9]{4,6}$/.test(code)) return toast(tr('login.toastSmsInvalid', '请输入 4-6 位短信验证码'), 'err');
         try {
-          await tryCall('login.phone.submit', { phone, code });
+          const res = await tryCall('login.phone.submit', { phone, code });
+          if (res?.deviceLimit) { openLoginDeviceLimitModal(res.deviceLimit); return; }
           toast(tr('login.toastSuccess', '登录成功'));
           state.boot = await call('boot');
           renderChrome();
@@ -2456,7 +2582,8 @@
     }
     document.getElementById('loginWeb')?.addEventListener('click', async () => {
       try {
-        await tryCall('login.foreign.start');
+        const res = await tryCall('login.foreign.start');
+        if (res?.deviceLimit) { openLoginDeviceLimitModal(res.deviceLimit); return; }
         toast(tr('login.toastSuccess', '登录成功'));
         state.boot = await call('boot');
         renderChrome();
@@ -4286,10 +4413,13 @@
     const filled = state.synthSlots.filter(x => x !== null).length;
     if (filled >= need) return;
     const anchor = synthAnchor();
-    // 一键选择搜索全部三类材料，不再受当前“类型”页签限制。
-    await Promise.all(['character_skin', 'accessory', 'emote']
-      .map(t => ensureAtlas(t).catch(() => [])));
-    const pool = ['character_skin', 'accessory', 'emote'].flatMap(t => synthEligible(t))
+    const sameMode = state.synthMode === 'same';
+    // 平阶一键选择不包含角色：角色（尤其金色）优先留给升阶合成；需要平阶角色时请手动点选。
+    // 已手动选入槽位时以槽位类型为准，只补同一组。
+    const scopeTypes = anchor ? [anchor.type]
+      : (sameMode ? ['accessory', 'emote'] : ['character_skin', 'accessory', 'emote']);
+    await Promise.all(scopeTypes.map(t => ensureAtlas(t).catch(() => [])));
+    const pool = scopeTypes.flatMap(t => synthEligible(t))
       .filter(x => synthUsable(x) > 0);
 
     let group;
@@ -4310,14 +4440,19 @@
       }
       const orderT = { character_skin: 0, accessory: 1, emote: 2 };
       const orderR = { epic: 4, rare: 3, uncommon: 2, common: 1 };
+      const currentType = state.synthType;
       const candidates = [...groups.values()]
         .filter(g => g.reduce((s, x) => s + synthUsable(x), 0) >= need)
         .sort((a, b) =>
-          orderR[effRarity(b[0].rarity)] - orderR[effRarity(a[0].rarity)]
+          // 优先当前选择的分类，避免表情还没用完就跳到其他类型。
+          (b[0].type === currentType ? 1 : 0) - (a[0].type === currentType ? 1 : 0)
+          || orderR[effRarity(b[0].rarity)] - orderR[effRarity(a[0].rarity)]
           || orderT[a[0].type] - orderT[b[0].type]
           || b.reduce((s, x) => s + synthUsable(x), 0) - a.reduce((s, x) => s + synthUsable(x), 0));
       if (!candidates.length)
-        return toast(tr('synth.noMaterials', '角色 / 配件 / 表情中都没有足够的多余材料'), 'err');
+        return toast(sameMode
+          ? tr('synth.noMaterialsSame', '没有足够的配件 / 表情多余材料（平阶一键选择不会使用角色）')
+          : tr('synth.noMaterials', '角色 / 配件 / 表情中都没有足够的多余材料'), 'err');
       group = candidates[0];
       chosenType = group[0].type;
       chosenRarity = effRarity(group[0].rarity);
@@ -6099,6 +6234,7 @@
       conflict: { cls: 'warning', title: tr('auth.noticeConflictTitle', '登录态正在其他客户端使用'), text: tr('auth.noticeConflictText', '为避免影响其他客户端，账号相关功能已暂停；本程序不会自动重新登录或重连。桌宠与本地功能仍可用。') },
       invalid: { cls: 'danger', title: tr('auth.noticeInvalidTitle', '当前登录凭据已失效'), text: tr('auth.noticeInvalidText', '账号相关功能已暂停。请重新登录或重新继承官方登录。') },
       network: { cls: 'warning', title: tr('auth.noticeNetworkTitle', '网络不可用，暂时无法确认登录状态'), text: tr('auth.noticeNetworkText', '账号功能已暂停，网络恢复后可重新检测。') },
+      sleeping: { cls: 'warning', title: tr('auth.noticeSleepingTitle', '当前设备处于休眠状态'), text: tr('auth.noticeSleepingText', '该设备当前不是账号的活跃设备。点击“激活设备”恢复联机；也可在官方客户端切换活跃设备。') },
     };
     const meta = map[s];
     if (!meta) return '';
@@ -6107,7 +6243,8 @@
       ? tr('auth.noticeRestoredText', '账号功能仍暂停；点击“重新连接”后再恢复联机。')
       : (s === 'network' && a.stateMessage ? a.stateMessage : meta.text);
     const actions = [];
-    if (s !== 'checking') actions.push(`<button class="btn ghost" data-auth-recheck>${tr('auth.recheck', '重新检测')}</button>`);
+    if (s === 'sleeping') actions.push(`<button class="btn" data-auth-activate>${tr('auth.activate', '激活设备')}</button>`);
+    if (s !== 'checking' && s !== 'sleeping') actions.push(`<button class="btn ghost" data-auth-recheck>${tr('auth.recheck', '重新检测')}</button>`);
     if (s === 'conflict') actions.push(`<button class="btn danger" data-auth-reconnect>${tr('auth.reconnect', '重新连接')}</button>`);
     if (s === 'invalid') actions.push(a.credentialValid
       ? `<button class="btn" data-auth-reconnect>${tr('auth.reconnect', '重新连接')}</button>`
@@ -8384,6 +8521,7 @@
                 <div class="setting-sub">${esc(authStatus)}${auth.lastCheckedAt ? ' · ' + tr('settings.auth.lastChecked', '上次检测 {time}', { time: new Date(Number(auth.lastCheckedAt)).toLocaleTimeString('zh-CN', { hour12: false }) }) : ''}</div>
               </div>
               <div class="setting-content">
+                ${currentAuthState === 'sleeping' ? `<button class="btn" data-auth-activate>${tr('auth.activate', '激活设备')}</button>` : ''}
                 ${['conflict', 'invalid', 'network'].includes(currentAuthState) ? `<button class="btn ghost" data-auth-recheck>${tr('auth.recheck', '重新检测')}</button>` : ''}
                 ${currentAuthState === 'conflict' || (currentAuthState === 'invalid' && auth.credentialValid) ? `<button class="btn" data-auth-reconnect>${tr('auth.reconnect', '重新连接')}</button>` : ''}
               </div>
@@ -8399,6 +8537,15 @@
               <div class="setting-item">
                 <div><div class="setting-title">${tr('settings.autoBoost.title', '自动补贴点击')}</div><div class="setting-sub">${tr('settings.autoBoost.sub', '可用点击低于 1000 时自动补充 10000')}</div></div>
                 <div class="switch ${s.autoClickBoost ? 'on' : ''}" data-switch="autoClickBoost"></div>
+              </div>
+              <div class="account-row auth-devices-row">
+                <div>
+                  <div class="setting-title">${tr('settings.auth.devicesTitle', '登录设备')}</div>
+                  <div class="setting-sub">${tr('settings.auth.devicesSub', '查看当前账号已登录的设备，并登出其他设备')}</div>
+                </div>
+                <div class="setting-content">
+                  <button class="btn ghost" id="loginDevicesBtn">${tr('settings.auth.devicesManage', '管理设备')}</button>
+                </div>
               </div>
               <div class="account-actions">
                 ${authOnlineAvailable() ? `<button class="btn ghost" id="userRefresh">${tr('settings.auth.refresh', '刷新账号信息')}</button>` : ''}
@@ -10612,6 +10759,7 @@
     });
     document.getElementById('guestExit')?.addEventListener('click', exitGuestMode);
     document.getElementById('switchAccountBtn')?.addEventListener('click', openAccountSwitcher);
+    document.getElementById('loginDevicesBtn')?.addEventListener('click', openLoginDevicesModal);
     document.getElementById('exportTokenBtn')?.addEventListener('click', openExportToken);
     document.getElementById('logoutBtn')?.addEventListener('click', async () => {
       try {
@@ -10812,6 +10960,12 @@
       ],
       auth: {
         loggedIn: true,
+        state: 'valid',
+        onlineAvailable: true,
+        deviceSleeping: false,
+        activeDeviceId: 'preview-device-local',
+        localDeviceId: 'preview-device-local',
+        localDeviceName: 'PREVIEW-PC',
         nickname: '测试玩家',
         uid: '456789012',
         clicks: 114514,
@@ -11095,8 +11249,8 @@
     if (PREVIEW === 'synth') {
       state.bag = [
         { id: 101, type: 'character_skin', name: '测试角色材料', rarity: 'rare', quantity: 11, thumb: '' },
-        { id: 102, type: 'accessory', name: '测试配件材料', rarity: 'uncommon', quantity: 7, thumb: '' },
-        { id: 103, type: 'emote', name: '测试表情材料', rarity: 'common', quantity: 3, thumb: '' },
+        { id: 102, type: 'accessory', name: '测试配件材料', rarity: 'uncommon', quantity: 3, thumb: '' },
+        { id: 103, type: 'emote', name: '测试表情材料', rarity: 'common', quantity: 13, thumb: '' },
       ];
     }
     if (PREVIEW === 'bag-emote') state.bagTab = 'emote';

@@ -15,6 +15,18 @@ public enum AuthState
     Conflict,
     Invalid,
     NetworkUnknown,
+    DeviceSleeping,
+}
+
+/// <summary>登录/uid-login/player-query 返回 12001 且携带可解析设备列表时抛出。</summary>
+public sealed class LoginDeviceLimitException : ApiException
+{
+    public DeviceLimitPayload Limit { get; }
+    public LoginDeviceLimitException(string message, DeviceLimitPayload limit)
+        : base(12001, message ?? "已达设备登录上限，请先移除一台设备")
+    {
+        Limit = limit;
+    }
 }
 
 /// <summary>登录编排：UID 验证码、国服手机号通行证、token 存档、48 小时内自动续期、user/me 同步。</summary>
@@ -24,12 +36,17 @@ public sealed class AuthService
     readonly object _sessionGate = new();
     readonly object _stateGate = new();
     readonly SemaphoreSlim _probeGate = new(1, 1);
+    readonly SemaphoreSlim _deviceGate = new(1, 1);
     int _recoveryDepth;
     AuthState _state;
     string _stateMessage = "";
     long _lastCheckedAtMs;
     bool? _lastProbeCredentialValid;
     long _lastRenewAttemptMs;
+    LoginDeviceIdentity _loginDevice;
+    bool _deviceSessionOwned;
+    string _legacyMigratedToken = "";
+    DeviceLimitPayload _pendingLoginDeviceLimit;
     public ApiClient Api { get; private set; }
     public event Action Changed;
     /// <summary>登录态（凭据是否有效、是否被其他客户端占用）变化。高频的用户资料刷新不会触发。</summary>
@@ -37,6 +54,14 @@ public sealed class AuthService
 
     public string Token => _cfg.Token;
     public bool HasToken => !string.IsNullOrEmpty(_cfg.Token);
+    /// <summary>本机设备标识（官方 1.0.7 设备会话）；首次使用时生成并持久化。</summary>
+    public LoginDeviceIdentity LoginDevice => _loginDevice ??= LoginDeviceStore.LoadOrCreate();
+    public string LocalDeviceId => LoginDevice.DeviceId;
+    public string LocalDeviceName => LoginDevice.DeviceName;
+    /// <summary>最近一次 user/me 返回的 active_device_id；"legacy" 会触发一次设备迁移。</summary>
+    public string ActiveDeviceId { get; private set; } = "";
+    public bool IsDeviceSleeping => State == AuthState.DeviceSleeping;
+    internal DeviceLimitPayload PendingLoginDeviceLimit => _pendingLoginDeviceLimit;
     /// <summary>面板意义上的“已登录”：凭据失效后为 false；被其他客户端占用时仍为 true。</summary>
     public bool IsLoggedIn => HasToken && _state != AuthState.Invalid && _state != AuthState.LoggedOut;
     /// <summary>账号相关 HTTP 与联机 socket 是否可用。只有确认有效时才允许。</summary>
@@ -54,6 +79,7 @@ public sealed class AuthService
         AuthState.Valid => "valid",
         AuthState.Conflict => "conflict",
         AuthState.Invalid => "invalid",
+        AuthState.DeviceSleeping => "sleeping",
         _ => "network",
     };
     public string PauseMessage => State switch
@@ -62,6 +88,7 @@ public sealed class AuthService
         AuthState.Checking => Localization.T("auth.pause.checking", "正在确认登录状态，请稍候。"),
         AuthState.Conflict => Localization.T("auth.pause.conflict", "账号功能已暂停：登录态正在其他客户端使用。"),
         AuthState.Invalid => Localization.T("auth.pause.invalid", "账号功能已暂停：当前登录凭据已失效。"),
+        AuthState.DeviceSleeping => Localization.T("auth.pause.sleeping", "账号功能已暂停：当前设备处于非活跃状态，请先激活设备。"),
         AuthState.NetworkUnknown => Localization.T("auth.pause.network", "网络不可用：暂时无法确认登录状态。"),
         _ => Localization.T("auth.pause.default", "账号功能已暂停。"),
     };
@@ -82,6 +109,8 @@ public sealed class AuthService
             "登录态正在其他客户端使用；服务器暂时拒绝请求，无法确认凭据。" => Localization.T("auth.msg.conflictForbidden", message),
             "登录凭据有效；账号功能仍暂停，点击“重新连接”恢复。" => Localization.T("auth.msg.credentialValid", message),
             "登录凭据已恢复有效；账号功能仍暂停，点击“重新连接”恢复。" => Localization.T("auth.msg.credentialRecovered", message),
+            "当前设备处于非活跃状态，请先激活设备。" => Localization.T("auth.msg.sleeping", message),
+            "当前设备处于非活跃状态；请激活设备后恢复联机。" => Localization.T("auth.msg.sleeping", message),
             _ => message,
         };
     }
@@ -111,10 +140,14 @@ public sealed class AuthService
 
     public void ApplyLocale(string locale)
     {
-        string header = locale == "en" ? "en-US,en;q=0.9"
+        Api?.SetAcceptLanguage(AcceptLanguageFor(locale));
+    }
+
+    static string AcceptLanguageFor(string locale)
+    {
+        return locale == "en" ? "en-US,en;q=0.9"
             : locale == "ja" ? "ja-JP,ja;q=0.9,en;q=0.8"
             : "zh-CN,zh;q=0.9,en;q=0.8";
-        Api?.SetAcceptLanguage(header);
     }
 
     ApiClient CreateApi(string cid, string baseUrl, string token)
@@ -143,8 +176,17 @@ public sealed class AuthService
         if (string.Equals(p, "api/frontend/user/me", StringComparison.OrdinalIgnoreCase)) return null;
         if (string.Equals(p, "api/frontend/user/logout", StringComparison.OrdinalIgnoreCase)) return null;
         if (string.Equals(p, "api/frontend/user/renew-token", StringComparison.OrdinalIgnoreCase)) return null;
+        // 官方 1.0.7 设备会话接口：休眠态/暂停态仍允许查看设备、激活与移除设备。
+        if (IsDeviceEndpoint(p)) return null;
         if (State == AuthState.Valid) return null;
         return PauseMessage;
+    }
+
+    internal static bool IsDeviceEndpoint(string path)
+    {
+        string p = (path ?? "").TrimStart('/');
+        return p.Equals("api/frontend/user/devices", StringComparison.OrdinalIgnoreCase)
+            || p.StartsWith("api/frontend/user/devices/", StringComparison.OrdinalIgnoreCase);
     }
 
     void OnApiRequestFailed(ApiClient api, string path, ApiException failure)
@@ -155,8 +197,11 @@ public sealed class AuthService
         if (string.Equals(p, "api/frontend/user/me", StringComparison.OrdinalIgnoreCase)
             || string.Equals(p, "api/frontend/user/logout", StringComparison.OrdinalIgnoreCase)
             || string.Equals(p, "api/frontend/user/renew-token", StringComparison.OrdinalIgnoreCase)) return;
+        if (IsDeviceEndpoint(p)) return;
         if (failure.Code == 90002)
             _ = ReportSessionTakenOverAsync(p + " 90002");
+        else if (failure.Code == 12002)
+            _ = ReportDeviceSleepingAsync(p + " 12002");
         else if (failure.Code == 401 || failure.Code == 403 || failure.Code == 10002 || failure.Code == 10003)
             _ = ReportUnauthorizedAsync(p + " " + failure.Code);
     }
@@ -196,7 +241,7 @@ public sealed class AuthService
     }
 
     // Each login gets its own client and cookie jar. Late requests cannot use the next login's cookies.
-    void ReplaceSession(string token, long expires, string baseUrl = null, bool newLogin = false)
+    void ReplaceSession(string token, long expires, string baseUrl = null, bool newLogin = false, bool deviceOwned = false)
     {
         var previous = Api;
         Api = CreateApi(baseUrl == null ? previous.Cid : Guid.NewGuid().ToString("N"), baseUrl ?? previous.BaseUrl, token);
@@ -214,6 +259,8 @@ public sealed class AuthService
         }
         _cfg.UserId = 0;
         UserInfo = null;
+        ActiveDeviceId = "";
+        _deviceSessionOwned = deviceOwned;
         TotalClickCount = TotalClickConsume = 0;
         previous.Dispose();
     }
@@ -248,7 +295,7 @@ public sealed class AuthService
         try { Changed?.Invoke(); } catch { }
     }
 
-    enum ProbeResult { Valid, Invalid, Conflict, Forbidden, Network }
+    enum ProbeResult { Valid, Invalid, Conflict, Forbidden, Network, Sleeping }
 
     /// <summary>安全探针：user/me 不会踢掉其他设备，只用于判断当前 token 是否仍有效。</summary>
     async Task<ProbeResult> ProbeCoreAsync(ApiClient session, bool applyUserInfo)
@@ -259,9 +306,13 @@ public sealed class AuthService
             if (data is not JsonObject me) return ProbeResult.Network;
             if (applyUserInfo)
             {
-                if (!TryUseSession(session, () => ApplyUserInfo(me))) return ProbeResult.Network;
+                if (!TryUseSession(session, () => ApplyUserInfo(me, session))) return ProbeResult.Network;
             }
             return ProbeResult.Valid;
+        }
+        catch (ApiException ex) when (ex.Code == 12002)
+        {
+            return ProbeResult.Sleeping;
         }
         catch (ApiException ex) when (ex.Code == 90002)
         {
@@ -334,6 +385,11 @@ public sealed class AuthService
             Log.Write("检测到登录异常：" + (detail ?? "") + "，开始 user/me 探针");
             var result = await ProbeWithForbiddenRetryAsync(session, applyUserInfo: false).ConfigureAwait(false);
             if (CaptureSession() != session) return;
+            if (result == ProbeResult.Sleeping)
+            {
+                SetState(AuthState.DeviceSleeping, "当前设备处于非活跃状态，请先激活设备。");
+                return;
+            }
             if (result == ProbeResult.Invalid)
             {
                 SetState(AuthState.Invalid, "当前登录凭据已失效；请重新登录或重新继承官方登录。");
@@ -365,6 +421,16 @@ public sealed class AuthService
     public Task ReportUnauthorizedAsync(string detail = null)
         => ReportAuthFailureAsync(false, detail);
 
+    /// <summary>收到 12002 / Socket fd 90003 时进入设备休眠态；不自动激活，等用户点击“激活设备”。</summary>
+    public Task ReportDeviceSleepingAsync(string detail = null)
+    {
+        if (!HasToken) return Task.CompletedTask;
+        if (State == AuthState.DeviceSleeping) return Task.CompletedTask;
+        Log.Info("设备进入休眠态：" + (detail ?? ""), "device");
+        SetState(AuthState.DeviceSleeping, "当前设备处于非活跃状态，请先激活设备。");
+        return Task.CompletedTask;
+    }
+
     /// <summary>用户主动“重新检测”：只更新凭据是否有效，不自动恢复 HTTP 或联机。</summary>
     public async Task<bool> RecheckAsync()
     {
@@ -380,6 +446,11 @@ public sealed class AuthService
             var previous = State;
             var result = await ProbeWithForbiddenRetryAsync(session, applyUserInfo: false).ConfigureAwait(false);
             if (CaptureSession() != session) return false;
+            if (result == ProbeResult.Sleeping)
+            {
+                SetState(AuthState.DeviceSleeping, "当前设备处于非活跃状态，请先激活设备。");
+                return false;
+            }
             if (result == ProbeResult.Invalid)
             {
                 SetState(AuthState.Invalid, "当前登录凭据已失效；请重新登录或重新继承官方登录。");
@@ -445,6 +516,12 @@ public sealed class AuthService
                 SetState(AuthState.Valid, "");
                 return true;
             }
+            if (result == ProbeResult.Sleeping)
+            {
+                SetState(AuthState.DeviceSleeping, "当前设备处于非活跃状态，请先激活设备。");
+                try { return await TryActivateDeviceAsync().ConfigureAwait(false); }
+                catch (Exception ex) { Log.Warn("重新连接时自动激活设备失败：" + ex.Message, "device"); return false; }
+            }
             if (result == ProbeResult.Invalid)
             {
                 SetState(AuthState.Invalid, "当前登录凭据已失效；请重新登录或重新继承官方登录。");
@@ -485,7 +562,9 @@ public sealed class AuthService
                 SetState(AuthState.Valid, "");
                 return true;
             }
-            if (result == ProbeResult.Invalid)
+            if (result == ProbeResult.Sleeping)
+                SetState(AuthState.DeviceSleeping, "当前设备处于非活跃状态，请先激活设备。");
+            else if (result == ProbeResult.Invalid)
                 SetState(AuthState.Invalid, "当前登录凭据已失效；请重新登录或重新继承官方登录。");
             else if (result == ProbeResult.Conflict)
                 SetState(AuthState.Conflict, "登录态正在其他客户端使用；账号功能已暂停，不会自动重新登录或重连。");
@@ -531,6 +610,13 @@ public sealed class AuthService
         {
             SetState(AuthState.Valid, "");
             return true;
+        }
+        if (result == ProbeResult.Sleeping)
+        {
+            Log.Info("恢复登录：设备处于休眠态，尝试自动激活", "device");
+            SetState(AuthState.DeviceSleeping, "当前设备处于非活跃状态，请先激活设备。");
+            try { return await TryActivateDeviceAsync().ConfigureAwait(false); }
+            catch (Exception ex) { Log.Warn("启动时自动激活设备失败：" + ex.Message, "device"); return false; }
         }
         if (result == ProbeResult.Invalid)
         {
@@ -578,10 +664,42 @@ public sealed class AuthService
 
         long codeNum = long.Parse(trimmed);
         _cfg.PlayerId = uid;
-        var data = await Api.PostAsync("api/auth/uid-login", new { playerId = uid, code = codeNum });
+        var device = LoginDevice;
+        var data = await PostLoginEndpointAsync("api/auth/uid-login", new
+        {
+            playerId = uid,
+            code = codeNum,
+            device_id = device.DeviceId,
+            device_name = device.DeviceName,
+            platform = device.Platform,
+        });
         ApplyAuthToken(data);
-        await WhoAmIAsync();
-        SetState(AuthState.Valid, "");
+        await SyncUserAfterLoginAsync();
+    }
+
+    /// <summary>登录/uid-login 返回 12001 时解析设备列表并转成可交互异常。</summary>
+    async Task<JsonNode> PostLoginEndpointAsync(string path, object body)
+    {
+        try { return await Api.PostAsync(path, body); }
+        catch (ApiException ex) when (ex.Code == 12001)
+        {
+            var limit = DeviceLimitPayload.Parse(ex.Payload);
+            if (limit == null) throw;
+            _pendingLoginDeviceLimit = limit;
+            throw new LoginDeviceLimitException(ex.Message, limit);
+        }
+    }
+
+    async Task SyncUserAfterLoginAsync()
+    {
+        if (State == AuthState.DeviceSleeping) return;
+        try { await WhoAmIAsync(); }
+        catch (ApiException ex) when (ex.Code == 12002)
+        {
+            // user/me 返回 12002 时已经进入休眠态，登录本身仍然成功。
+            return;
+        }
+        if (State != AuthState.DeviceSleeping) SetState(AuthState.Valid, "");
     }
 
     /// <summary>发送库洛通行证手机号验证码（国服 H5 SDK 通道）。</summary>
@@ -617,7 +735,7 @@ public sealed class AuthService
         if (string.IsNullOrWhiteSpace(accessToken)) throw new ApiException(-1, "缺少通行证 access_token");
         if (string.IsNullOrWhiteSpace(sdkOpenId)) sdkOpenId = cuid;
 
-        var queryResp = await Api.PostAsync("api/auth/player/query", new
+        var queryResp = await PostLoginEndpointAsync("api/auth/player/query", new
         {
             cuid,
             is_domestic = domestic ? 1 : 0,
@@ -643,7 +761,8 @@ public sealed class AuthService
 
         _cfg.PlayerId = playerId;
         string cname = string.IsNullOrWhiteSpace(userName) ? sdkOpenId : userName;
-        var loginData = await Api.PostAsync("api/auth/login", new
+        var device = LoginDevice;
+        var loginData = await PostLoginEndpointAsync("api/auth/login", new
         {
             cuid,
             puid = sdkOpenId,
@@ -655,10 +774,12 @@ public sealed class AuthService
             playerId,
             serverId,
             is_domestic = domestic ? 1 : 0,
+            device_id = device.DeviceId,
+            device_name = device.DeviceName,
+            platform = device.Platform,
         });
         ApplyAuthToken(loginData);
-        await WhoAmIAsync();
-        SetState(AuthState.Valid, "");
+        await SyncUserAfterLoginAsync();
     }
 
     static string NormalizePhone(string phone)
@@ -687,7 +808,7 @@ public sealed class AuthService
 
         // 1. 查询该 cuid 下的角色列表。官方国际服客户端允许“通行证已登录但账号下没有游戏角色”，
         // 这种情况下仍然可以用 playerId=0 / serverId=0 换取账号级 token，不能直接判定登录失败。
-        var queryResp = await Api.PostAsync("api/auth/player/query", new
+        var queryResp = await PostLoginEndpointAsync("api/auth/player/query", new
         {
             cuid = cuid,
             is_domestic = 0,
@@ -723,7 +844,8 @@ public sealed class AuthService
         _cfg.PlayerId = playerId;
 
         // 2. 调用 SDK 登录；无角色账号使用 0/0，官方客户端也是同样的降级登录方式。
-        var loginData = await Api.PostAsync("api/auth/login", new
+        var device = LoginDevice;
+        var loginData = await PostLoginEndpointAsync("api/auth/login", new
         {
             cuid = cuid,
             puid = string.IsNullOrEmpty(puid) ? cuid : puid,
@@ -734,7 +856,10 @@ public sealed class AuthService
             source = "sdk",
             playerId = playerId,
             serverId = string.IsNullOrEmpty(serverId) ? "0" : serverId,
-            is_domestic = 0
+            is_domestic = 0,
+            device_id = device.DeviceId,
+            device_name = device.DeviceName,
+            platform = device.Platform,
         });
 
         ApplyAuthToken(loginData);
@@ -743,13 +868,13 @@ public sealed class AuthService
         // 同步失败整体回滚。后续刷新用户信息时会自然补齐。
         try
         {
-            await WhoAmIAsync();
+            await SyncUserAfterLoginAsync();
         }
         catch (Exception ex) when (playerId == 0)
         {
             Log.Write("无角色国际服账号登录成功，但 user/me 同步失败：" + ex.Message);
+            if (State != AuthState.DeviceSleeping) SetState(AuthState.Valid, "");
         }
-        SetState(AuthState.Valid, "");
     }
 
     public Task RenewAsync() => RenewAsync(CaptureSession());
@@ -823,6 +948,32 @@ public sealed class AuthService
         Changed?.Invoke();
     });
 
+    /// <summary>cr 80022 对账用：读取 user/me 原始对象，供 RoomManager 校验后应用。</summary>
+    internal async Task<JsonObject> FetchUserMeForClicksAsync(ApiClient session)
+    {
+        try
+        {
+            var data = await session.GetAsync("api/frontend/user/me", bypassGate: false).ConfigureAwait(false);
+            return data as JsonObject;
+        }
+        catch (ApiException ex) when (ex.Code == 12002)
+        {
+            _ = ReportDeviceSleepingAsync("user/me 12002");
+            throw;
+        }
+    }
+
+    internal bool TryApplyReconciledClicks(ApiClient session, JsonObject me, long totalClickCount, long consume)
+    {
+        return TryUseSession(session, () =>
+        {
+            UserInfo = me;
+            TotalClickCount = totalClickCount;
+            TotalClickConsume = consume;
+            Changed?.Invoke();
+        });
+    }
+
     async Task<bool> ReadUserAsync(ApiClient session, Action<JsonObject> apply, bool probe = false)
     {
         Task<JsonNode> request = null;
@@ -833,6 +984,11 @@ public sealed class AuthService
             return data is JsonObject me && TryUseSession(session, () => apply(me));
         }
         catch (OperationCanceledException) when (CaptureSession() != session) { return false; }
+        catch (ApiException ex) when (ex.Code == 12002)
+        {
+            _ = ReportDeviceSleepingAsync("user/me 12002");
+            throw;
+        }
         catch (ApiException ex) when (!probe && (ex.Code == 401 || ex.Code == 403 || ex.Code == 10002 || ex.Code == 10003))
         {
             _ = ReportUnauthorizedAsync("user/me " + ex.Code);
@@ -842,15 +998,16 @@ public sealed class AuthService
 
     public Task WhoAmIAsync() => WhoAmIAsync(CaptureSession());
 
-    internal Task<bool> WhoAmIAsync(ApiClient session) => ReadUserAsync(session, ApplyUserInfo);
+    internal Task<bool> WhoAmIAsync(ApiClient session) => ReadUserAsync(session, me => ApplyUserInfo(me, session));
 
-    void ApplyUserInfo(JsonObject me)
+    void ApplyUserInfo(JsonObject me, ApiClient session = null)
     {
         string serverCuid = ApiClient.ReadString(me["cuid"]);
         bool accountChanged = !string.IsNullOrEmpty(_cfg.Cuid) && !string.IsNullOrEmpty(serverCuid) && _cfg.Cuid != serverCuid;
         // 同一账号的 user/me 可能比本地开箱冷却慢一拍；只允许时间戳前进。
         if (!accountChanged) MergeChestTimestamps(me);
         UserInfo = me;
+        ActiveDeviceId = DeviceLimitPayload.ReadStringExact(me["active_device_id"]) ?? "";
         if (accountChanged)
         {
             _cfg.LocalAppearance = false;
@@ -895,6 +1052,254 @@ public sealed class AuthService
         if (!_cfg.LocalEmoteSlots && emotes.Any(x => x > 0)) _cfg.EmoteAssetIds = emotes;
         ConfigStore.Save(_cfg);
         Changed?.Invoke();
+        if (string.Equals(ActiveDeviceId, "legacy", StringComparison.OrdinalIgnoreCase) && session != null)
+            _ = MigrateLegacyDeviceAsync(session, me);
+    }
+
+    /// <summary>
+    /// user/me 的 active_device_id 为 "legacy" 时按官方流程绑定本机设备标识；
+    /// 失败只记录警告，不弹窗、不重试、不阻塞登录。
+    /// </summary>
+    async Task MigrateLegacyDeviceAsync(ApiClient session, JsonObject me)
+    {
+        await Task.Yield();
+        try
+        {
+            if (session == null || CaptureSession() != session) return;
+            string token = session.Token;
+            if (string.IsNullOrEmpty(token)) return;
+            if (string.Equals(_legacyMigratedToken, token, StringComparison.Ordinal)) return;
+            _legacyMigratedToken = token;
+            var device = LoginDevice;
+            if (string.IsNullOrWhiteSpace(device.DeviceId) || string.Equals(device.DeviceId, "legacy", StringComparison.OrdinalIgnoreCase))
+                return;
+            var data = await session.PostAsync("api/frontend/user/devices/update", new
+            {
+                device_id = device.DeviceId,
+                device_name = device.DeviceName,
+            }, bypassGate: true).ConfigureAwait(false);
+            if (data is not JsonObject obj
+                || !string.Equals(DeviceLimitPayload.ReadStringExact(obj["device_id"]), device.DeviceId, StringComparison.Ordinal)
+                || DeviceLimitPayload.ReadStringExact(obj["active_device_id"]) is not string active
+                || string.IsNullOrEmpty(active))
+            {
+                Log.Warn("[device] legacy migration failed", "device");
+                return;
+            }
+            if (CaptureSession() != session) return;
+            me["active_device_id"] = active;
+            ActiveDeviceId = active;
+            Log.Info("已迁移旧账号设备标识", "device");
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("[device] legacy migration failed: " + ex.Message, "device");
+        }
+    }
+
+    async Task<bool> CheckActiveViaDeviceListAsync(ApiClient session)
+    {
+        try
+        {
+            var raw = await session.GetAsync("api/frontend/user/devices", bypassGate: true).ConfigureAwait(false);
+            var payload = DeviceLimitPayload.Parse(raw);
+            // 本程序签发的会话要求 active_device_id 等于本机 device_id；
+            // 继承官方登录的 token 设备标识可能属于官方客户端，只要求存在有效的活跃设备。
+            if (!DeviceSessionRules.ListShowsActiveDevice(payload, LoginDevice.DeviceId, _deviceSessionOwned))
+                return false;
+            ActiveDeviceId = payload.ActiveDeviceId;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("激活回退查询设备列表失败：" + ex.Message, "device");
+            return false;
+        }
+    }
+
+    async Task<bool> ApplyDeviceActivatedAsync(ApiClient session, long expireMs)
+    {
+        if (CaptureSession() != session) return false;
+        if (expireMs > 0)
+        {
+            TryUseSession(session, () =>
+            {
+                _cfg.TokenExpireMs = expireMs;
+                ConfigStore.Save(_cfg);
+            });
+        }
+        try
+        {
+            var data = await session.GetAsync("api/frontend/user/me", bypassGate: true).ConfigureAwait(false);
+            if (data is JsonObject me)
+            {
+                if (!TryUseSession(session, () => ApplyUserInfo(me, session))) return false;
+            }
+        }
+        catch (ApiException ex) when (ex.Code == 12002)
+        {
+            SetState(AuthState.DeviceSleeping, "当前设备处于非活跃状态，请先激活设备。");
+            return false;
+        }
+        catch (ApiException ex) when (ex.Code == 90002)
+        {
+            SetState(AuthState.Conflict, "登录态正在其他客户端使用；账号功能已暂停，不会自动重新登录或重连。");
+            return false;
+        }
+        catch (ApiException ex) when (ex.Code == 401 || ex.Code == 10002 || ex.Code == 10003)
+        {
+            SetState(AuthState.Invalid, "当前登录凭据已失效；请重新登录或重新继承官方登录。");
+            return false;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("激活后刷新用户信息失败：" + ex.Message, "device");
+        }
+        if (CaptureSession() != session) return false;
+        SetState(AuthState.Valid, "");
+        Log.Info("设备会话已激活", "device");
+        return true;
+    }
+
+    /// <summary>调用官方 1.0.7 设备激活接口；成功恢复在线，失败保持休眠态并抛出可展示的错误。</summary>
+    public async Task<bool> TryActivateDeviceAsync()
+    {
+        var session = CaptureSession();
+        if (session == null)
+        {
+            SetState(AuthState.LoggedOut, "未登录：请先登录账号。");
+            return false;
+        }
+        await _deviceGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (CaptureSession() != session) return false;
+            string token = session.Token;
+            if (string.IsNullOrEmpty(token)) return false;
+
+            ApiException notActive = null;
+            Exception transient = null;
+            try
+            {
+                var data = await session.PostAsync("api/frontend/user/devices/activate", new { }, bypassGate: true).ConfigureAwait(false);
+                long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                if (DeviceSessionRules.TryValidateActivate(data, token, now, out long expire, out string error))
+                    return await ApplyDeviceActivatedAsync(session, expire).ConfigureAwait(false);
+                Log.Warn("设备激活响应校验失败：" + (error ?? ""), "device");
+                throw new ApiException(12007, ApiClient.DescribeCode(12007, null));
+            }
+            catch (ApiException ex) when (ex.Code == 12004)
+            {
+                notActive = ex;
+            }
+            catch (ApiException ex) when (ex.Code == 12007)
+            {
+                throw;
+            }
+            catch (ApiException)
+            {
+                throw;
+            }
+            catch (Exception ex) when (IsTransientNetworkFailure(ex))
+            {
+                transient = ex;
+            }
+
+            if (notActive != null || transient != null)
+            {
+                if (await CheckActiveViaDeviceListAsync(session).ConfigureAwait(false))
+                    return await ApplyDeviceActivatedAsync(session, 0).ConfigureAwait(false);
+                if (notActive != null)
+                    throw new ApiException(12004, ApiClient.DescribeCode(12004, null));
+                throw new ApiException(-1, "激活设备时网络异常：" + transient.Message);
+            }
+            return false;
+        }
+        finally
+        {
+            _deviceGate.Release();
+        }
+    }
+
+    static bool IsTransientNetworkFailure(Exception ex)
+        => ex is System.Net.Http.HttpRequestException
+            || ex is TaskCanceledException
+            || ex is OperationCanceledException
+            || ex is System.IO.IOException
+            || ex is System.Net.Sockets.SocketException;
+
+    /// <summary>查看当前账号的设备列表（官方 1.0.7 GET user/devices）。</summary>
+    public async Task<DeviceLimitPayload> GetDevicesAsync()
+    {
+        var session = CaptureSession() ?? throw new ApiException(-1, "请先登录账号");
+        var raw = await session.GetAsync("api/frontend/user/devices", bypassGate: true).ConfigureAwait(false);
+        var payload = DeviceLimitPayload.Parse(raw);
+        if (payload == null) throw new ApiException(-1, "设备列表响应格式异常");
+        ActiveDeviceId = payload.ActiveDeviceId;
+        return payload;
+    }
+
+    /// <summary>已登录态登出另一台设备；当前活跃设备不可移除。</summary>
+    public async Task RemoveDeviceAsync(string deviceId)
+    {
+        deviceId = (deviceId ?? "").Trim();
+        if (deviceId.Length == 0) throw new ApiException(-1, "缺少要登出的设备");
+        if (!string.IsNullOrEmpty(ActiveDeviceId) && string.Equals(deviceId, ActiveDeviceId, StringComparison.Ordinal))
+            throw new ApiException(-1, "不能移除当前正在使用的设备");
+        var session = CaptureSession() ?? throw new ApiException(-1, "请先登录账号");
+        await session.PostAsync("api/frontend/user/devices/remove", new { device_id = deviceId }, bypassGate: true).ConfigureAwait(false);
+    }
+
+    /// <summary>登录受限于 12001 时，用 kick_ticket 移除一台设备并直接以 ticket 完成登录。</summary>
+    public async Task<bool> RemovePendingDeviceAndLoginAsync(string deviceId)
+    {
+        var pending = _pendingLoginDeviceLimit;
+        if (pending == null || !pending.HasKickTicket)
+            throw new ApiException(12006, ApiClient.DescribeCode(12006, null));
+        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (pending.KickExpireAt.HasValue && pending.KickExpireAt.Value <= now)
+        {
+            _pendingLoginDeviceLimit = null;
+            throw new ApiException(12006, ApiClient.DescribeCode(12006, null));
+        }
+        deviceId = (deviceId ?? "").Trim();
+        if (deviceId.Length == 0) throw new ApiException(-1, "缺少要移除的设备");
+        string currentDevice = !string.IsNullOrEmpty(pending.PendingDeviceId)
+            ? pending.PendingDeviceId
+            : LoginDevice.DeviceId;
+        if (string.Equals(deviceId, currentDevice, StringComparison.Ordinal)
+            || string.Equals(deviceId, pending.ActiveDeviceId, StringComparison.Ordinal))
+            throw new ApiException(-1, "不能移除当前设备");
+
+        string ticket = pending.KickTicket;
+        string baseUrl = Api?.BaseUrl ?? ApiClient.ResolveBaseUrl(_cfg.ServerRegion);
+        JsonNode data;
+        try
+        {
+            using var temp = new ApiClient(Guid.NewGuid().ToString("N"), baseUrl);
+            temp.SetAcceptLanguage(AcceptLanguageFor(_cfg.Locale));
+            temp.SetToken(ticket);
+            data = await temp.PostAsync("api/frontend/user/devices/remove", new { device_id = deviceId }, bypassGate: true).ConfigureAwait(false);
+        }
+        catch (ApiException ex) when (ex.Code == 10002 || ex.Code == 10003 || ex.Code == 12006)
+        {
+            _pendingLoginDeviceLimit = null;
+            throw new ApiException(12006, ApiClient.DescribeCode(12006, null));
+        }
+        if (!DeviceSessionRules.TryValidateRemoval(data, ticket, pending.PendingDeviceId, now, out long expire, out string error))
+        {
+            Log.Warn("移除设备响应校验失败：" + (error ?? ""), "device");
+            throw new ApiException(12008, ApiClient.DescribeCode(12008, null));
+        }
+        _pendingLoginDeviceLimit = null;
+        lock (_sessionGate)
+        {
+            ReplaceSession(ticket, expire, newLogin: true);
+            ConfigStore.Save(_cfg);
+        }
+        SetState(AuthState.Checking, "正在确认登录状态…");
+        await SyncUserAfterLoginAsync();
+        return true;
     }
 
     void MergeChestTimestamps(JsonObject fresh)
@@ -926,6 +1331,7 @@ public sealed class AuthService
         lock (_sessionGate)
         {
             ReplaceSession("", 0);
+            _pendingLoginDeviceLimit = null;
             _cfg.RoomNo = "";
             _cfg.PlayerId = 0;
             _cfg.Nickname = "";
@@ -939,7 +1345,7 @@ public sealed class AuthService
 
     public void SetTokenManually(string token)
     {
-        StoreSession((token ?? "").Trim(), 0);
+        StoreSession((token ?? "").Trim(), 0, deviceOwned: false);
     }
 
     void ApplyAuthToken(JsonNode data)
@@ -947,14 +1353,20 @@ public sealed class AuthService
         if (data is not JsonObject obj) throw new ApiException(-1, "登录响应缺少 data");
         string token = ApiClient.ReadString(obj["token"]);
         if (string.IsNullOrEmpty(token)) throw new ApiException(-1, "登录响应缺少 token");
-        StoreSession(token, ParseExpire(obj["expire_time"]));
+        bool? isActive = null;
+        if (DeviceSessionRules.TryReadSafeInteger(obj["is_active"], out long activeFlag))
+            isActive = activeFlag == 1;
+        StoreSession(token, ParseExpire(obj["expire_time"]), deviceOwned: true);
+        if (isActive == false)
+            _ = ReportDeviceSleepingAsync("登录响应 is_active=0");
     }
 
-    void StoreSession(string token, long expires)
+    void StoreSession(string token, long expires, bool deviceOwned = false)
     {
         lock (_sessionGate)
         {
-            ReplaceSession(token, expires, newLogin: true);
+            ReplaceSession(token, expires, newLogin: true, deviceOwned: deviceOwned);
+            _pendingLoginDeviceLimit = null;
             ConfigStore.Save(_cfg);
         }
         SetState(string.IsNullOrEmpty(token) ? AuthState.LoggedOut : AuthState.Checking,

@@ -1,30 +1,30 @@
 {
   "schema": 1,
   "messageLocked": true,
-  "updatedAt": "2026-12-30T06:18:04Z",
+  "updatedAt": "2026-12-30T07:00:00Z",
   "status": "safe",
-  "message": "官方客户端 1.0.6 为强制更新；Wuwatappo Native 0.3.5 及以上已兼容 1.0.6，建议使用 0.4.7。",
-  "messageEn": "Official client 1.0.6 is a forced update; Wuwatappo Native 0.3.5 and later are compatible with 1.0.6. Version 0.4.7 is recommended.",
-  "messageJa": "公式クライアント 1.0.6 は強制アップデートです。Wuwatappo Native 0.3.5 以降は 1.0.6 に対応しています。0.4.7 を推奨します。",
+  "message": "官方客户端 1.0.7 引入了设备会话体系；Wuwatappo Native 已适配 1.0.7，建议使用 0.4.8。",
+  "messageEn": "Official client 1.0.7 introduced device sessions; Wuwatappo Native now supports 1.0.7. Version 0.4.8 is recommended.",
+  "messageJa": "公式クライアント 1.0.7 ではデバイスセッションが導入されました。Wuwatappo Native は 1.0.7 に対応しました。0.4.8 を推奨します。",
   "native": {
-    "latest": "0.4.7",
+    "latest": "0.4.8",
     "minSafe": "0.3.5"
   },
   "official": {
     "cn": {
       "latest": "1.0.7",
-      "minOta": "1.0.6",
+      "minOta": "1.0.7",
       "minOtaLocked": true
     },
     "global": {
       "latest": "1.0.7",
-      "minOta": "1.0.6",
+      "minOta": "1.0.7",
       "minOtaLocked": true,
       "inheritCn": false
     }
   },
   "protocol": {
-    "testedOfficial": "1.0.6",
+    "testedOfficial": "1.0.7",
     "generation": 1,
     "breaking": false
   },

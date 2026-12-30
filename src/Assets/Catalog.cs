@@ -95,9 +95,26 @@ public sealed class Catalog
 
     public string CdnUrl(string relative)
     {
-        if (string.IsNullOrEmpty(relative)) return "";
+        if (string.IsNullOrWhiteSpace(relative)) return "";
+        string value = relative.Trim();
+        // 官方目录偶尔直接给 CDN 绝对地址（例如测试服域名），不能再拼 AssetsHost。
+        if (value.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+            || value.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            return value;
+        if (value.StartsWith("//", StringComparison.Ordinal))
+        {
+            string scheme = "https";
+            try
+            {
+                if (Uri.TryCreate(AssetsHost, UriKind.Absolute, out var hostUri)
+                    && !string.IsNullOrEmpty(hostUri.Scheme))
+                    scheme = hostUri.Scheme;
+            }
+            catch { }
+            return scheme + ":" + value;
+        }
         var host = (AssetsHost ?? "").TrimEnd('/');
-        return host + "/" + relative.TrimStart('/');
+        return host + "/" + value.TrimStart('/');
     }
 
     public string AtlasPath(string assetType, string assetName)

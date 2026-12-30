@@ -908,9 +908,21 @@ public sealed class RoomManager : IDisposable
                     _roomReady = false;
                     _awaitingSnapshot = false;
                     Members.Clear();
-                    SetLastError(code == 90002 ? "账号已在其他设备登录，房间已断开" : $"房间已关闭（{code}）");
-                    if (code == 90002)
+                    // 官方 1.0.7：fd 90003 表示设备休眠，不是被顶号；保留房间号，激活后由 App 恢复。
+                    if (code == 90003)
+                    {
+                        SetLastError("设备已休眠，请在面板中激活");
+                        _ = _auth.ReportDeviceSleepingAsync("房间 fd 90003");
+                    }
+                    else if (code == 90002)
+                    {
+                        SetLastError("账号已在其他设备登录，房间已断开");
                         _ = _auth.ReportSessionTakenOverAsync("房间 fd 90002");
+                    }
+                    else
+                    {
+                        SetLastError($"房间已关闭（{code}）");
+                    }
                     ForcedDisconnect?.Invoke(code);
                     StateChanged?.Invoke();
                     _ = CloseSocketAsync();
@@ -1379,7 +1391,7 @@ public sealed class RoomManager : IDisposable
         }
     }
 
-    async Task FlushClicksAsync()
+    internal async Task FlushClicksAsync()
     {
         RestoreClickLedger();
         // 80013 连续被拒后进入冷却：未到时间直接返回，不发送 cr；AddClicks 仍可继续累计。
@@ -1390,6 +1402,7 @@ public sealed class RoomManager : IDisposable
         try
         {
             var socket = _socket;
+            int generation = _generation;
             lock (_clicksLock)
             {
                 if (socket?.Connected != true || _pendingClicks <= 0) return;
@@ -1408,6 +1421,55 @@ public sealed class RoomManager : IDisposable
                 success = code == 0 || code == 200;
             }
             catch (Exception ex) { Log.Write("点击上报异常 " + ex.Message); }
+
+            // 官方 1.0.7：cr ack 80022 时不弹错误，等待 1 秒后 user/me 对账，
+            // 满足 cuid 未变、总数大于本次发送值且不小于本地基数时，用新总数重试一次。
+            if (!success && code == 80022)
+            {
+                bool reconciled = false;
+                try
+                {
+                    var session = _auth.CaptureSession();
+                    if (session != null)
+                    {
+                        await Task.Delay(1000).ConfigureAwait(false);
+                        if (generation == _generation
+                            && ReferenceEquals(_socket, socket)
+                            && _auth.CanUseOnline
+                            && ReferenceEquals(_auth.CaptureSession(), session))
+                        {
+                            var me = await _auth.FetchUserMeForClicksAsync(session).ConfigureAwait(false);
+                            if (me != null
+                                && DeviceSessionRules.TryReadSafeInteger(me["total_click_count"], out long serverTotal))
+                            {
+                                long localBase;
+                                lock (_clicksLock) localBase = _baseClicks;
+                                string actualCuid = ApiClient.ReadString(me["cuid"]);
+                                if (TryAcceptClickReconcile(_auth.Cuid, actualCuid, serverTotal, gross, localBase, out long accepted))
+                                {
+                                    long consume = ApiClient.ReadLong(me["total_click_consume"]);
+                                    _auth.TryApplyReconciledClicks(session, me, accepted, consume);
+                                    lock (_clicksLock)
+                                    {
+                                        _baseClicks = accepted;
+                                        _serverConsume = Math.Max(_serverConsume, consume);
+                                        // 服务端总数已经覆盖本次发送的点击，清掉 inflight 避免重复累计。
+                                        _inflightClicks = 0;
+                                    }
+                                    reconciled = true;
+                                    var retryAck = await socket.EmitAsync("cr", new JsonObject { ["num"] = accepted });
+                                    int retryCode = retryAck is JsonObject ro ? ApiClient.ReadInt(ro["c"]) : -1;
+                                    success = retryCode == 0 || retryCode == 200;
+                                    code = retryCode;
+                                }
+                            }
+                        }
+                    }
+                }
+                catch (Exception ex) { Log.Write("点击 80022 对账失败 " + ex.Message); }
+                if (!reconciled && !success)
+                    code = 80022;
+            }
 
             long pendingAfter, baseAfter;
             lock (_clicksLock)
@@ -1449,6 +1511,23 @@ public sealed class RoomManager : IDisposable
         {
             ExitClickUpload();
         }
+    }
+
+    /// <summary>
+    /// cr 80022 对账判定（官方规则）：cuid 未变、total_click_count 为安全整数、
+    /// 大于本次发送值且不小于本地 serverClickTotal。
+    /// </summary>
+    internal static bool TryAcceptClickReconcile(string expectedCuid, string actualCuid,
+        long totalClickCount, long sentGross, long localBase, out long newTotal)
+    {
+        newTotal = 0;
+        if (string.IsNullOrEmpty(expectedCuid)
+            || !string.Equals(expectedCuid, actualCuid, StringComparison.Ordinal))
+            return false;
+        if (totalClickCount <= 0 || totalClickCount > DeviceSessionRules.MaxSafeInteger) return false;
+        if (totalClickCount <= sentGross || totalClickCount < localBase) return false;
+        newTotal = totalClickCount;
+        return true;
     }
 
     async Task CloseSocketAsync()
