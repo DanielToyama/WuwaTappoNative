@@ -2843,6 +2843,14 @@ internal static class Program
             "Zero/negative chest timestamp must be treated as ready to generate/open.");
         Assert(PetComposer.ChestVisible(0, now, alwaysShow: false, hovering: false),
             "Ungenerated chest button must be visible without hover when AlwaysShowChest is off.");
+        DateTime utcNow = new(2026, 12, 30, 12, 0, 0, DateTimeKind.Utc);
+        Assert(ChestCooldownPolicy.IsAutoDue(0, now, DateTime.MinValue, utcNow)
+               && ChestCooldownPolicy.IsAutoDue(-1, now, DateTime.MinValue, utcNow),
+            "Auto chest must treat zero/missing chest timestamps as due.");
+        Assert(!ChestCooldownPolicy.IsAutoDue(0, now, utcNow.AddSeconds(60), utcNow),
+            "Auto chest must respect local backoff for an ungenerated chest.");
+        Assert(ChestCooldownPolicy.IsAutoDue(now + 1_000, now, utcNow.AddMinutes(30), utcNow.AddSeconds(60)),
+            "Positive chest timestamps must still use server expiry rather than local success cooldown.");
         Assert(!PetComposer.ChestVisible(now + 60_000, now, alwaysShow: false, hovering: false)
                && PetComposer.ChestVisible(now + 60_000, now, alwaysShow: true, hovering: false)
                && PetComposer.ChestVisible(now + 60_000, now, alwaysShow: false, hovering: true),

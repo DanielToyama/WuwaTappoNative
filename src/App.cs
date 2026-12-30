@@ -943,7 +943,10 @@ public sealed class App : ApplicationContext
             long right = ApiClient.ReadLong(me["right_treasure_chest"]);
 
             // 宝箱到点（或即将到点）时云端很可能已刷新点击与消耗，先同步一次再决定是否领取。
-            bool due = (left > 0 && now >= left - 5000) || (right > 0 && now >= right - 5000);
+            // 时间戳为 0/缺失表示未生成但可点击生成，也按到期处理并自动领取。
+            DateTime utcNow = DateTime.UtcNow;
+            bool due = ChestCooldownPolicy.IsAutoDue(left, now, _nextLeftAttempt, utcNow)
+                || ChestCooldownPolicy.IsAutoDue(right, now, _nextRightAttempt, utcNow);
             if (due)
             {
                 if (!await Auth.RefreshClicksAsync(session) || !Cfg.AutoChest) return;
@@ -970,7 +973,8 @@ public sealed class App : ApplicationContext
     async Task<bool> TryOpenChestAsync(ApiClient session, string place, long unlockAt, long now, bool right)
     {
         var next = right ? _nextRightAttempt : _nextLeftAttempt;
-        if (unlockAt <= 0 || now < unlockAt + 5000 || DateTime.UtcNow < next) return false;
+        if (DateTime.UtcNow < next) return false;
+        if (unlockAt > 0 && now < unlockAt + ChestCooldownPolicy.SafetyMarginMs) return false;
         Log.Write("自动宝箱尝试 " + place + " available=" + Room.AvailableClicks);
         try
         {
