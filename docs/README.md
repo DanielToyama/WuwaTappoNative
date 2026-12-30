@@ -41,4 +41,6 @@
 
 客户端会请求同一份 JSON，并直接读取官方版本清单；拉取失败时保留上次结果，不阻塞本地功能。
 
+`docs/_worker.js` 是 Cloudflare Pages Advanced Mode Worker，只拦截 `/compatibility.json`：当 `User-Agent` 是 `WuwatappoNative/<版本>` 且版本低于 `legacyOffline.belowVersion` 时，在静态 JSON 上覆盖 `status=unsafe`、`killSwitch.forceOffline=true` 和原因；新版客户端、浏览器状态页和其他路径直接透传静态资源。旧版客户端只认识全局 `killSwitch.forceOffline`，因此无法仅靠静态 JSON 做版本分流。
+
 发布新版本时更新 `native.latest`；只有协议/服务器兼容基线发生变化时，才提升 `native.minSafe`。普通 bug 修复、界面调整和安装器修改不需要推进最低兼容版本。

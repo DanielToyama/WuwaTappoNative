@@ -1,14 +1,14 @@
 {
   "schema": 1,
   "messageLocked": true,
-  "updatedAt": "2026-12-30T09:30:00Z",
+  "updatedAt": "2026-12-30T18:02:42Z",
   "status": "safe",
-  "message": "官方客户端 1.0.7 引入了设备会话体系；Wuwatappo Native 已适配 1.0.7，建议使用 0.4.8.2。",
-  "messageEn": "Official client 1.0.7 introduced device sessions; Wuwatappo Native now supports 1.0.7. Version 0.4.8.2 is recommended.",
-  "messageJa": "公式クライアント 1.0.7 ではデバイスセッションが導入されました。Wuwatappo Native は 1.0.7 に対応しました。0.4.8.2 を推奨します。",
+  "message": "官方客户端 1.0.7 已改为设备会话登录体系；0.4.7 及以下版本不支持新的登录方式，已停止联网，请更新到 0.4.8.2 或更高版本。",
+  "messageEn": "Official client 1.0.7 switched to a device session sign-in system. Versions 0.4.7 and below do not support it and have been taken offline; please update to 0.4.8.2 or later.",
+  "messageJa": "公式クライアント 1.0.7 はデバイスセッションのログイン方式に変更されました。0.4.7 以下は対応していないためネットワークを停止しました。0.4.8.2 以降に更新してください。",
   "native": {
     "latest": "0.4.8.2",
-    "minSafe": "0.3.5"
+    "minSafe": "0.4.8"
   },
   "official": {
     "cn": {
@@ -27,6 +27,12 @@
     "testedOfficial": "1.0.7",
     "generation": 1,
     "breaking": false
+  },
+  "legacyOffline": {
+    "belowVersion": "0.4.8",
+    "reason": "官方客户端 1.0.7 已改为设备会话登录体系（多设备登录、设备上限与设备休眠），0.4.7 及以下版本不支持该登录方式。继续使用可能导致登录冲突、异常掉线或账号风险，因此已停止联网。请更新到 0.4.8.2 或更高版本。",
+    "reasonEn": "Official client 1.0.7 switched to a device session sign-in system (multi-device login, device limits and device sleeping). Versions 0.4.7 and below do not support this sign-in method; continuing to use them may cause sign-in conflicts, unexpected disconnects or account risks, so their online features have been stopped. Please update to 0.4.8.2 or later.",
+    "reasonJa": "公式クライアント 1.0.7 はデバイスセッションのログイン方式（複数デバイスログイン・デバイス上限・デバイス休眠）に変更されました。0.4.7 以下はこの方式に対応していないため、利用を続けるとログイン競合・異常な切断・アカウントリスクが発生する可能性があります。そのためオンライン機能を停止しました。0.4.8.2 以降に更新してください。"
   },
   "killSwitch": {
     "forceOffline": false,
