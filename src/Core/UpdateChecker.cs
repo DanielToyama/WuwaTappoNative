@@ -60,7 +60,7 @@ public sealed class UpdateCheckException : Exception
 }
 
 /// <summary>
-/// 更新比较用的版本号：主版本.次版本.补丁 + 可选测试序号。
+/// 更新比较用的版本号：主版本.次版本.补丁[.修订] + 可选测试序号。
 /// 同一主版本下正式版大于测试版；测试版之间按 beta 序号比较。
 /// </summary>
 internal readonly struct UpdateVersion : IComparable<UpdateVersion>
@@ -68,7 +68,7 @@ internal readonly struct UpdateVersion : IComparable<UpdateVersion>
     public Version Base { get; }
     public int Beta { get; }
     public bool IsBeta => Beta > 0;
-    public string Text => IsBeta ? $"{Base.ToString(3)}-beta.{Beta}" : Base.ToString(3);
+    public string Text => IsBeta ? $"{Base.ToString(3)}-beta.{Beta}" : Base.ToString();
 
     public UpdateVersion(Version baseVersion, int beta)
     {
@@ -94,18 +94,22 @@ internal readonly struct UpdateVersion : IComparable<UpdateVersion>
         int metadata = raw.IndexOf('+');
         if (metadata >= 0) raw = raw.Substring(0, metadata);
         var match = Regex.Match(raw,
-            @"^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)(?:\.\d+)?(?:-beta\.(?<beta>\d+))?$",
+            @"^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)(?:\.(?<revision>\d+))?(?:-beta\.(?<beta>\d+))?$",
             RegexOptions.IgnoreCase);
         if (!match.Success) return false;
         if (!int.TryParse(match.Groups["major"].Value, out int major) ||
             !int.TryParse(match.Groups["minor"].Value, out int minor) ||
             !int.TryParse(match.Groups["patch"].Value, out int patch))
             return false;
+        int revision = -1;
+        if (match.Groups["revision"].Success &&
+            !int.TryParse(match.Groups["revision"].Value, out revision))
+            return false;
         int beta = 0;
         if (match.Groups["beta"].Success &&
             !int.TryParse(match.Groups["beta"].Value, out beta))
             return false;
-        version = new UpdateVersion(new Version(major, minor, patch), beta);
+        version = new UpdateVersion(BuildBase(major, minor, patch, revision), beta);
         return true;
     }
 
@@ -113,7 +117,7 @@ internal readonly struct UpdateVersion : IComparable<UpdateVersion>
     {
         version = default;
         var match = Regex.Match(raw ?? "",
-            @"(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)-beta\.(?<beta>\d+)",
+            @"(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)(?:\.(?<revision>\d+))?-beta\.(?<beta>\d+)",
             RegexOptions.IgnoreCase);
         if (!match.Success) return false;
         if (!int.TryParse(match.Groups["major"].Value, out int major) ||
@@ -121,9 +125,16 @@ internal readonly struct UpdateVersion : IComparable<UpdateVersion>
             !int.TryParse(match.Groups["patch"].Value, out int patch) ||
             !int.TryParse(match.Groups["beta"].Value, out int beta))
             return false;
-        version = new UpdateVersion(new Version(major, minor, patch), beta);
+        int revision = -1;
+        if (match.Groups["revision"].Success &&
+            !int.TryParse(match.Groups["revision"].Value, out revision))
+            return false;
+        version = new UpdateVersion(BuildBase(major, minor, patch, revision), beta);
         return true;
     }
+
+    static Version BuildBase(int major, int minor, int patch, int revision)
+        => revision >= 0 ? new Version(major, minor, patch, revision) : new Version(major, minor, patch);
 }
 
 /// <summary>GitHub Release 检查。只读取公开 Release，不上传任何本机数据。</summary>

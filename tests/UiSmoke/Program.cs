@@ -804,6 +804,77 @@ internal static class Program
                     await Task.Delay(200);
                     Console.WriteLine("PASS: WebView2 login devices modal lists devices and signs out another device.");
 
+                    // 退出登录/游客模式：未登录时 ServerChan 内联区没有表单控件，设置页初始化不能被中断；
+                    // 登录卡片要紧凑且只在自身容器内滚动，游客按钮不能被挤出可滚动范围。
+                    boot["auth"]!["loggedIn"] = false;
+                    boot["auth"]!["state"] = "loggedOut";
+                    boot["auth"]!["onlineAvailable"] = false;
+                    boot["auth"]!["stateMessage"] = "未登录：请先登录账号。";
+                    boot["auth"]!["nickname"] = "";
+                    boot["auth"]!["uid"] = 0;
+                    boot["settings"]!["guestMode"] = false;
+                    core.PostWebMessageAsJson(JsonSerializer.Serialize(new { evt = "boot", data = boot }));
+                    await Task.Delay(700);
+                    await core.ExecuteScriptAsync("document.getElementById('userChip')?.click()");
+                    await Task.Delay(300);
+                    string loggedOutLoginUi = await core.ExecuteScriptAsync(@"
+                      (() => {
+                        const wrap = document.querySelector('.login-wrap');
+                        const card = document.querySelector('.login-card');
+                        const guest = document.getElementById('loginGuest');
+                        if (wrap) wrap.scrollTop = wrap.scrollHeight;
+                        const wr = wrap?.getBoundingClientRect();
+                        const gr = guest?.getBoundingClientRect();
+                        return JSON.stringify({
+                          wrap: !!wrap,
+                          card: !!card,
+                          cardH: card ? Math.round(card.getBoundingClientRect().height) : 0,
+                          overflowY: wrap ? getComputedStyle(wrap).overflowY : '',
+                          guest: !!guest,
+                          reachable: !!(wr && gr && gr.top >= wr.top - 1 && gr.bottom <= wr.bottom + 1),
+                          docScroll: document.documentElement.scrollTop + document.body.scrollTop,
+                          errors: window.__uiSmokeErrors || []
+                        });
+                      })()");
+                    var loggedOutLoginState = JsonNode.Parse(JsonSerializer.Deserialize<string>(loggedOutLoginUi)!)!.AsObject();
+                    if (!loggedOutLoginState["wrap"]!.GetValue<bool>() || !loggedOutLoginState["card"]!.GetValue<bool>()
+                        || !loggedOutLoginState["guest"]!.GetValue<bool>()
+                        || loggedOutLoginState["cardH"]!.GetValue<int>() > 640
+                        || loggedOutLoginState["overflowY"]!.GetValue<string>() != "auto"
+                        || !loggedOutLoginState["reachable"]!.GetValue<bool>()
+                        || loggedOutLoginState["docScroll"]!.GetValue<int>() != 0
+                        || loggedOutLoginState["errors"]!.AsArray().Count > 0)
+                        throw new InvalidOperationException("Logged-out login UI must stay compact/scrollable with guest button reachable: " + loggedOutLoginUi);
+                    await core.ExecuteScriptAsync("document.getElementById('loginGuest')?.click()");
+                    await Task.Delay(500);
+                    await core.ExecuteScriptAsync(@"document.querySelector('.tab[data-page=""settings""]')?.click()");
+                    await Task.Delay(500);
+                    string guestSettingsUi = await core.ExecuteScriptAsync(@"
+                      (() => {
+                        const sw = document.querySelector('[data-switch=""autoChest""]');
+                        const before = sw?.classList.contains('on');
+                        sw?.click();
+                        return JSON.stringify({
+                          guestPanel: !!document.querySelector('.account-guest'),
+                          cards: document.querySelectorAll('.settings-card').length,
+                          sw: !!sw,
+                          before: !!before,
+                          after: !!sw?.classList.contains('on'),
+                          guestRelogin: !!document.getElementById('guestRelogin'),
+                          errors: window.__uiSmokeErrors || []
+                        });
+                      })()");
+                    await Task.Delay(500);
+                    var guestSettingsState = JsonNode.Parse(JsonSerializer.Deserialize<string>(guestSettingsUi)!)!.AsObject();
+                    if (!guestSettingsState["guestPanel"]!.GetValue<bool>()
+                        || guestSettingsState["cards"]!.GetValue<int>() < 8
+                        || !guestSettingsState["sw"]!.GetValue<bool>()
+                        || guestSettingsState["before"]!.GetValue<bool>() == guestSettingsState["after"]!.GetValue<bool>()
+                        || !guestSettingsState["guestRelogin"]!.GetValue<bool>()
+                        || guestSettingsState["errors"]!.AsArray().Count > 0)
+                        throw new InvalidOperationException("Guest mode settings must remain interactive after logout: " + guestSettingsUi);
+                    Console.WriteLine("PASS: logged-out login UI scrolls internally without document scroll; guest mode settings stay interactive.");
+
                     // 背包收藏置顶：角色/配件/表情分类里，收藏物品应进入最上方的“收藏”组。
                     var bagLoaded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                     core.NavigationCompleted += (_, ev) => bagLoaded.TrySetResult(ev.IsSuccess);
@@ -1475,7 +1546,7 @@ internal static class Program
                     if (_lbRefreshCalls < 1)
                         throw new InvalidOperationException("Opening the leaderboard must refresh it once: " + _lbRefreshCalls);
                     int refreshBeforeSwitch = _lbRefreshCalls;
-                    await core.ExecuteScriptAsync("document.querySelector('.tab[data-page=\"settings\"]')?.click()");
+                    await core.ExecuteScriptAsync(@"document.querySelector('.tab[data-page=""settings""]')?.click()");
                     await Task.Delay(400);
                     await core.ExecuteScriptAsync("document.querySelector('.tab[data-page=\"leaderboard\"]')?.click()");
                     await Task.Delay(800);

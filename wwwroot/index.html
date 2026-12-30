@@ -126,11 +126,12 @@
         if (!previewCompanions && mode === 'companion')
           previewCompanions = Array.isArray(boot.companions) ? boot.companions.slice() : [];
         boot.companions = previewCompanions || [];
+        const previewLoggedOut = boot.auth?.loggedIn === false;
         boot.auth = {
           ...(boot.auth || {}),
-          state: previewAuthSleeping ? 'sleeping' : (boot.auth?.state || 'valid'),
-          onlineAvailable: !previewAuthSleeping,
-          deviceSleeping: previewAuthSleeping,
+          state: previewAuthSleeping ? 'sleeping' : (previewLoggedOut ? 'loggedOut' : (boot.auth?.state || 'valid')),
+          onlineAvailable: !previewAuthSleeping && !previewLoggedOut,
+          deviceSleeping: previewAuthSleeping && !previewLoggedOut,
           activeDeviceId: previewAuthSleeping ? 'preview-device-other' : (boot.auth?.activeDeviceId || 'preview-device-local'),
           localDeviceId: 'preview-device-local',
           localDeviceName: 'PREVIEW-PC',

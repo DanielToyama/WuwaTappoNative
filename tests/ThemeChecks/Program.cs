@@ -2046,6 +2046,12 @@ internal static class Program
         Assert(UpdateChecker.IsBetaVersion("0.3.1-beta.8+abc") &&
                !UpdateChecker.IsBetaVersion("0.3.1+abc"),
             "Update channel must distinguish beta and stable display versions.");
+        Assert(UpdateVersion.TryParse("0.4.8.1", out var hotfix481) && hotfix481.Text == "0.4.8.1",
+            "Four-part stable version must preserve its revision in display text.");
+        Assert(UpdateVersion.TryParse("0.4.8", out var stable48) && hotfix481.CompareTo(stable48) > 0,
+            "Four-part hotfix 0.4.8.1 must be newer than 0.4.8.");
+        Assert(UpdateVersion.TryParse("0.4.9-beta.1", out var beta49) && beta49.CompareTo(hotfix481) > 0,
+            "Next minor beta must be newer than a four-part hotfix.");
         Console.WriteLine("PASS: beta/stable update version ordering and channel detection.");
     }
 

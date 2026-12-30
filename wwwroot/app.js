@@ -2148,12 +2148,12 @@
     const mode = !isGlobal && state.loginMode === 'phone' ? 'phone' : 'uid';
     return `<div class="login-wrap"><div class="login-card">
       <h2>${state.addAccountLogin ? tr('login.addAccountTitle', '登录另一个账号') : tr('login.title', '登录 Wuwa Tappo')}</h2>
-      ${state.addAccountLogin ? `<button class="btn ghost" id="loginBack" style="margin-bottom:10px">${tr('login.backToAccount', '返回当前账号')}</button>` : ''}
+      ${state.addAccountLogin ? `<button class="btn ghost" id="loginBack">${tr('login.backToAccount', '返回当前账号')}</button>` : ''}
       ${state.addAccountLogin ? '' : `<div id="loginSavedAccounts" class="login-saved hidden"></div>`}
       ${state.addAccountLogin ? `
-      <div class="hint" style="margin-bottom:12px">${tr('login.addAccountRegion', '新账号将使用当前区服：{region}', { region: isGlobal ? tr('login.regionGlobal', '国际服（Global）') : tr('login.regionCn', '国服（CN）') })}</div>` : `
-      <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px">
-        <span style="font-size:13px;color:var(--text-sub,#888);white-space:nowrap">${tr('login.region', '区服：')}</span>
+      <div class="hint">${tr('login.addAccountRegion', '新账号将使用当前区服：{region}', { region: isGlobal ? tr('login.regionGlobal', '国际服（Global）') : tr('login.regionCn', '国服（CN）') })}</div>` : `
+      <div class="login-region-row">
+        <span class="login-region-label">${tr('login.region', '区服：')}</span>
         <select class="select" id="loginRegion" style="flex:1">
           <option value="cn" ${!isGlobal ? 'selected' : ''}>${tr('login.regionCn', '国服（CN）')}</option>
           <option value="global" ${isGlobal ? 'selected' : ''}>${tr('login.regionGlobal', '国际服（Global）')}</option>
@@ -2161,30 +2161,32 @@
       </div>`}
 
       ${isGlobal ? `
-        <div class="hint" style="color:var(--text-sub,#888);line-height:1.6;margin-bottom:14px;background:rgba(0,0,0,0.03);padding:10px 12px;border-radius:6px;border:1px solid var(--border,#e0d4c3)">
+        <div class="hint login-global-note">
           <strong>${tr('login.globalHintTitle', '国际服提示：')}</strong>${tr('login.globalHint', '国际服请使用浏览器验证登录。邮箱 / X / Google 已验证可用，其他方式未验证需要自测。也可使用下方按钮继承本机已登录的国际服官方客户端数据。')}
         </div>
 
-        <button class="btn" id="loginWeb" style="margin-bottom:10px;width:100%">${tr('login.web', '使用官方网页登录（支持 Google / X 等）')}</button>
-        <div class="hint" style="color:var(--text-sub,#888);font-size:12px;line-height:1.6;margin-bottom:14px">
+        <button class="btn" id="loginWeb" style="width:100%">${tr('login.web', '使用官方网页登录（支持 Google / X 等）')}</button>
+        <div class="hint" style="font-size:12px">
           ${tr('login.webHint', '网页登录会在本程序内打开官方登录页，支持 Google / X / Apple / Facebook / LINE 等官方登录方式。登录回调只在本进程内处理，不会注册或抢占官方客户端的 wuwa-buddy 协议。')}
         </div>
-        <button class="btn ghost" id="loginInherit" style="margin-bottom:14px;width:100%">${tr('login.inherit', '继承官方程序登录状态')}</button>
+        <button class="btn ghost" id="loginInherit" style="width:100%">${tr('login.inherit', '继承官方程序登录状态')}</button>
 
-        <div style="font-size:12px;color:var(--text-sub,#888);margin-bottom:6px">${tr('login.orToken', '或手动输入 Token 登录：')}</div>
-        <div style="display:flex;gap:10px">
-          <input class="input" id="loginTokenInput" placeholder="${tr('login.tokenPlaceholder', '输入 kuro_infoToken / infoToken')}" style="flex:1" />
-          <button class="btn ghost" id="loginTokenBtn">${tr('login.tokenButton', 'Token 登录')}</button>
+        <div class="login-token-section">
+          <div class="hint">${tr('login.orToken', '或手动输入 Token 登录：')}</div>
+          <div class="login-row">
+            <input class="input" id="loginTokenInput" placeholder="${tr('login.tokenPlaceholder', '输入 kuro_infoToken / infoToken')}" style="flex:1" />
+            <button class="btn ghost" id="loginTokenBtn">${tr('login.tokenButton', 'Token 登录')}</button>
+          </div>
         </div>
       ` : `
-        <div class="pill-row" style="margin-bottom:12px">
+        <div class="pill-row">
           <button type="button" class="pill ${mode === 'uid' ? 'active' : ''}" data-login-mode="uid">${tr('login.uidMode', 'UID 验证码')}</button>
           <button type="button" class="pill ${mode === 'phone' ? 'active' : ''}" data-login-mode="phone">${tr('login.phoneMode', '手机号登录')}</button>
         </div>
         ${mode === 'phone' ? `
           <div class="hint">${tr('login.phoneHint', '使用库洛通行证手机号登录；验证码由库洛发送，可能需要人机验证。')}</div>
           <input class="input" id="loginPhone" placeholder="${tr('login.phonePlaceholder', '手机号（11 位）')}" inputmode="numeric" maxlength="11" autocomplete="tel" />
-          <div style="display:flex;gap:10px">
+          <div class="login-row">
             <input class="input" id="loginPhoneCode" placeholder="${tr('login.phoneCodePlaceholder', '短信验证码')}" style="flex:1" inputmode="numeric" maxlength="6" autocomplete="one-time-code" />
             <button class="btn ghost" id="phoneSendBtn">${tr('login.sendCode', '发送验证码')}</button>
           </div>
@@ -2193,7 +2195,7 @@
         ` : `
           <div class="hint">${tr('login.uidHint', '使用游戏 UID 登录；如果无法完成验证码登录，请使用官方登录状态。')}</div>
           <input class="input" id="loginUid" placeholder="${tr('login.uidPlaceholder', '游戏 UID（9-10 位）')}" inputmode="numeric" maxlength="10" />
-          <div style="display:flex;gap:10px">
+          <div class="login-row">
             <input class="input" id="loginCode" placeholder="${tr('login.codePlaceholder', '6 位验证码')}" style="flex:1" inputmode="numeric" maxlength="6" autocomplete="one-time-code" />
             <button class="btn ghost" id="sendCodeBtn">${tr('login.sendCode', '发送验证码')}</button>
           </div>
@@ -2202,17 +2204,17 @@
         <div class="hint">${tr('login.inheritHint', '如果无法完成验证码登录，请先在官方客户端登录，再点击下方按钮继承官方登录状态。')}</div>
         <button class="btn ghost" id="loginInherit">${tr('login.inherit', '继承官方程序登录状态')}</button>
 
-        <div style="margin-top:12px;border-top:1px dashed var(--border,#e0d4c3);padding-top:10px">
-          <div style="display:flex;gap:10px">
+        <div class="login-token-section">
+          <div class="login-row">
             <input class="input" id="loginTokenInput" placeholder="${tr('login.manualTokenPlaceholder', '手动输入 Token 登录')}" style="flex:1" />
             <button class="btn ghost" id="loginTokenBtn">${tr('login.tokenButton', 'Token 登录')}</button>
           </div>
         </div>
       `}
       ${isGuest() || state.addAccountLogin ? '' : `
-      <div style="margin-top:14px;border-top:1px dashed var(--border,#e0d4c3);padding-top:12px">
+      <div class="login-guest-section">
         <button class="btn ghost" id="loginGuest" style="width:100%">${tr('login.guest', '以游客身份进入')}</button>
-        <div class="hint" style="margin-top:6px;text-align:center">${tr('login.guestHint', '图鉴全部点亮，可应用到本地；背包、合成、联机、排行榜不可用。')}</div>
+        <div class="hint">${tr('login.guestHint', '图鉴全部点亮，可应用到本地；背包、合成、联机、排行榜不可用。')}</div>
       </div>`}
     </div></div>`;
   }
@@ -7860,6 +7862,9 @@
   }
 
   function bindServerChanInline(host) {
+      // 未登录/游客时内联区域只显示“登录后可用”的说明，没有表单控件可绑定；
+      // 这里必须直接返回，否则后续设置页初始化会中断，整页设置都会失效。
+      if (!host.querySelector('#scUrlToggle')) return;
       host.querySelector('#scUrlToggle').onclick = () => {
         const input = host.querySelector('#scUrl');
         input.type = input.type === 'password' ? 'text' : 'password';
@@ -10949,6 +10954,9 @@
   }
 
   function previewBoot(mode) {
+    const authMode = PARAMS.get('auth') || '';
+    const previewLoggedOut = authMode === 'loggedout' || PARAMS.get('guest') === '1';
+    const previewGuest = PARAMS.get('guest') === '1';
     return {
       version: '0.1.4',
       disclaimerShown: true,
@@ -10959,9 +10967,9 @@
         { deviceName: 'preview-display-2', label: '屏幕 2 · 2560×1440', primary: false },
       ],
       auth: {
-        loggedIn: true,
-        state: 'valid',
-        onlineAvailable: true,
+        loggedIn: !previewLoggedOut,
+        state: previewLoggedOut ? 'loggedOut' : 'valid',
+        onlineAvailable: !previewLoggedOut,
         deviceSleeping: false,
         activeDeviceId: 'preview-device-local',
         localDeviceId: 'preview-device-local',
@@ -11003,6 +11011,7 @@
       settings: {
         scale: 0.83,
         opacity: 1,
+        guestMode: previewGuest,
         newbieGuideShown: mode !== 'guide',
         remoteScale: 1,
         remoteFollowMain: true,
@@ -11242,6 +11251,7 @@
     window.__previewBoot = previewBoot;
     window.__previewMode = PREVIEW;
     state.boot = previewBoot(PREVIEW);
+    state.guestMode = !!state.boot.settings?.guestMode;
     applyTheme(state.boot.settings);
     state.compatibility = previewCompatibility(PREVIEW);
     state.announcements = previewAnnouncements(PREVIEW);
