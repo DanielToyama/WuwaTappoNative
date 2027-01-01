@@ -1228,6 +1228,9 @@ body.theme-has-bg .modal-actions { background-color: color-mix(in srgb, var(--cr
 .compat-force { margin-top: 6px; font-size: 12px; font-weight: 700; color: var(--danger); }
 .compat-risk-note { margin-top: 6px; font-size: 12px; font-weight: 700; color: #b7792f; }
 .compat-link { margin-left: auto; flex: 0 0 auto; align-self: center; }
+/* 按版本的停机规则列表（compatibility.json 的 offlineRules） */
+.compat-rules { margin-top: 6px; padding: 6px 10px; border-radius: 10px; background: rgba(40, 26, 18, .05); font-size: 12px; line-height: 1.6; color: var(--ink); }
+.compat-rules-title { font-size: 11px; font-weight: 800; color: var(--ink-dim); letter-spacing: .04em; }
 
 /* ---------------- 更新横幅 ---------------- */
 .update-banner {
@@ -1498,6 +1501,54 @@ body.theme-has-bg .modal-actions { background-color: color-mix(in srgb, var(--cr
   background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--cream-4) 92%, transparent) 40%);
 }
 .leaderboard-rankbar-row { margin: 0; box-shadow: 0 -6px 18px rgba(40, 26, 18, .10); }
+
+/* 上赛季结算弹窗：标题与操作区固定，中间内容区独立滚动，不带动页面。 */
+.modal.leaderboard-last-modal { width: min(680px, calc(100vw - 32px)); }
+.leaderboard-last-dialog { max-height: calc(100vh - 140px); overflow: hidden; }
+
+/* 必须更新弹窗（当前版本命中停机规则）：不可关闭，更新 / 退出是仅有的出口 */
+.modal.update-required-modal { width: min(560px, calc(100vw - 32px)); border-color: #e0a06a; }
+.update-required .about-title { color: #b34a3f; }
+.update-required-status { display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 1.6; color: var(--ink); }
+.update-required-latest strong { color: var(--ink-strong); }
+.update-required-warn { font-size: 12px; font-weight: 700; color: #b7792f; }
+.update-required-note { font-size: 12px; color: var(--ink-dim); }
+.update-required-actions { justify-content: flex-end; }
+.update-required-actions .btn:disabled { opacity: .6; cursor: default; }
+.update-required-links { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11px; line-height: 1.6; color: var(--ink-dim); }
+.update-required-links a { color: #2f7fd0; text-decoration: underline; text-underline-offset: 2px; }
+.leaderboard-last-body {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding-right: 4px;
+  display: flex; flex-direction: column; gap: 10px; font-size: 13px; color: var(--ink);
+}
+.leaderboard-last-meta { font-size: 12px; color: var(--ink-dim); }
+.leaderboard-last-section-title { font-size: 12px; font-weight: 800; color: var(--ink-dim); letter-spacing: .04em; }
+.leaderboard-last-self {
+  display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 2px 14px; padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--theme-accent-strong) 60%, transparent); border-radius: 12px;
+  background: color-mix(in srgb, var(--theme-accent) 16%, var(--cream-1));
+}
+.leaderboard-last-rank { font-size: 22px; font-weight: 900; color: var(--theme-accent-strong); }
+.leaderboard-last-index { font-size: 24px; font-weight: 900; line-height: 1.2; color: var(--ink-strong); text-align: right; }
+.leaderboard-last-self--unranked .leaderboard-last-rank { color: var(--ink-dim); }
+.leaderboard-last-self .setting-sub,
+.leaderboard-last-self .leaderboard-rarity { grid-column: 1 / -1; }
+.leaderboard-last-self .leaderboard-rarity { width: 100%; }
+.leaderboard-last-extremes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.leaderboard-last-card {
+  min-width: 0; padding: 10px 12px; border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--theme-accent) 16%, transparent);
+  background: color-mix(in srgb, var(--cream-1) 86%, transparent);
+}
+.leaderboard-last-tag {
+  display: inline-flex; align-items: center; margin-bottom: 4px; padding: 1px 8px; border-radius: 999px;
+  background: color-mix(in srgb, var(--theme-accent) 18%, transparent); color: var(--ink); font-size: 11px; font-weight: 800;
+}
+.leaderboard-last-card--luckiest .leaderboard-last-tag { background: #e5f0e3; color: #4d7a52; }
+.leaderboard-last-card--unluckiest .leaderboard-last-tag { background: #f8e4df; color: var(--danger, #b53b3b); }
+.leaderboard-last-who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 800; color: var(--ink-strong); }
+.leaderboard-last-list { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+@media (max-width: 640px) { .leaderboard-last-extremes { grid-template-columns: 1fr; } }
 
 /* 账号切换 */
 .account-switch-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; margin-top: 8px; }

@@ -170,6 +170,8 @@ public sealed class App : ApplicationContext
 
         Pet.OpenPanelRequested += OpenPanel;
         Pet.OpenMainPanelRequested += OpenMainPanel;
+        // 命中停机规则时桌宠显示“更新”按钮：打开面板即出现不可关闭的必须更新弹窗。
+        Pet.UpdateRequested += OpenPanel;
         Pet.ActivateRequested += () => _ = ActivateFromPetAsync();
         Pet.AutoSettingsChanged += ApplyAutoSettings;
         Pet.ChestOpenRequested += place => _ = OpenChestSafeAsync(place);
@@ -345,8 +347,10 @@ public sealed class App : ApplicationContext
         // 网络恢复后最多 30 秒重新同步一次点击/宝箱等服务器状态。
         _clickRefreshTimer = new System.Threading.Timer(_ => _ = RefreshClicksAsync(), null, 30000, 30000);
         _gameModeRuleTimer = new System.Threading.Timer(_ => CheckGameModeRules(), null, 1000, 1000);
-        // 启动后异步读取 GitHub Pages 上的兼容状态，之后每 30 分钟刷新；失败不阻塞启动。
-        _compatibilityTimer = new System.Threading.Timer(_ => _ = RefreshCompatibilityAsync(), null, 2500, 30 * 60 * 1000);
+        // 启动后异步读取远端兼容状态，之后每 30 分钟刷新；失败不阻塞启动。
+        // 测试模式（--compat-url 指向本地服务）改为每 15 秒刷新，便于运行中观察进入 / 解除“必须更新”。
+        _compatibilityTimer = new System.Threading.Timer(_ => _ = RefreshCompatibilityAsync(), null, 2500,
+            CompatibilityChecker.UsesOverrideUrl ? 15_000 : 30 * 60 * 1000);
         // 公告独立拉取；只在设置页显示，失败静默忽略。
         _announcementTimer = new System.Threading.Timer(_ => _ = RefreshAnnouncementsAsync(), null, 3500, 30 * 60 * 1000);
         // 排行榜自动同步：启动 20 秒后检查，之后每 5 分钟检查；服务端 30 分钟内最多接受一次。
@@ -457,7 +461,13 @@ public sealed class App : ApplicationContext
             };
         }
         info.OfficialCheck = officialCheck;
+        // 按当前版本判定 offlineRules：命中即进入“需要更新”形态（桌宠变化 + 打开面板时不可关闭的更新弹窗）。
+        // 只有“有新版本可用”而未命中规则时不会置位，普通更新仍只走设置页横幅。
+        CompatibilityGate.Evaluate(info);
         Compatibility = info;
+        if (info.UpdateRequired)
+            Log.Write($"当前版本被要求更新：{AppUserAgent.Version} -> {info.UpdateTo}（{info.OfflineRule?.Id}）");
+        ApplyUpdateRequiredState();
 
         // 授权只对“当次官方版本 + forced 状态”有效：
         // 官方版本变化、变为 verified（基线已更新）或非强制更新时自动清除，避免旧授权残留。
@@ -478,6 +488,24 @@ public sealed class App : ApplicationContext
     }
 
     /// <summary>
+    /// 把“需要更新”状态同步给桌宠（灰度形态 + 更新按钮 + 托盘气泡）。
+    /// 不主动打开主面板：用户点桌宠“更新”按钮 / 托盘气泡 / 自行打开面板时才看到更新弹窗。
+    /// </summary>
+    void ApplyUpdateRequiredState()
+    {
+        bool required = Compatibility?.UpdateRequired == true;
+        string updateTo = Compatibility?.UpdateTo ?? "";
+        try { Pet.BeginInvoke(new Action(() => Pet.SetUpdateRequired(required, updateTo))); } catch { }
+    }
+
+    /// <summary>面板“必须更新”弹窗里的“退出程序”：与托盘“退出”走同一条关闭路径。</summary>
+    public void ExitFromPanel()
+    {
+        Log.Write("用户从必须更新弹窗退出程序");
+        try { Pet.BeginInvoke(new Action(Pet.Close)); } catch { }
+    }
+
+    /// <summary>
     /// 用户确认在官方强制更新后仍按旧协议联网。只接受当前官方版本，
     /// 官方下一次更新会使旧确认自动失效并重新提示。
     /// </summary>
@@ -490,12 +518,12 @@ public sealed class App : ApplicationContext
         if (current.Length == 0 || !string.Equals(current, (version ?? "").Trim(), StringComparison.OrdinalIgnoreCase))
             throw new ApiException(-1, "官方版本状态已变化，请刷新版本状态后重试。");
 
-        // 维护者标记 unsafe/maintenance 或 killSwitch 属于硬阻断，不能被“风险自负”绕过。
+        // 维护者标记 unsafe/maintenance 或命中停机规则属于硬阻断，不能被“风险自负”绕过。
         string hardBlock = CompatibilityGate.BlockedReason(new CompatibilityInfo
         {
             Status = Compatibility.Status,
             Message = Compatibility.Message,
-            KillSwitch = Compatibility.KillSwitch,
+            OfflineRules = Compatibility.OfflineRules,
             OfficialCheck = new OfficialCheckStatus { State = "verified" },
         }, Cfg);
         if (!string.IsNullOrEmpty(hardBlock))

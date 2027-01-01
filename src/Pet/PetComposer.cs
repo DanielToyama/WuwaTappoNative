@@ -281,6 +281,11 @@ public static class PetComposer
         /// <summary>官方 1.0.7 设备休眠形态：闭眼、角色灰度化，左上角冒出 Zzz。</summary>
         public bool Sleeping;
         public double SleepingPhase;
+        /// <summary>
+        /// 当前版本命中停机规则：与休眠共用灰度 + 左侧按钮布局，但不闭眼、不画 Zzz；
+        /// 底栏文字改为“需要更新”，左侧按钮为“更新”。
+        /// </summary>
+        public bool UpdateRequired;
         public int AccOffsetX, AccOffsetY;
         public int AccScalePercent = 100, AccRotationDegrees;
         public Color BarColor;
@@ -316,8 +321,10 @@ public static class PetComposer
     static void ComposeInto(Bitmap bmp, PetFrames f, int bodyFrame, int headFrame, Info info, double opacity, FrameCache cache)
     {
         float s = bmp.Width / (float)WindowW;
-        // 休眠时固定使用闭眼帧（Head2），忽略眨眼计时器当前的睁/闭状态。
+        // 休眠时固定使用闭眼帧（Head2），忽略眨眼计时器当前的睁/闭状态；需要更新只灰度、不闭眼。
         int effectiveHeadFrame = info.Sleeping ? 2 : headFrame;
+        // 休眠 / 需要更新共用同一套形态：内容整体灰度并右移，左侧腾出按钮位置。
+        bool gray = info.Sleeping || info.UpdateRequired;
         Image head = effectiveHeadFrame == 2 ? f.Head2 ?? f.Head1 : f.Head1;
         Image body = bodyFrame switch { 2 => f.Body2 ?? f.Body1, 3 => f.Body3 ?? f.Body1, _ => f.Body1 };
         var cat = Scaled(CatRect, s);
@@ -328,13 +335,13 @@ public static class PetComposer
         // 休眠时所有原有内容整体右移，让横条正左侧腾出按钮位置；窗口本身会同步左移同样像素，
         // 因此猫、底栏、图标在屏幕上的位置和相对居中关系完全不变。
         var contentState = g.Save();
-        if (info.Sleeping) g.TranslateTransform(SleepingContentPad * s, 0);
+        if (gray) g.TranslateTransform(SleepingContentPad * s, 0);
         if (cache == null)
         {
             DrawCharacter(g, s, head, body, f.Accessory, f.AccOffsetX + info.AccOffsetX, f.AccOffsetY + info.AccOffsetY,
-                info.AccScalePercent, info.AccRotationDegrees, cat, info.Mirror, info.Sleeping);
+                info.AccScalePercent, info.AccRotationDegrees, cat, info.Mirror, gray);
         }
-        else cache.PaintCharacter(g, cat, info.Sleeping);
+        else cache.PaintCharacter(g, cat, gray);
         if (info.Sleeping) DrawSleepingZzz(g, s, info.SleepingPhase, cat);
         DrawOverlays(g, info.Overlays);
         if (info.Selected)
@@ -358,7 +365,7 @@ public static class PetComposer
             else cache.PaintStrip(g, cat);
         }
         if (info.Loading) DrawLoading(g, s, info.LoadingPhase, CatX + CatSize - 30, CatY + 30);
-        if (info.Sleeping)
+        if (gray)
         {
             g.Restore(contentState);
             if (info.ShowBar)
@@ -558,11 +565,11 @@ public static class PetComposer
         Bitmap _head, _body, _hands, _accessory, _strip, _lastFrame;
         int _stripTop;
         (PetFrames Frames, Size Size, bool Mirror) _layout;
-        (Image Head, Image Body, Overlay[] Overlays, bool Sleeping) _pose;
+        (Image Head, Image Body, Overlay[] Overlays, bool Sleeping, bool UpdateRequired) _pose;
         (Image Image, double X, double Y, int Scale, int Rotation) _accessoryKey;
         (bool ShowBar, bool ShowLoggedOut, bool ShowClock, string ClockText, long Clicks, Bitmap BarImage,
             bool KeyboardOn, Color BarColor, Color BarTextColor, Color BarAccentColor, Color BarAccentMutedColor,
-            Color LoggedOutColor, string Locale, bool Sleeping) _stripKey;
+            Color LoggedOutColor, string Locale, bool Sleeping, bool UpdateRequired) _stripKey;
 
         // 目标位图和状态都未变时直接复用上一帧。外部改写过位图后须先使其失效。
         internal void Invalidate() => _lastFrame = null;
@@ -571,13 +578,15 @@ public static class PetComposer
         {
             var size = target.Size;
             var layout = (f, size, info.Mirror);
-            var pose = (head, body, info.Overlays, info.Sleeping);
+            var pose = (head, body, info.Overlays, info.Sleeping, info.UpdateRequired);
             var accessory = (f.Accessory, X: f.AccOffsetX + info.AccOffsetX, Y: f.AccOffsetY + info.AccOffsetY,
                 info.AccScalePercent, info.AccRotationDegrees);
-            bool counter = info.ShowBar && !info.ShowLoggedOut && info.BarImage == null;
+            // 需要更新时底栏文字固定为“需要更新”，计数/时钟都不参与缓存键。
+            bool counter = info.ShowBar && !info.ShowLoggedOut && !info.UpdateRequired && info.BarImage == null;
             var strip = (info.ShowBar, info.ShowLoggedOut, info.ShowClock, counter && info.ShowClock ? info.ClockText : null,
                 counter && !info.ShowClock ? info.Clicks : 0L, info.BarImage, info.KeyboardOn, info.BarColor, info.BarTextColor,
-                info.BarAccentColor, info.BarAccentMutedColor, info.LoggedOutColor, Localization.Current, info.Sleeping);
+                info.BarAccentColor, info.BarAccentMutedColor, info.LoggedOutColor, Localization.Current, info.Sleeping,
+                info.UpdateRequired);
             bool reset = _layout != layout;
             if (!reset && _lastFrame == target && _pose == pose && _accessoryKey == accessory && _stripKey == strip && IsStatic(info))
                 return false;
@@ -642,9 +651,9 @@ public static class PetComposer
             !info.Loading && !info.Sleeping && !info.Selected && !info.ShowChestLeft && !info.ShowChestRight
             && info.Bubbles?.Active != true && info.KeyBubbles?.Active != true && info.Wheel?.Open != true;
 
-        internal void PaintCharacter(Graphics g, Rectangle cat, bool sleeping)
+        internal void PaintCharacter(Graphics g, Rectangle cat, bool grayscale)
         {
-            using var attrs = sleeping ? CreateGrayscaleAttributes() : null;
+            using var attrs = grayscale ? CreateGrayscaleAttributes() : null;
             if (_head != null) DrawCharacterImage(g, _head, cat, attrs);
             if (_body != null) DrawCharacterImage(g, _body, cat, attrs);
             if (_accessory != null)
@@ -778,26 +787,28 @@ public static class PetComposer
     {
         if (!info.ShowBar) return;
         // 官方底栏是一整块圆角奶油条：计数与右侧按钮共用一个轮廓，不再画成两个分离的小胶囊。
-        var layout = GetStripLayout(s, info.Sleeping);
+        // 休眠 / 需要更新共用灰度形态与左侧按钮布局。
+        bool gray = info.Sleeping || info.UpdateRequired;
+        var layout = GetStripLayout(s, gray);
         var counter = layout.Counter;
         var bar = layout.Bar;
         Color rawBarColor = info.BarColor.IsEmpty ? Cream : info.BarColor;
-        // 休眠时整块底板（背景、计数文字、键盘/菜单图标、阴影、自定义底栏图）一起灰度化；
-        // 只有横条正左侧的“激活”按钮保留主题色。
-        Color barColor = info.Sleeping ? GrayscaleColor(rawBarColor) : rawBarColor;
+        // 休眠/需要更新时整块底板（背景、计数文字、键盘/菜单图标、阴影、自定义底栏图）一起灰度化；
+        // 只有横条正左侧的按钮保留主题色。
+        Color barColor = gray ? GrayscaleColor(rawBarColor) : rawBarColor;
         if (shadow == null)
         {
-            lock (SharedShadow) SharedShadow.Draw(g, s, bar, barColor, info.Sleeping);
+            lock (SharedShadow) SharedShadow.Draw(g, s, bar, barColor, gray);
         }
-        else shadow.Draw(g, s, bar, barColor, info.Sleeping);
+        else shadow.Draw(g, s, bar, barColor, gray);
         using (var path = Rounded(bar, StripRadius(s)))
-        using (var brush = info.BarImage == null ? new SolidBrush(barColor) : WidgetBrush(info.BarImage, counter, bar, barColor, info.Sleeping))
+        using (var brush = info.BarImage == null ? new SolidBrush(barColor) : WidgetBrush(info.BarImage, counter, bar, barColor, gray))
             g.FillPath(brush, path);
 
         Color baseTextColor = info.ShowLoggedOut
             ? (info.LoggedOutColor.IsEmpty ? Color.FromArgb(179, 74, 63) : info.LoggedOutColor)
             : (info.BarTextColor.IsEmpty ? InkStrong : info.BarTextColor);
-        Color textColor = info.Sleeping
+        Color textColor = gray
             ? PetWindow.EnsureBarIconReadable(GrayscaleColor(baseTextColor), barColor)
             : baseTextColor;
         using (var font = new Font("Microsoft YaHei UI", 18f * s, FontStyle.Bold, GraphicsUnit.Pixel))
@@ -806,10 +817,12 @@ public static class PetComposer
         {
             // 计数/时间的字形光学中心比行盒略高，整体微调 1px 与底栏中心对齐。
             var textRect = new RectangleF(counter.X + 11 * s, bar.Y + 1 * s, counter.Width - 11 * s, bar.Height);
-            // 登录态异常优先显示“未登录”；否则按开关显示本地时间或点击数字。
-            string text = info.ShowLoggedOut
-                ? Localization.T("pet.notLoggedIn", "未登录")
-                : info.ShowClock ? (info.ClockText ?? "") : FormatClicks(info.Clicks);
+            // 需要更新优先显示“需要更新”；其次登录态异常显示“未登录”；否则按开关显示本地时间或点击数字。
+            string text = info.UpdateRequired
+                ? Localization.T("pet.needsUpdate", "需要更新")
+                : info.ShowLoggedOut
+                    ? Localization.T("pet.notLoggedIn", "未登录")
+                    : info.ShowClock ? (info.ClockText ?? "") : FormatClicks(info.Clicks);
             if (info.BarImage == null) DrawClickCount(g, text, font, brush.Color, textRect, fmt);
         }
 
@@ -825,7 +838,7 @@ public static class PetComposer
                 ? PetWindow.BlendColor(iconColor, rawBarColor, 0.28f)
                 : info.BarAccentMutedColor,
             rawBarColor);
-        if (info.Sleeping)
+        if (gray)
         {
             iconColor = PetWindow.EnsureBarIconReadable(GrayscaleColor(iconColor), barColor);
             mutedIconColor = PetWindow.EnsureBarIconReadable(GrayscaleColor(mutedIconColor), barColor);
@@ -908,7 +921,10 @@ public static class PetComposer
             g.DrawPath(pen, path);
         using var font = new Font("Microsoft YaHei UI", 14f * s, FontStyle.Bold, GraphicsUnit.Pixel);
         using var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-        DrawClickCount(g, Localization.T("pet.activate", "激活"), font, text, rect, fmt);
+        // 休眠显示“激活”，命中停机规则显示“更新”（点击打开面板的必须更新弹窗）。
+        DrawClickCount(g, info.UpdateRequired
+            ? Localization.T("pet.update", "更新")
+            : Localization.T("pet.activate", "激活"), font, text, rect, fmt);
     }
 
     /// <summary>

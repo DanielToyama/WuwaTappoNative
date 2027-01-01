@@ -76,6 +76,10 @@ public sealed class PetWindow : Form
     bool _clockNoBlink;
     /// <summary>休眠时窗口向左临时扩展的像素数，使内容整体右移后屏幕位置保持不变。</summary>
     int _sleepingPadPx;
+    /// <summary>当前版本命中停机规则：桌宠进入灰度“需要更新”形态，左侧显示“更新”按钮。</summary>
+    bool _updateRequired;
+    ToolStripMenuItem _updateMenuItem;
+    Font _updateMenuFont;
     string _clockShownText = "";
     int _bodyFrame = 1, _headFrame = 1;
     bool _dragging, _moved;
@@ -167,6 +171,8 @@ public sealed class PetWindow : Form
     public event Action OpenMainPanelRequested;
     /// <summary>设备休眠时点击底栏“激活”按钮。</summary>
     public event Action ActivateRequested;
+    /// <summary>命中停机规则时点击底栏“更新”按钮 / 托盘气泡：打开面板的必须更新弹窗。</summary>
+    public event Action UpdateRequested;
     /// <summary>自动敲击/自动表情开关变化后，让 App 立即启停相关定时器。</summary>
     public event Action AutoSettingsChanged;
     public event Action<string> ChestOpenRequested;
@@ -392,7 +398,8 @@ public sealed class PetWindow : Form
     void SyncSleepingPad()
     {
         if (!IsHandleCreated || IsDisposed) return;
-        int desired = _auth.IsDeviceSleeping
+        // 休眠与“需要更新”共用同一套左侧按钮布局，都需要把窗口向左临时扩展。
+        int desired = _auth.IsDeviceSleeping || _updateRequired
             ? (int)Math.Round(PetComposer.SleepingContentPad * (Width / (float)PetComposer.WindowW))
             : 0;
         if (desired == _sleepingPadPx) return;
@@ -405,7 +412,33 @@ public sealed class PetWindow : Form
 
     int ContentLeft => Left + _sleepingPadPx;
     internal int SleepingPadPx => _sleepingPadPx;
-    float SleepingPadLogical => _auth.IsDeviceSleeping ? PetComposer.SleepingContentPad : 0f;
+    float SleepingPadLogical => (_auth.IsDeviceSleeping || _updateRequired) ? PetComposer.SleepingContentPad : 0f;
+
+    /// <summary>
+    /// 当前版本命中停机规则时进入“需要更新”形态：角色与底栏灰度化，底栏文字改为“需要更新”，
+    /// 左侧出现“更新”按钮；托盘文字同步并弹一次气泡。联网已被门禁拦截，宝箱按钮隐藏。
+    /// 状态解除（更新后重新检查不再命中）时恢复原样。
+    /// </summary>
+    public void SetUpdateRequired(bool required, string updateTo = "")
+    {
+        if (InvokeRequired)
+        {
+            Safe(() => SetUpdateRequired(required, updateTo));
+            return;
+        }
+        bool changed = _updateRequired != required;
+        _updateRequired = required;
+        if (_tray != null)
+            _tray.Text = required ? "Wuwatappo · " + Localization.T("pet.needsUpdate", "需要更新") : "Wuwatappo";
+        if (_updateMenuItem != null) _updateMenuItem.Visible = required;
+        if (!IsHandleCreated || IsDisposed) return;
+        Compose();
+        if (required && changed)
+        {
+            // 比Notify的 3 秒提示停留更久，并用警告图标；点击气泡会打开面板的必须更新弹窗。
+            try { _tray.ShowBalloonTip(8000, "Wuwatappo", Localization.T("notify.updateRequired", "需要更新 Wuwatappo Native，点击查看"), ToolTipIcon.Warning); } catch { }
+        }
+    }
 
     void Compose()
     {
@@ -426,6 +459,7 @@ public sealed class PetWindow : Form
             info.LoadingPhase = (Environment.TickCount64 % 1000) / 1000.0;
             info.Sleeping = _auth.IsDeviceSleeping;
             info.SleepingPhase = (Environment.TickCount64 % 1800) / 1800.0;
+            info.UpdateRequired = _updateRequired;
             // 高频重绘（每次按键、每次计数变化）复用同一张后缓冲。
             var surface = _surface.Begin(Size.Width, Size.Height);
             if (_frames.Ready)
@@ -510,15 +544,16 @@ public sealed class PetWindow : Form
             Selected = _selfSelected,
             Mirror = _cfg.MainMirrored,
             Sleeping = _auth.IsDeviceSleeping,
-            // 休眠时即使平时隐藏底栏也显示“激活”按钮，避免只能开面板操作。
-            ShowBar = !_cfg.HideMainBar || _auth.IsDeviceSleeping,
+            // 休眠时即使平时隐藏底栏也显示“激活”按钮，避免只能开面板操作；需要更新同理显示“更新”按钮。
+            ShowBar = !_cfg.HideMainBar || _auth.IsDeviceSleeping || _updateRequired,
             AccOffsetX = accTransform.X,
             AccOffsetY = accTransform.Y,
             AccScalePercent = accTransform.ScalePercent,
             AccRotationDegrees = accTransform.RotationDegrees,
             // 关闭"总是显示宝箱"时：可领取按钮常显；时间戳 0（未生成）也按可开启显示；悬停时露出倒计时。
-            ShowChestLeft = online && PetComposer.ChestVisible(leftTs, now, _cfg.AlwaysShowChest, _hovering),
-            ShowChestRight = online && PetComposer.ChestVisible(rightTs, now, _cfg.AlwaysShowChest, _hovering),
+            // 需要更新时联网已被门禁拦截，不再显示点了也会失败的宝箱按钮。
+            ShowChestLeft = online && !_updateRequired && PetComposer.ChestVisible(leftTs, now, _cfg.AlwaysShowChest, _hovering),
+            ShowChestRight = online && !_updateRequired && PetComposer.ChestVisible(rightTs, now, _cfg.AlwaysShowChest, _hovering),
             ChestButton = _chestBtnArt,
             ChestCountdown = _chestBgArt,
             BarColor = barColor,
@@ -1482,21 +1517,26 @@ public sealed class PetWindow : Form
 
     // ---------- 鼠标 ----------
 
-    sealed record HitZone(bool Cat, bool Counter, bool Keyboard, bool Menu, bool Activate, string Chest, bool ChestReady);
+    sealed record HitZone(bool Cat, bool Counter, bool Keyboard, bool Menu, bool Activate, bool Update, string Chest, bool ChestReady);
 
     HitZone HitTest(Point p)
     {
         float s = Size.Width / (float)PetComposer.WindowW;
         int x = (int)Math.Round(p.X / s), y = (int)Math.Round(p.Y / s);
         int contentX = x - (int)Math.Round(SleepingPadLogical);
-        // 底栏隐藏时不保留不可见的点击热区，避免误触打开面板/切换键盘；休眠时强制显示激活按钮。
+        // 底栏隐藏时不保留不可见的点击热区，避免误触打开面板/切换键盘；休眠/需要更新时强制显示左侧按钮。
         bool sleeping = _auth.IsDeviceSleeping;
-        bool barVisible = !_cfg.HideMainBar || sleeping;
-        var layout = PetComposer.GetStripLayout(1f, sleeping);
+        bool padded = sleeping || _updateRequired;
+        bool barVisible = !_cfg.HideMainBar || padded;
+        var layout = PetComposer.GetStripLayout(1f, padded);
         bool kb = barVisible && layout.Keyboard.Contains(contentX, y);
         bool menu = barVisible && layout.Menu.Contains(contentX, y);
-        bool activate = barVisible && sleeping && layout.ActivateButton.Contains(contentX, y);
-        bool counter = barVisible && !sleeping && layout.Counter.Contains(contentX, y) && !kb && !menu;
+        // 休眠与需要更新同时成立时优先引导更新：激活后联网仍会被规则拦截。
+        bool activate = barVisible && sleeping && !_updateRequired && layout.ActivateButton.Contains(contentX, y);
+        // 需要更新时按钮和底栏文字区都可点击，打开面板里的必须更新弹窗。
+        bool update = barVisible && _updateRequired
+            && (layout.ActivateButton.Contains(contentX, y) || layout.Counter.Contains(contentX, y));
+        bool counter = barVisible && !padded && layout.Counter.Contains(contentX, y) && !kb && !menu;
         bool cat = PetComposer.CatRect.Contains(contentX, y);
 
         long now = _auth.ServerNowMs;
@@ -1505,11 +1545,11 @@ public sealed class PetWindow : Form
         bool online = _auth.CanUseOnline;
         string chest = null;
         bool chestReady = false;
-        if (online && PetComposer.ChestVisible(leftTs, now, _cfg.AlwaysShowChest, _hovering) && PetComposer.ChestLeftRect.Contains(contentX, y))
+        if (online && !_updateRequired && PetComposer.ChestVisible(leftTs, now, _cfg.AlwaysShowChest, _hovering) && PetComposer.ChestLeftRect.Contains(contentX, y))
         { chest = "left"; chestReady = PetComposer.ChestReady(leftTs, now); }
-        else if (online && PetComposer.ChestVisible(rightTs, now, _cfg.AlwaysShowChest, _hovering) && PetComposer.ChestRightRect.Contains(contentX, y))
+        else if (online && !_updateRequired && PetComposer.ChestVisible(rightTs, now, _cfg.AlwaysShowChest, _hovering) && PetComposer.ChestRightRect.Contains(contentX, y))
         { chest = "right"; chestReady = PetComposer.ChestReady(rightTs, now); }
-        return new HitZone(cat, counter, kb, menu, activate, chest, chestReady);
+        return new HitZone(cat, counter, kb, menu, activate, update, chest, chestReady);
     }
 
     /// <summary>
@@ -1573,6 +1613,12 @@ public sealed class PetWindow : Form
             if (!zone.ChestReady) return;
             Log.Write("DBG chest click " + zone.Chest);
             ChestOpenRequested?.Invoke(zone.Chest);
+            return;
+        }
+        if (zone.Update)
+        {
+            Log.Write("DBG update-required click");
+            UpdateRequested?.Invoke();
             return;
         }
         if (zone.Activate)
@@ -3518,6 +3564,15 @@ public sealed class PetWindow : Form
     {
         _menu?.Dispose();
         _menu = new ContextMenuStrip();
+        // 命中停机规则时置顶显示，引导更新；平时隐藏。重建菜单时释放上一份加粗字体。
+        _updateMenuFont?.Dispose();
+        _updateMenuFont = new Font(_menu.Font, FontStyle.Bold);
+        _updateMenuItem = new ToolStripMenuItem(Localization.T("tray.updateRequired", "需要更新：立即更新…"), null, (s, e) => UpdateRequested?.Invoke())
+        {
+            Visible = _updateRequired,
+            Font = _updateMenuFont,
+        };
+        _menu.Items.Add(_updateMenuItem);
         _menu.Items.Add(Localization.T("tray.openPanel", "打开面板"), null, (s, e) => OpenPanelRequested?.Invoke());
         _menu.Items.Add(Localization.T("tray.emoteWheel", "表情轮盘"), null, (s, e) => ShowWheel());
         _topmostItem = new ToolStripMenuItem(Localization.T("tray.topmost", "窗口置顶")) { Checked = _cfg.Topmost };
@@ -3657,6 +3712,7 @@ public sealed class PetWindow : Form
     void RefreshMenu()
     {
         if (_menu == null) return;
+        if (_updateMenuItem != null) _updateMenuItem.Visible = _updateRequired;
         _topmostItem.Checked = _cfg.Topmost;
         _mirrorItem.Checked = _cfg.MainMirrored;
         _hoverItem.Checked = _cfg.HoverFade;
@@ -3787,6 +3843,7 @@ public sealed class PetWindow : Form
             PetContextMenu.Show(_menu, null, Cursor.Position, this);
         };
         _tray.DoubleClick += (s, e) => OpenPanelRequested?.Invoke();
+        // “需要更新”气泡点击后同样打开面板；面板会直接显示不可关闭的必须更新弹窗。
         _tray.BalloonTipClicked += (s, e) => OpenPanelRequested?.Invoke();
     }
 

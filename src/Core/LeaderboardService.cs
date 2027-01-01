@@ -49,6 +49,10 @@ internal sealed class LeaderboardService : IDisposable
     string _serverConfigRegion = "";
     string _consentProbeKey = "";
     long _consentProbeAtMs;
+    // 上赛季结算是已结束赛季的固化快照：按身份缓存规范化后的响应，30 分钟内重复打开不再请求。
+    string _lastSeasonCacheKey = "";
+    string _lastSeasonPayload = "";
+    long _lastSeasonFetchedAtMs;
     const long ServerConfigTtlMs = 10 * 60 * 1000L;
 
     internal LeaderboardService(
@@ -420,6 +424,65 @@ internal sealed class LeaderboardService : IDisposable
             Log.Warn("排行榜刷新异常 " + ex.GetType().Name + ": " + ex.Message, "leaderboard");
         }
         return await StatusAsync(board, includeLocal: true, cancellationToken);
+    }
+
+    /// <summary>
+    /// 上赛季结算：服务端固化的上一赛季欧气榜（前 100、本人成绩、最欧/最非）。
+    /// 榜单公开可匿名读取；带 token 时服务端额外返回 self。失败不抛给 UI，返回 ok=false 与 reason。
+    /// </summary>
+    internal async Task<object> LastSeasonBoardAsync(bool force, CancellationToken cancellationToken = default)
+    {
+        var identity = Identity;
+        if (!Configured) return new { ok = false, reason = "not_configured" };
+        if (!identity.CanParticipate) return new { ok = false, reason = "cannot_participate" };
+
+        string cacheKey = identity.Region + "|" + identity.Key;
+        long nowMs = CurrentSeasonTime().ToUnixTimeMilliseconds();
+        if (!force && cacheKey == _lastSeasonCacheKey && _lastSeasonFetchedAtMs > 0
+            && nowMs - _lastSeasonFetchedAtMs < LeaderboardPolicy.BoardRefreshMs
+            && ParsePayload(_lastSeasonPayload) is JsonObject cached)
+            return LastSeasonPayload(cached, _lastSeasonFetchedAtMs, fromCache: true);
+
+        try
+        {
+            var account = LeaderboardStore.LoadAccount(identity.Key);
+            string url = "v1/boards/last?region=" + Uri.EscapeDataString(identity.Region) + "&limit=100";
+            using var request = new HttpRequestMessage(HttpMethod.Get, Resolve(url));
+            MarkClientSchema(request);
+            if (!string.IsNullOrEmpty(account.Token))
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", account.Token);
+            using var response = await _http.SendAsync(request, cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                // 404 多为旧版服务端尚未提供该接口，由前端提示“暂不支持”。
+                Log.Warn("上赛季结算读取失败 status=" + (int)response.StatusCode, "leaderboard");
+                return new { ok = false, reason = "http", status = (int)response.StatusCode };
+            }
+            string body = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (JsonNode.Parse(body) is not JsonObject obj || !AcceptsSchema(obj["schema"]))
+                return new { ok = false, reason = "invalid_response" };
+            // 旧版服务端可能仍按旧平滑分下发；与本月榜单一致，本地补指数并按指数重排后再缓存。
+            if (AnnotateLuckIndex(obj, "luck")) SortLuckEntries(obj);
+            _lastSeasonCacheKey = cacheKey;
+            _lastSeasonPayload = obj.ToJsonString();
+            _lastSeasonFetchedAtMs = nowMs;
+            return LastSeasonPayload(obj, nowMs, fromCache: false);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("上赛季结算读取异常 " + ex.GetType().Name + ": " + ex.Message, "leaderboard");
+            return new { ok = false, reason = "network" };
+        }
+    }
+
+    /// <summary>原样透传服务端响应（seasonId/total/entries/self/extremes/cached/snapshotAtMs 等），只补 ok 与取回时间。</summary>
+    static JsonObject LastSeasonPayload(JsonObject obj, long fetchedAtMs, bool fromCache)
+    {
+        var payload = (JsonObject)obj.DeepClone();
+        payload["ok"] = true;
+        payload["fetchedAtMs"] = fetchedAtMs;
+        payload["fromCache"] = fromCache;
+        return payload;
     }
 
     /// <summary>上传当前收集快照与当月开箱事件。返回最新状态；失败不抛给 UI。</summary>

@@ -49,6 +49,9 @@ internal static class Program
             CheckPresetReorderAndLastDelete();
             CheckOfficialBaseline();
             CheckCompatibilityGate();
+            CheckOfflineRules();
+            CheckUpdateRequiredPetForm();
+            CheckUpdateRequiredWiring();
             CheckUpdateVersionOrdering();
             CheckUpdateFailureHandling();
             CheckUpdateCacheCleanup();
@@ -1643,11 +1646,20 @@ internal static class Program
             "Current atlas ids must resolve unchanged.");
         Assert(catalog.ThumbUrl("accessory", "accessory_1108.png").EndsWith("accessory_atlas/accessory_1108.png", StringComparison.Ordinal),
             "Catalog thumbnail must fall back to asset_name CDN path when the atlas id is missing.");
+        Assert(!catalog.IsAtlasUnresolved("accessory_atlas", 1583)
+               && !catalog.IsAtlasUnresolved("accessory_atlas", 3222)
+               && catalog.IsAtlasUnresolved("accessory_atlas", 1999)
+               && catalog.IsAtlasUnresolved("emote_atlas", 1),
+            "Atlas ids missing from both the catalog and AtlasIdAliases must be reported as unresolved.");
+        string catalogSource = ReadRepoSource("src", "Assets", "Catalog.cs");
+        Assert(catalogSource.Contains("图鉴警告：", StringComparison.Ordinal)
+               && catalogSource.Contains("else if (IsAtlasUnresolved(type, id))", StringComparison.Ordinal),
+            "Loading atlas names must log a warning for rows that no longer match the rekeyed catalog.");
         string panel = ReadRepoSource("src", "Ui", "PanelWindow.cs");
         Assert(panel.Contains("_ownedAssetIdByName.TryGetValue(BagAssetKey(assetName), out long bagId)", StringComparison.Ordinal)
                 && panel.Contains("if (string.IsNullOrEmpty(thumb)) thumb = _app.Catalog.ThumbUrl(baseType, assetName);", StringComparison.Ordinal),
             "Atlas loading must match owned items by asset_name and fall back to asset_name thumbnails.");
-        Console.WriteLine("PASS: rekeyed official accessory atlas ids resolve and unresolved rows are skipped.");
+        Console.WriteLine("PASS: rekeyed official accessory atlas ids resolve, unresolved rows are skipped and reported.");
     }
 
     static void CheckThemePresetPayloadMapping()
@@ -2032,12 +2044,6 @@ internal static class Program
             "Unsafe status must produce a blocking reason.");
         Assert(CompatibilityGate.BlockedReason(new CompatibilityInfo { Status = "maintenance" }).Contains("维护"),
             "Maintenance status must produce a blocking reason.");
-        var kill = new CompatibilityInfo
-        {
-            Status = "safe",
-            KillSwitch = new CompatibilityKillSwitch { ForceOffline = true, Reason = "维护者暂停" },
-        };
-        Assert(CompatibilityGate.BlockedReason(kill).Contains("安全模式"), "ForceOffline must block networking.");
         var forced = new CompatibilityInfo
         {
             Status = "safe",
@@ -2068,18 +2074,298 @@ internal static class Program
         };
         Assert(CompatibilityGate.BlockedReason(unsafeAccepted, accepted).Contains("不安全"),
             "Unsafe status must remain a hard block even after forced-update acceptance.");
-        var killAccepted = new CompatibilityInfo
-        {
-            Status = "safe",
-            KillSwitch = new CompatibilityKillSwitch { ForceOffline = true, Reason = "维护者暂停" },
-            OfficialCheck = forcedVersioned.OfficialCheck,
-        };
-        Assert(CompatibilityGate.BlockedReason(killAccepted, accepted).Contains("安全模式"),
-            "KillSwitch must remain a hard block even after forced-update acceptance.");
+        // 静态 JSON 已移除全局 killSwitch：未知字段被忽略，不能因此产生任何阻断。
+        var legacyJson = JsonSerializer.Deserialize<CompatibilityInfo>(
+            "{\"schema\":1,\"status\":\"safe\",\"killSwitch\":{\"forceOffline\":true,\"reason\":\"old\"}}");
+        Assert(CompatibilityGate.BlockedReason(legacyJson) == "",
+            "The removed global killSwitch field must be ignored by the new client.");
 
         ConfigStore.Save(new Settings { ForcedOnlineAcceptedVersion = " 1.0.5 " });
         Assert(ConfigStore.Load().ForcedOnlineAcceptedVersion == "1.0.5",
             "Forced-online acceptance version must trim and persist across config reload.");
+    }
+
+    /// <summary>
+    /// 按版本的停机规则（offlineRules）：below/from/to 与 beta 排序、首个命中、无界/非法界忽略；
+    /// 只有命中才算“需要更新”，仅“有新版本”不算；命中时官方强更授权不可绕过。
+    /// </summary>
+    static void CheckOfflineRules()
+    {
+        var rules = new System.Collections.Generic.List<CompatibilityOfflineRule>
+        {
+            new() { Id = "empty", Reason = "never" },
+            new() { Id = "bad", Below = "x.y", Reason = "never" },
+            new() { Id = "range", From = "0.4.5", To = "0.4.6-beta.9", UpdateTo = "0.4.7", Reason = "range" },
+            new() { Id = "old", Below = "0.4.3-beta.1", UpdateTo = "0.4.3", Reason = "old" },
+        };
+        Assert(CompatibilityGate.Match(rules, "0.4.2")?.Id == "old", "Below-rule must match an older version.");
+        Assert(CompatibilityGate.Match(rules, "0.4.3-beta.1") == null && CompatibilityGate.Match(rules, "0.4.4") == null,
+            "below is exclusive and betas of the same base sort before the release.");
+        Assert(CompatibilityGate.Match(rules, "0.4.5")?.Id == "range" && CompatibilityGate.Match(rules, "0.4.6-beta.9")?.Id == "range",
+            "from/to range must be inclusive on both ends, beta-aware.");
+        Assert(CompatibilityGate.Match(rules, "0.4.6-beta.10") == null && CompatibilityGate.Match(rules, "0.4.7") == null,
+            "Versions above to must not match the range rule.");
+        Assert(CompatibilityGate.Match(rules, "not-a-version") == null, "Unparseable client version must never match.");
+        Assert(CompatibilityGate.Match(null, "0.4.2") == null
+               && CompatibilityGate.Match(new System.Collections.Generic.List<CompatibilityOfflineRule>(), "0.4.2") == null,
+            "No rules must mean no match.");
+        var first = new System.Collections.Generic.List<CompatibilityOfflineRule>
+        {
+            new() { Id = "first", Below = "0.4.8", UpdateTo = "0.4.8.2" },
+            new() { Id = "second", Below = "0.4.8", UpdateTo = "9.9.9" },
+        };
+        Assert(CompatibilityGate.Match(first, "0.4.7")?.Id == "first", "First matching rule must win.");
+
+        // 现阶段线上唯一规则：低于 0.4.8；0.4.8.x 与 0.4.9 都不命中。
+        var live = new System.Collections.Generic.List<CompatibilityOfflineRule>
+        {
+            new() { Id = "legacy", Below = "0.4.8", UpdateTo = "0.4.8.2", Reason = "legacy zh", ReasonEn = "legacy en", ReasonJa = "legacy ja" },
+        };
+        Assert(CompatibilityGate.Match(live, "0.4.7")?.Id == "legacy" && CompatibilityGate.Match(live, "0.4.8-beta.3")?.Id == "legacy",
+            "0.4.7 and 0.4.8 betas must match the below-0.4.8 rule.");
+        Assert(CompatibilityGate.Match(live, "0.4.8") == null && CompatibilityGate.Match(live, "0.4.8.2") == null
+               && CompatibilityGate.Match(live, "0.4.9-beta.7") == null,
+            "0.4.8, 0.4.8.2 and 0.4.9 builds must not be forced offline.");
+
+        // Evaluate：命中 → UpdateRequired + UpdateTo；未命中 → 不要求更新（哪怕 native.latest 更新）。
+        var hit = new CompatibilityInfo { Status = "safe", Native = new CompatibilityNative { Latest = "0.4.8.2" }, OfflineRules = live };
+        CompatibilityGate.Evaluate(hit, "0.4.7");
+        Assert(hit.UpdateRequired && hit.OfflineRule?.Id == "legacy" && hit.UpdateTo == "0.4.8.2",
+            "A matched rule must mark the client update-required with the rule's updateTo.");
+        var miss = new CompatibilityInfo { Status = "safe", Native = new CompatibilityNative { Latest = "9.9.9" }, OfflineRules = live };
+        CompatibilityGate.Evaluate(miss, "0.4.8.2");
+        Assert(!miss.UpdateRequired && miss.OfflineRule == null,
+            "A newer release alone must never mark the client update-required (normal updates stay optional).");
+        var noTarget = new CompatibilityInfo
+        {
+            Status = "safe",
+            Native = new CompatibilityNative { Latest = "0.5.0" },
+            OfflineRules = new System.Collections.Generic.List<CompatibilityOfflineRule> { new() { Below = "0.4.8" } },
+        };
+        CompatibilityGate.Evaluate(noTarget, "0.4.7");
+        Assert(noTarget.UpdateRequired && noTarget.UpdateTo == "0.5.0", "Missing rule.updateTo must fall back to native.latest.");
+        CompatibilityGate.Evaluate(null, "0.4.7");
+
+        string blocked = CompatibilityGate.BlockedReason(hit, null, "0.4.7");
+        Assert(blocked.Contains("已停止联网") && blocked.Contains("0.4.8.2") && blocked.Contains("0.4.7") && blocked.Contains("legacy"),
+            "Blocked reason must name the current version, the target version and the reason: " + blocked);
+        Assert(CompatibilityGate.BlockedReason(miss, null, "0.4.8.2") == "", "Unmatched versions must not be blocked.");
+
+        string previousLocale = Localization.Current;
+        try
+        {
+            Localization.SetLocale("en");
+            Assert(CompatibilityGate.BlockedReason(hit, null, "0.4.7").Contains("legacy en"), "English UI must show the English rule reason.");
+            Localization.SetLocale("ja");
+            Assert(CompatibilityGate.BlockedReason(hit, null, "0.4.7").Contains("legacy ja"), "Japanese UI must show the Japanese rule reason.");
+            Localization.SetLocale("zh");
+            string zh = CompatibilityGate.BlockedReason(hit, null, "0.4.7");
+            Assert(zh.Contains("legacy zh") && !zh.Contains("legacy en"), "Chinese UI must show the Chinese rule reason.");
+            var partial = new CompatibilityOfflineRule { Below = "0.4.8", Reason = "zh only" };
+            Localization.SetLocale("ja");
+            Assert(CompatibilityGate.LocalizedReason(partial.Reason, partial.ReasonEn, partial.ReasonJa) == "zh only",
+                "Missing translations must fall back to the Chinese reason.");
+        }
+        finally { Localization.SetLocale(previousLocale); }
+
+        // 命中规则属于硬阻断：官方强更的“自担风险”授权不能绕过；未命中时授权照常生效。
+        var ruleHit = new CompatibilityInfo
+        {
+            Status = "safe",
+            OfflineRules = live,
+            OfficialCheck = new OfficialCheckStatus { State = "forced", OfficialVersion = "1.0.8" },
+        };
+        var acceptedForced = new Settings { ForcedOnlineAcceptedVersion = "1.0.8" };
+        Assert(CompatibilityGate.BlockedReason(ruleHit, acceptedForced, "0.4.7").Contains("已停止联网"),
+            "A matched offline rule must remain a hard block after forced-update acceptance.");
+        Assert(CompatibilityGate.BlockedReason(ruleHit, acceptedForced, "0.4.8.2") == "",
+            "Forced-update acceptance must still work when no rule matches.");
+
+        string json = JsonSerializer.Serialize(hit);
+        Assert(json.Contains("\"updateRequired\":true", StringComparison.Ordinal)
+               && json.Contains("\"offlineRule\"", StringComparison.Ordinal)
+               && json.Contains("\"updateTo\":\"0.4.8.2\"", StringComparison.Ordinal)
+               && json.Contains("\"offlineRules\"", StringComparison.Ordinal),
+            "Compatibility payload must expose camelCase updateRequired/offlineRule/updateTo/offlineRules to the panel: " + json);
+        var roundTrip = JsonSerializer.Deserialize<CompatibilityInfo>(json);
+        Assert(roundTrip?.OfflineRules?.Count == 1 && roundTrip.OfflineRule?.Id == "legacy" && roundTrip.UpdateRequired,
+            "Compatibility payload must round-trip rules and the evaluated decision.");
+        Console.WriteLine("PASS: offline rules match by version range (beta-aware) and only a match marks the client update-required.");
+    }
+
+    /// <summary>命中停机规则的桌宠形态：灰度 + 左侧主题色“更新”按钮 + 底栏强制显示，不闭眼、无 Zzz，缓存路径一致。</summary>
+    static void CheckUpdateRequiredPetForm()
+    {
+        using var open = new Bitmap(PetComposer.CatSize, PetComposer.CatSize, PixelFormat.Format32bppPArgb);
+        using (var g = Graphics.FromImage(open)) g.Clear(Color.FromArgb(255, 255, 0, 0));
+        using var closed = new Bitmap(PetComposer.CatSize, PetComposer.CatSize, PixelFormat.Format32bppPArgb);
+        using (var g = Graphics.FromImage(closed)) g.Clear(Color.FromArgb(255, 0, 255, 0));
+        using var body = new Bitmap(PetComposer.CatSize, PetComposer.CatSize, PixelFormat.Format32bppPArgb);
+        var frames = new PetFrames { Head1 = open, Head2 = closed, Body1 = body, Body2 = body, Body3 = body };
+        int pad = (int)PetComposer.SleepingContentPad;
+
+        var info = new PetComposer.Info
+        {
+            UpdateRequired = true,
+            ShowBar = true,
+            BarColor = Color.FromArgb(250, 240, 220),
+            BarAccentColor = Color.FromArgb(220, 150, 70),
+        };
+        using var bmp = new Bitmap(PetComposer.WindowW, PetComposer.WindowH, PixelFormat.Format32bppPArgb);
+        PetComposer.ComposeInto(bmp, frames, 1, 1, info);
+        var pixel = bmp.GetPixel(PetComposer.CatX + pad + PetComposer.CatSize / 2, PetComposer.CatY + PetComposer.CatSize / 2);
+        Assert(Math.Abs(pixel.R - pixel.G) < 4 && Math.Abs(pixel.G - pixel.B) < 4,
+            $"Update-required pet character must be grayscale, got {pixel}.");
+        // 红色睁眼帧灰度后约 76；绿色闭眼帧约 150。需要更新不闭眼。
+        Assert(pixel.R < 100 && pixel.A > 200, $"Update-required pet must keep the open-eye head frame, got {pixel}.");
+        bool zzz = false;
+        for (int y = PetComposer.CatY; y < Math.Min(bmp.Height, PetComposer.CatY + 55) && !zzz; y++)
+            for (int x = PetComposer.CatX + pad; x < Math.Min(bmp.Width, PetComposer.CatX + pad + 75); x++)
+            {
+                var p = bmp.GetPixel(x, y);
+                if (p.A > 150 && p.R > 215 && p.G > 215 && p.B > 215) { zzz = true; break; }
+            }
+        Assert(!zzz, "Update-required pet must not draw the sleeping Zzz glyphs.");
+
+        var layout = PetComposer.GetStripLayout(1f, true);
+        var button = layout.ActivateButton;
+        var buttonColors = PetComposer.ActivateButtonColors(info);
+        var buttonPixel = bmp.GetPixel((int)Math.Round(button.Right + pad - 6), (int)Math.Round(button.Y + button.Height / 2));
+        Assert(Math.Abs(buttonPixel.R - buttonColors.Fill.R) <= 3 && Math.Abs(buttonPixel.G - buttonColors.Fill.G) <= 3
+               && Math.Abs(buttonPixel.B - buttonColors.Fill.B) <= 3,
+            $"Update-required bar must draw the left button fill {buttonColors.Fill}, got {buttonPixel}.");
+        Assert(buttonPixel.R > buttonPixel.B + 8, $"Update button must keep the theme accent color, got {buttonPixel}.");
+        var platePixel = bmp.GetPixel(layout.Bar.X + pad + 116, layout.Bar.Y + layout.Bar.Height / 2);
+        Assert(platePixel.A > 200 && Math.Abs(platePixel.R - platePixel.G) < 4 && Math.Abs(platePixel.G - platePixel.B) < 4,
+            $"Update-required bottom plate must be grayscale, got {platePixel}.");
+
+        // 缓存路径：先画正常帧，再画需要更新帧，必须重新灰度化而不是复用上一帧。
+        var normal = new PetComposer.Info { ShowBar = true, Clicks = 5 };
+        using var cached = new Bitmap(PetComposer.WindowW, PetComposer.WindowH, PixelFormat.Format32bppPArgb);
+        using var cache = new PetComposer.FrameCache();
+        PetComposer.ComposeInto(cached, frames, 1, 1, normal, cache);
+        var normalPixel = cached.GetPixel(PetComposer.CatX + PetComposer.CatSize / 2, PetComposer.CatY + PetComposer.CatSize / 2);
+        Assert(normalPixel.R > 200 && normalPixel.G < 50, $"Normal pet must stay in color, got {normalPixel}.");
+        PetComposer.ComposeInto(cached, frames, 1, 1, info, cache);
+        var cachedPixel = cached.GetPixel(PetComposer.CatX + pad + PetComposer.CatSize / 2, PetComposer.CatY + PetComposer.CatSize / 2);
+        Assert(Math.Abs(cachedPixel.R - cachedPixel.G) < 4 && cachedPixel.R < 100 && cachedPixel.A > 200,
+            $"Cached composition must also grayscale and shift for update-required, got {cachedPixel}.");
+        PetComposer.ComposeInto(cached, frames, 1, 1, normal, cache);
+        var restored = cached.GetPixel(PetComposer.CatX + PetComposer.CatSize / 2, PetComposer.CatY + PetComposer.CatSize / 2);
+        Assert(restored.R > 200 && restored.G < 50, $"Leaving update-required must restore the colored pet, got {restored}.");
+        Assert(KeyboardTheme.ContrastRatio(buttonColors.Text, buttonColors.Fill) >= 3.0,
+            $"Update button text contrast is {KeyboardTheme.ContrastRatio(buttonColors.Text, buttonColors.Fill):F2}.");
+        Console.WriteLine("PASS: update-required pet form is grayscale with open eyes, no Zzz and a theme-colored update button.");
+    }
+
+    /// <summary>必须更新链路的接线：桌宠状态、面板弹窗守卫、退出命令、文案与静态 JSON / Worker 契约。</summary>
+    static void CheckUpdateRequiredWiring()
+    {
+        string app = ReadRepoSource("wwwroot", "app.js");
+        string i18n = ReadRepoSource("wwwroot", "i18n.js");
+        string style = ReadRepoSource("wwwroot", "style.css");
+        string appCs = ReadRepoSource("src", "App.cs");
+        string panel = ReadRepoSource("src", "Ui", "PanelWindow.cs");
+        string pet = ReadRepoSource("src", "Pet", "PetWindow.cs");
+        string composer = ReadRepoSource("src", "Pet", "PetComposer.cs");
+        string compatCs = ReadRepoSource("src", "Core", "CompatibilityChecker.cs");
+        string nativeEn = ReadRepoSource("wwwroot", "locales", "native-en.json");
+        string nativeJa = ReadRepoSource("wwwroot", "locales", "native-ja.json");
+        string index = ReadRepoSource("wwwroot", "index.html");
+
+        Assert(app.Contains("function maybeShowUpdateRequired()", StringComparison.Ordinal)
+               && app.Contains("'update-required-modal'", StringComparison.Ordinal)
+               && app.Contains("function renderUpdateRequiredModal()", StringComparison.Ordinal)
+               && app.Contains("host.onclick = null;", StringComparison.Ordinal),
+            "Panel must render the must-update modal without backdrop dismissal.");
+        Assert(app.Contains("if (state.updateRequiredOpen) return;", StringComparison.Ordinal)
+               && app.Contains("if (state.updateRequiredOpen && !className.split(' ').includes('update-required-modal')) return;", StringComparison.Ordinal)
+               && app.Contains("function closeUpdateRequiredModal()", StringComparison.Ordinal),
+            "closeModal/modal must be guarded while the must-update modal is open.");
+        Assert(app.Contains("call('app.exit')", StringComparison.Ordinal)
+               && app.Contains("startUpdateRequiredCheck", StringComparison.Ordinal)
+               && app.Contains("call('update.download')", StringComparison.Ordinal)
+               && app.Contains("call('update.install')", StringComparison.Ordinal),
+            "Must-update modal must offer in-place check/download/install and app exit.");
+        Assert(!app.Contains("killSwitch", StringComparison.Ordinal) && !app.Contains("forceOffline", StringComparison.Ordinal)
+               && app.Contains("c.offlineRules", StringComparison.Ordinal) && app.Contains("offlineRule", StringComparison.Ordinal),
+            "Panel must read offlineRules and no longer reference the removed global kill switch.");
+        Assert(index.Contains("msg.cmd === 'app.exit'", StringComparison.Ordinal), "Browser preview stub must answer app.exit.");
+        Assert(style.Contains(".modal.update-required-modal {", StringComparison.Ordinal), "Must-update modal styles must ship.");
+        Assert(!app.Contains("scrollIntoView(", StringComparison.Ordinal), "app.js must never use scrollIntoView.");
+
+        foreach (string key in new[] { "updateRequired.title", "updateRequired.exit", "updateRequired.install", "updateRequired.download", "compat.blockedRule", "compat.ruleHit" })
+            Assert(Regex.Matches(i18n, Regex.Escape("'" + key + "'")).Count == 2, "i18n must define " + key + " in en and ja.");
+        Assert(!i18n.Contains("'compat.safeMode'", StringComparison.Ordinal) && !i18n.Contains("'compat.blockedSafeMode'", StringComparison.Ordinal),
+            "kill-switch-only translations must be removed.");
+        foreach (string key in new[] { "pet.needsUpdate", "pet.update", "tray.updateRequired", "notify.updateRequired" })
+        {
+            Assert(nativeEn.Contains("\"" + key + "\"", StringComparison.Ordinal), "native-en.json must define " + key);
+            Assert(nativeJa.Contains("\"" + key + "\"", StringComparison.Ordinal), "native-ja.json must define " + key);
+        }
+
+        Assert(appCs.Contains("CompatibilityGate.Evaluate(info);", StringComparison.Ordinal)
+               && appCs.Contains("Pet.SetUpdateRequired(", StringComparison.Ordinal)
+               && appCs.Contains("Pet.UpdateRequested += OpenPanel;", StringComparison.Ordinal)
+               && appCs.Contains("public void ExitFromPanel()", StringComparison.Ordinal)
+               && appCs.Contains("OfflineRules = Compatibility.OfflineRules,", StringComparison.Ordinal),
+            "App must evaluate rules, drive the pet form, open the panel on request and expose the panel exit.");
+        var applyState = Regex.Match(appCs, @"void ApplyUpdateRequiredState\(\)\s*\{(.*?)\n    \}", RegexOptions.Singleline);
+        Assert(applyState.Success && !applyState.Groups[1].Value.Contains("OpenPanel("),
+            "Detecting update-required must change the pet only and never auto-open the panel.");
+        Assert(panel.Contains("case \"app.exit\":", StringComparison.Ordinal) && panel.Contains("_app.ExitFromPanel()", StringComparison.Ordinal),
+            "Panel bridge must expose app.exit.");
+        Assert(pet.Contains("public void SetUpdateRequired(bool required, string updateTo = \"\")", StringComparison.Ordinal)
+               && pet.Contains("public event Action UpdateRequested;", StringComparison.Ordinal)
+               && pet.Contains("bool update = barVisible && _updateRequired", StringComparison.Ordinal)
+               && pet.Contains("if (zone.Update)", StringComparison.Ordinal)
+               && pet.Contains("\"pet.needsUpdate\"", StringComparison.Ordinal)
+               && pet.Contains("\"tray.updateRequired\"", StringComparison.Ordinal)
+               && pet.Contains("\"notify.updateRequired\"", StringComparison.Ordinal)
+               && pet.Contains("ShowBar = !_cfg.HideMainBar || _auth.IsDeviceSleeping || _updateRequired", StringComparison.Ordinal)
+               && Regex.IsMatch(pet, @"int desired = _auth\.IsDeviceSleeping \|\| _updateRequired"),
+            "Pet window must carry the update-required form, hit zone, menu item and tray balloon.");
+        Assert(composer.Contains("public bool UpdateRequired;", StringComparison.Ordinal)
+               && composer.Contains("bool gray = info.Sleeping || info.UpdateRequired;", StringComparison.Ordinal)
+               && composer.Contains("int effectiveHeadFrame = info.Sleeping ? 2 : headFrame;", StringComparison.Ordinal)
+               && composer.Contains("\"pet.update\", \"更新\"", StringComparison.Ordinal)
+               && composer.Contains("info.Overlays, info.Sleeping, info.UpdateRequired)", StringComparison.Ordinal)
+               && Regex.IsMatch(composer, @"Localization\.Current, info\.Sleeping,\s*info\.UpdateRequired\)"),
+            "Composer must share the grayscale layout with sleeping, keep eyes open, and key caches on UpdateRequired.");
+        Assert(!compatCs.Contains("KillSwitch", StringComparison.Ordinal) && compatCs.Contains("[JsonPropertyName(\"offlineRules\")]", StringComparison.Ordinal)
+               && compatCs.Contains("\"WuwatappoNative/\" + AppUserAgent.Version", StringComparison.Ordinal),
+            "Compatibility client must drop the kill switch, read offlineRules and send the full display version.");
+
+        // 静态 JSON / Worker 契约：只有按版本规则，没有全局开关；现阶段唯一规则仍是低于 0.4.8。
+        var compatJson = JsonNode.Parse(ReadRepoSource("docs", "compatibility.json")) as JsonObject;
+        Assert(compatJson != null && compatJson["offlineRules"] is JsonArray rules && rules.Count >= 1
+               && compatJson["killSwitch"] == null && compatJson["legacyOffline"] == null,
+            "compatibility.json must carry offlineRules and no global kill switch / legacyOffline.");
+        var firstRule = compatJson?["offlineRules"]?[0] as JsonObject;
+        Assert(firstRule?["below"]?.GetValue<string>() == "0.4.8" && !string.IsNullOrEmpty(firstRule?["updateTo"]?.GetValue<string>())
+               && !string.IsNullOrEmpty(firstRule?["reasonEn"]?.GetValue<string>()) && !string.IsNullOrEmpty(firstRule?["reasonJa"]?.GetValue<string>()),
+            "The only live rule must stay below 0.4.8 with updateTo and trilingual reasons.");
+        string worker = ReadRepoSource("docs", "_worker.js");
+        Assert(worker.Contains("RULES_NATIVE_MIN = [0, 4, 9]", StringComparison.Ordinal)
+               && worker.Contains("offlineRules", StringComparison.Ordinal)
+               && worker.Contains("forceOffline: true", StringComparison.Ordinal)
+               && worker.Contains("legacyOffline", StringComparison.Ordinal),
+            "Worker must degrade offlineRules to the legacy kill switch only for pre-0.4.9 clients.");
+        // 测试辅助：--compat-url 覆盖 + 本地预览服务；浏览器预览覆盖普通更新横幅并模拟下载进度。
+        Assert(compatCs.Contains("\"--compat-url=", StringComparison.Ordinal)
+               && compatCs.Contains("public static readonly bool UsesOverrideUrl", StringComparison.Ordinal)
+               && appCs.Contains("CompatibilityChecker.UsesOverrideUrl ? 15_000 : 30 * 60 * 1000", StringComparison.Ordinal),
+            "A --compat-url test override must shorten the compatibility refresh for local scenario testing.");
+        string previewServer = ReadRepoSource("tools", "compat-preview-server.mjs");
+        Assert(previewServer.Contains("--force", StringComparison.Ordinal) && previewServer.Contains("'127.0.0.1'", StringComparison.Ordinal)
+               && previewServer.Contains("offlineRules", StringComparison.Ordinal),
+            "compat-preview-server must serve offlineRules on localhost with a --force switch.");
+        Assert(app.Contains("function previewUpdateRelease()", StringComparison.Ordinal)
+               && app.Contains("update: mode === 'update' ? previewUpdateRelease() : null", StringComparison.Ordinal)
+               && index.Contains("window.__previewUpdateRelease", StringComparison.Ordinal)
+               && index.Contains("evt: 'update.progress'", StringComparison.Ordinal),
+            "Browser previews must cover the normal update banner and simulate download progress.");
+        Console.WriteLine("PASS: must-update wiring (pet form, non-dismissable modal, exit, i18n, JSON/worker contract) is in place.");
     }
 
     /// <summary>
@@ -4511,6 +4797,52 @@ internal static class Program
             Assert(LeaderboardStore.LoadAccount(identity.Key).Risk == "token_recovery_disabled",
                 "Disabled device recovery must be surfaced as token_recovery_disabled.");
 
+            // 上赛季结算：GET /v1/boards/last 带 token 才返回本人成绩；刷新窗口内走缓存；旧服务端 404 返回 ok=false 而不是抛错。
+            LeaderboardStore.SaveAccount(new LeaderboardAccountState { Key = identity.Key, Token = "tok-last" });
+            int lastCalls = 0;
+            string lastAuth = "";
+            string lastTarget = "";
+            string lastSchema = "";
+            var lastHandler = new ScriptedHandler(request =>
+            {
+                lastCalls++;
+                lastAuth = request.Headers.Authorization?.Parameter ?? "";
+                lastTarget = request.RequestUri?.PathAndQuery ?? "";
+                lastSchema = request.Headers.TryGetValues("X-Wuwa-Schema", out var schemaValues)
+                    ? string.Join(",", schemaValues) : "";
+                return (request.RequestUri?.AbsolutePath ?? "").EndsWith("/v1/boards/last", StringComparison.Ordinal)
+                    ? JsonResponse("{\"schema\":2,\"board\":\"luck\",\"region\":\"cn\",\"seasonId\":\"2026-10\",\"total\":2,\"cached\":true,\"snapshotAtMs\":1761955200000,"
+                        + "\"entries\":[{\"rank\":1,\"nickname\":\"甲\",\"maskedUid\":\"1****01\",\"score\":90,\"luckIndex\":90,\"chestCount\":40},"
+                        + "{\"rank\":2,\"nickname\":\"乙\",\"maskedUid\":\"1****02\",\"score\":10,\"luckIndex\":10,\"chestCount\":30}],"
+                        + "\"self\":{\"rank\":2,\"rankable\":true,\"nickname\":\"测试玩家\",\"maskedUid\":\"456****12\",\"score\":10,\"luckIndex\":10,\"chestCount\":30},"
+                        + "\"extremes\":{\"luckiest\":{\"rank\":1,\"nickname\":\"甲\"},\"unluckiest\":{\"rank\":2,\"nickname\":\"乙\"}}}")
+                    : new HttpResponseMessage(HttpStatusCode.NotFound);
+            });
+            using (var lastService = new LeaderboardService(syncCfg, catalog, _ => Task.FromResult(bag), () => 0, lastHandler))
+            {
+                var lastJson = lastService.LastSeasonBoardAsync(force: true).GetAwaiter().GetResult() as JsonObject;
+                Assert(lastJson != null && lastJson["ok"]?.GetValue<bool>() == true
+                        && lastJson["seasonId"]?.GetValue<string>() == "2026-10"
+                        && lastJson["self"]?["rank"]?.GetValue<int>() == 2
+                        && lastJson["extremes"]?["luckiest"]?["nickname"]?.GetValue<string>() == "甲"
+                        && (lastJson["entries"] as JsonArray)?.Count == 2,
+                    "Last season results must pass through season, entries, self and extremes from the server.");
+                Assert(lastAuth == "tok-last" && lastSchema == "2"
+                        && lastTarget.Contains("v1/boards/last?region=cn&limit=100", StringComparison.Ordinal),
+                    "Last season results must request v1/boards/last with the leaderboard token and client schema.");
+                lastService.LastSeasonBoardAsync(force: false).GetAwaiter().GetResult();
+                Assert(lastCalls == 1, "Last season results must reuse the cached snapshot inside the refresh window.");
+            }
+            var lastMissingHandler = new ScriptedHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
+            using (var lastMissingService = new LeaderboardService(syncCfg, catalog, _ => Task.FromResult(bag), () => 0, lastMissingHandler))
+            {
+                string missingJson = JsonSerializer.Serialize(lastMissingService.LastSeasonBoardAsync(force: true).GetAwaiter().GetResult());
+                Assert(missingJson.Contains("\"ok\":false", StringComparison.Ordinal)
+                        && missingJson.Contains("\"status\":404", StringComparison.Ordinal),
+                    "A server without last season results must surface ok=false with the HTTP status instead of throwing.");
+            }
+            LeaderboardStore.SaveAccount(new LeaderboardAccountState { Key = identity.Key });
+
             var probeCfg = new Settings
             {
                 UserId = 900001,
@@ -4608,6 +4940,16 @@ internal static class Program
                 && app.Contains("board.self && !entries.some(entry => entry.isSelf === true)", StringComparison.Ordinal)
                 && style.Contains(".leaderboard-row.self", StringComparison.Ordinal),
             "Leaderboard rows must include and highlight self instead of filtering self out.");
+        Assert(panel.Contains("case \"leaderboard.lastSeason\"", StringComparison.Ordinal)
+                && serviceSource.Contains("v1/boards/last", StringComparison.Ordinal)
+                && app.Contains("id=\"lbLastSeason\"", StringComparison.Ordinal)
+                && app.Contains("'leaderboard.last.button'", StringComparison.Ordinal)
+                && app.Contains("leaderboard.last.selfUnranked", StringComparison.Ordinal)
+                && i18n.Split("'leaderboard.last.button'").Length == 3
+                && style.Contains(".leaderboard-last-modal", StringComparison.Ordinal)
+                && style.Contains(".leaderboard-last-body {", StringComparison.Ordinal)
+                && style.Contains("overscroll-behavior: contain", StringComparison.Ordinal),
+            "Leaderboard must expose a last-season results dialog (self result, extremes, top 100) with English and Japanese strings.");
         Assert(panel.Contains("return await _app.Leaderboard.SyncAsync(", StringComparison.Ordinal),
             "Re-enabling leaderboard consent must trigger an immediate sync instead of only refreshing status.");
 

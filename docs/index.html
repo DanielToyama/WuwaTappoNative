@@ -692,6 +692,11 @@
       background: var(--danger-bg); color: var(--danger); font-size: 13px; line-height: 20px;
     }
     .force.show { display: block; }
+    .force-title { font-weight: 700; margin-bottom: 6px; }
+    .force-row { padding: 6px 0; border-top: 1px solid color-mix(in srgb, var(--danger) 18%, transparent); }
+    .force-row:first-of-type { border-top: 0; }
+    .force-row strong { color: inherit; }
+    .force-reason { color: var(--ink); font-size: 12px; line-height: 18px; margin-top: 2px; }
     .status-grid {
       display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px;
       margin-top: 24px; border: 0; background: transparent;
@@ -1838,9 +1843,37 @@
         const key = locale === 'en' ? 'messageEn' : locale === 'ja' ? 'messageJa' : 'message';
         return data[key] || data.message || t('status.noMessage');
       };
-      const localizedReason = kill => {
+      const localizedRuleReason = rule => {
         const key = locale === 'en' ? 'reasonEn' : locale === 'ja' ? 'reasonJa' : 'reason';
-        return kill[key] || kill.reason || t('status.forceDefault');
+        return rule[key] || rule.reason || t('status.forceDefault');
+      };
+      /** 停机规则的版本范围；同时有 to 与 below 时只显示更严格的 below。 */
+      const ruleRangeText = rule => {
+        const parts = [];
+        if (rule.from) parts.push(t('status.ruleFrom', { from: rule.from }));
+        if (rule.to && !rule.below) parts.push(t('status.ruleTo', { to: rule.to }));
+        if (rule.below) parts.push(t('status.ruleBelow', { below: rule.below }));
+        return parts.length ? parts.join(' · ') : t('status.ruleAll');
+      };
+      // 规则内容来自 JSON，全部用 textContent 写入，不拼 HTML。
+      const buildRuleNodes = rules => {
+        const title = document.createElement('div');
+        title.className = 'force-title';
+        title.textContent = t('status.rulesTitle');
+        const nodes = [title];
+        for (const rule of rules) {
+          const row = document.createElement('div');
+          row.className = 'force-row';
+          const range = document.createElement('strong');
+          range.textContent = ruleRangeText(rule) + (rule.updateTo ? ' → ' + t('status.ruleUpdateTo', { v: rule.updateTo }) : '');
+          const reason = document.createElement('div');
+          reason.className = 'force-reason';
+          reason.textContent = localizedRuleReason(rule);
+          row.appendChild(range);
+          row.appendChild(reason);
+          nodes.push(row);
+        }
+        return nodes;
       };
 
       function showLoading() {
@@ -1878,7 +1911,6 @@
         const globalLatest = global.latest || (globalUsesCn ? cn.latest : '');
         const globalMinOta = global.minOta || (globalUsesCn ? cn.minOta : '');
         const protocol = data.protocol || {};
-        const kill = data.killSwitch || {};
 
         text('nativeLatest', native.latest);
         text('nativeMinSafe', native.minSafe);
@@ -1897,12 +1929,11 @@
         text('updatedShort', fmt(data.updatedAt));
         text('sourceNote', fromCache ? t('status.cacheOffline') : 'compatibility.json');
 
+        // 按版本的停机规则列表；静态 JSON 不再有全局 killSwitch。
         const force = $('forceBox');
-        const forceOn = !!kill.forceOffline;
-        force.classList.toggle('show', forceOn);
-        force.textContent = forceOn
-          ? t('status.force', { reason: localizedReason(kill) })
-          : '';
+        const offlineRules = Array.isArray(data.offlineRules) ? data.offlineRules.filter(r => r && typeof r === 'object') : [];
+        force.classList.toggle('show', offlineRules.length > 0);
+        force.replaceChildren(...buildRuleNodes(offlineRules));
 
         $('fetchHint').textContent = fromCache ? t('status.cacheOffline') : t('status.live');
         document.title = t('meta.title') + ' · ' + t(meta.labelKey);

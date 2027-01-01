@@ -30,12 +30,14 @@
   "tray.resetPosition": "Reset position",
   "tray.restart": "Restart pet",
   "tray.exit": "Exit",
+  "tray.updateRequired": "Update required: update now…",
 
   "screen.label": "Screen {0} · {1}{2}",
   "screen.primary": " (primary)",
 
   "notify.accountOtherDevice": "Signed in on another device",
   "notify.deviceSleeping": "Device sleeping. Activate the device to resume.",
+  "notify.updateRequired": "Wuwatappo Native needs an update. Click to see details.",
   "notify.deviceActivated": "Device activated",
   "notify.deviceActivateFailed": "Failed to activate device: {0}",
   "notify.roomClosed": "Room closed",
@@ -99,6 +101,8 @@
 
   "pet.notLoggedIn": "Not signed in",
   "pet.activate": "Activate",
+  "pet.needsUpdate": "Update needed",
+  "pet.update": "Update",
   "bubble.mouseLeft": "LMB",
   "bubble.mouseRight": "RMB",
 

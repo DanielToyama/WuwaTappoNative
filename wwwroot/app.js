@@ -136,6 +136,11 @@
     update: null,
     updateDownload: null,
     updateDismissed: false,
+    // 当前版本命中停机规则时的“必须更新”弹窗：不可关闭，只在状态解除时消失。
+    updateRequiredOpen: false,
+    updateRequiredChecking: false,
+    updateRequiredCheckError: '',
+    updateRequiredConfirm: false,
     compatibility: null,
     announcements: [],
     announcementHistory: [],
@@ -238,6 +243,8 @@
   }
 
   function modal(html, onBind, className = '') {
+    // “必须更新”弹窗不能被其他弹窗替换；其余提示等它关闭（状态解除）后再显示。
+    if (state.updateRequiredOpen && !className.split(' ').includes('update-required-modal')) return;
     const host = document.getElementById('modalHost');
     host.innerHTML = `<div class="modal${className ? ' ' + className : ''}">${html}</div>`;
     host.classList.remove('hidden');
@@ -245,11 +252,23 @@
     onBind && onBind(host);
   }
   function closeModal() {
+    // 任何调用点都不能关掉“必须更新”弹窗；只有兼容状态不再要求更新时由 closeUpdateRequiredModal 关闭。
+    if (state.updateRequiredOpen) return;
     const host = document.getElementById('modalHost');
     host.classList.add('hidden');
     host.innerHTML = '';
     // 弹窗关闭后再给 Star 横幅一次机会；只在 due 时显示一次。
     setTimeout(maybeShowStarPrompt, 350);
+  }
+
+  function closeUpdateRequiredModal() {
+    state.updateRequiredOpen = false;
+    state.updateRequiredConfirm = false;
+    const host = document.getElementById('modalHost');
+    if (host) {
+      host.classList.add('hidden');
+      host.innerHTML = '';
+    }
   }
 
   function confirmOwnerRoomAction(message, onConfirm) {
@@ -1239,6 +1258,7 @@
   }
 
   function maybeOpenEmoteEditor() {
+    if (state.updateRequiredOpen) return;
     if (HASH_PARAMS.get('editEmotes') === '1' && isLogged() && !state.editEmotesOpened) {
       state.editEmotesOpened = true;
       setTimeout(() => openEmoteEditor(), 400);
@@ -1276,6 +1296,8 @@
         renderPage();
       }
       if (isLogged() && authOnlineAvailable()) ensureBag().catch(() => { });
+      // 必须更新弹窗优先于所有首次启动提示，且不可关闭；命中时不再叠加其他弹窗。
+      if (maybeShowUpdateRequired()) return;
       maybeShowDisclaimer();
       maybeShowUacPrompt();
       maybeShowNewbieGuide();
@@ -1293,6 +1315,7 @@
   }
 
   function maybeShowDisclaimer() {
+    if (state.updateRequiredOpen) return;
     if (!state.boot || state.boot.disclaimerShown) return;
     if (state.disclaimerOpen) return;
     state.disclaimerOpen = true;
@@ -1320,6 +1343,7 @@
   }
 
   function maybeShowUacPrompt() {
+    if (state.updateRequiredOpen) return;
     if (!state.boot || state.boot.uacPromptShown) return;
     if (state.boot.settings?.isElevated) return;
     if (state.uacPromptOpen || state.disclaimerOpen) return;
@@ -1633,6 +1657,8 @@
         else if (state.leaderboard) renderLeaderboardPage(state.leaderboard);
         else renderLeaderboard();
       }
+      // 必须更新弹窗优先于所有首次启动提示，且不可关闭；命中时不再叠加其他弹窗。
+      if (maybeShowUpdateRequired()) return;
       maybeShowDisclaimer();
       maybeShowUacPrompt();
       maybeShowNewbieGuide();
@@ -1653,6 +1679,10 @@
     }
     if (evt === 'compatibility') {
       state.compatibility = data;
+      // 命中停机规则时打开（或状态解除时关闭）不可关闭的必须更新弹窗。
+      const wasOpen = state.updateRequiredOpen;
+      maybeShowUpdateRequired();
+      if (state.updateRequiredOpen && wasOpen) renderUpdateRequiredModal();
       renderNotices();
       if (state.page === 'settings') renderSettings();
       if (state.page === 'room') renderRoom();
@@ -1664,6 +1694,7 @@
       if (nextTag && nextTag !== prevTag && state.updateDownload?.tag !== nextTag) state.updateDownload = null;
       state.update = data;
       if (state.page === 'settings') renderSettings();
+      if (state.updateRequiredOpen) renderUpdateRequiredModal();
       return;
     }
     if (evt === 'update.progress') {
@@ -1676,6 +1707,7 @@
       } else if (data?.phase === 'error') {
         toast(data.message || tr('toast.updateDownloadFailed', '更新下载失败'), 'err');
       }
+      if (state.updateRequiredOpen) renderUpdateRequiredModal();
       return;
     }
     if (evt === 'auth') {
@@ -6134,11 +6166,11 @@
     return 0;
   }
 
-  /** 强制更新是否属于“仅官方版本前进”的可豁免场景；维护者标记 unsafe/maintenance 时不可绕过。 */
+  /** 强制更新是否属于“仅官方版本前进”的可豁免场景；维护者标记 unsafe/maintenance 或命中停机规则时不可绕过。 */
   function forcedOnlineCanOptIn(c = state.compatibility) {
     if (c?.officialCheck?.state !== 'forced') return false;
     const status = String(c?.status || '').toLowerCase();
-    return !(c?.killSwitch?.forceOffline || status === 'unsafe' || status === 'maintenance');
+    return !(!!(c?.offlineRule || c?.updateRequired) || status === 'unsafe' || status === 'maintenance');
   }
 
   /** 用户是否已对“当前这个”官方强制更新版本确认自担风险联网。 */
@@ -6473,9 +6505,13 @@
       const value = String(text || '').trim() || fallback;
       return value.replace(/[。.!！?？]+$/g, '');
     };
-    const kill = c.killSwitch || {};
-    if (kill.forceOffline) {
-      return tr('compat.blockedSafeMode', '安全模式已启用：{reason}。', { reason: sentence(kill.reason, tr('compat.maintainerOffline', '维护者要求暂停联网')) });
+    const required = updateRequiredInfo(c);
+    if (required) {
+      return tr('compat.blockedRule', '当前版本 {current} 已停止联网，请更新到 {target} 或更高版本。{reason}', {
+        current: esc(state.boot?.displayVersion || state.boot?.version || ''),
+        target: esc(required.updateTo),
+        reason: sentence(required.reason, tr('compat.updateFirst', '请更新后再联网')),
+      });
     }
     const status = String(c.status || '').toLowerCase();
     if (status === 'unsafe') return tr('compat.blockedUnsafe', '当前版本状态为不安全：{reason}。', { reason: sentence(c.message, tr('compat.updateFirst', '请更新后再联网')) });
@@ -6511,8 +6547,8 @@
     const globalUsesCn = global.inheritCn === true && !global.latest;
     const globalLatest = global.latest || (globalUsesCn ? cn.latest : '');
     const protocol = c.protocol || {};
-    const kill = c.killSwitch || {};
-    const force = !!kill.forceOffline;
+    const rule = updateRequiredInfo(c);
+    const rules = Array.isArray(c.offlineRules) ? c.offlineRules.filter(r => r && typeof r === 'object') : [];
     const blocked = onlineBlockedReason();
     const updated = c.updatedAt ? new Date(c.updatedAt) : null;
     const updatedText = updated && !Number.isNaN(updated.getTime())
@@ -6544,7 +6580,8 @@
       <div class="compat-sub">${esc(c.message || tr('compat.noMessage', '暂无说明'))}</div>
       <div class="compat-meta">${bits.join(' · ')}</div>
       ${belowMinSafe ? `<div class="compat-force">${tr('compat.belowMin', '当前 Native {current} 低于最低兼容版本 {min}，不保证兼容当前官方服务，请更新后再使用联机。', { current: esc(currentNative), min: esc(native.minSafe) })}</div>` : ''}
-      ${force ? `<div class="compat-force">${tr('compat.safeMode', '安全模式：{reason}', { reason: esc(kill.reason || tr('compat.maintainerOffline', '维护者要求暂停联网')) })}</div>` : ''}
+      ${rule ? `<div class="compat-force">${tr('compat.ruleHit', '当前版本已命中停机规则，需要更新到 {v} 或更高版本：{reason}', { v: esc(rule.updateTo || currentNative), reason: esc(rule.reason) })}</div>` : ''}
+      ${rules.length ? `<div class="compat-rules"><div class="compat-rules-title">${tr('compat.rulesTitle', '按版本的停机规则')}</div>${rules.map(r => `<div>· ${offlineRuleRangeText(r)}${r.updateTo ? ' → ' + tr('compat.ruleUpdateTo', '更新到 {v}', { v: esc(r.updateTo) }) : ''}</div>`).join('')}</div>` : ''}
       ${blocked ? `<div class="compat-force">${tr('compat.blocked', '已暂停联网操作：{reason}房间、宝箱、合成、兑换与外观同步会直接拒绝，直到状态恢复安全。', { reason: esc(blocked) })}</div>` : ''}
       ${forcedAccepted ? `<div class="compat-risk-note">${tr('compat.riskAccepted', '已按你的选择允许联网（风险自负）：官方 {version} 尚未验证，出现异常请恢复限制并更新 Native。', { version: esc(officialCheck.officialVersion || tr('update.newVersionShort', '新版本')) })}</div>` : ''}
       ${protocol.breaking ? `<div class="compat-force">${tr('compat.breaking', '检测到破坏性协议变更，请尽快更新。')}</div>` : ''}
@@ -6589,6 +6626,211 @@
     if (bar && d.total > 0) bar.style.width = Math.max(0, Math.min(100, Math.round(d.downloaded / d.total * 100))) + '%';
     const progressHost = document.getElementById('updateProgress');
     if (progressHost) progressHost.style.display = ['starting', 'downloading', 'verifying', 'fallback'].includes(d.phase) ? '' : 'none';
+  }
+
+  // ---------- 必须更新（当前版本命中停机规则） ----------
+
+  /** 原生层在当前版本命中 offlineRules 时置位 updateRequired；普通“有新版本可用”不会置位。 */
+  function updateRequiredInfo(c = state.compatibility) {
+    if (!c?.updateRequired) return null;
+    const rule = c.offlineRule || {};
+    const raw = String(window.I18N?.locale || state.boot?.settings?.locale || 'zh').toLowerCase();
+    const candidates = raw.startsWith('ja') || raw.startsWith('jp')
+      ? [rule.reasonJa, rule.reasonEn, rule.reason]
+      : raw.startsWith('en') ? [rule.reasonEn, rule.reason] : [rule.reason, rule.reasonEn];
+    const reason = String(candidates.find(v => typeof v === 'string' && v.trim()) || '').trim();
+    return {
+      id: String(rule.id || ''),
+      updateTo: String(c.updateTo || rule.updateTo || '').trim(),
+      reason,
+    };
+  }
+
+  /** 命中时打开不可关闭的弹窗并自动检查可用版本；状态解除时关闭。返回当前是否处于该状态。 */
+  function maybeShowUpdateRequired() {
+    const info = updateRequiredInfo();
+    if (!info) {
+      if (state.updateRequiredOpen) closeUpdateRequiredModal();
+      return false;
+    }
+    if (!state.updateRequiredOpen) {
+      state.updateRequiredOpen = true;
+      state.updateRequiredConfirm = false;
+      renderUpdateRequiredModal();
+      startUpdateRequiredCheck();
+    }
+    return true;
+  }
+
+  async function startUpdateRequiredCheck() {
+    if (state.updateRequiredChecking) return;
+    state.updateRequiredChecking = true;
+    state.updateRequiredCheckError = '';
+    renderUpdateRequiredModal();
+    try {
+      const r = await call('update.check');
+      const nextTag = r?.update?.tag || '';
+      if (nextTag && state.updateDownload?.tag !== nextTag) state.updateDownload = null;
+      state.update = r?.update || null;
+      state.updateDismissed = false;
+    } catch (e) {
+      state.updateRequiredCheckError = e?.message || String(e || '');
+    } finally {
+      state.updateRequiredChecking = false;
+      if (state.updateRequiredOpen) renderUpdateRequiredModal();
+    }
+  }
+
+  /** 停机规则的版本范围文案；同时有上界与 below 时只显示更严格的 below。 */
+  function offlineRuleRangeText(rule) {
+    const below = String(rule?.below || '').trim();
+    const from = String(rule?.from || '').trim();
+    const to = String(rule?.to || '').trim();
+    const parts = [];
+    if (from) parts.push(tr('compat.ruleFrom', '自 {from} 起', { from: esc(from) }));
+    if (to && !below) parts.push(tr('compat.ruleTo', '{to} 及更早', { to: esc(to) }));
+    if (below) parts.push(tr('compat.ruleBelow', '低于 {below}', { below: esc(below) }));
+    return parts.length ? parts.join(' · ') : tr('compat.ruleAll', '所有版本');
+  }
+
+  function updateRequiredModalHtml() {
+    const info = updateRequiredInfo();
+    const current = state.boot?.displayVersion || state.boot?.version || '';
+    const u = state.update;
+    const tag = u?.tag || '';
+    const displayVersion = u?.displayVersion || tag;
+    const installer = u?.installer || null;
+    const download = state.updateDownload && (!state.updateDownload.tag || state.updateDownload.tag === tag)
+      ? state.updateDownload : null;
+    const phase = download?.phase || '';
+    const running = ['starting', 'downloading', 'verifying', 'fallback'].includes(phase);
+    const canInstall = phase === 'done' && !!download?.path;
+    const failed = phase === 'error' || phase === 'cancelled';
+    const belowTarget = !!(displayVersion && info.updateTo && compareVersions(displayVersion, info.updateTo) < 0);
+    let action = '';
+    let note = '';
+    if (state.updateRequiredChecking) {
+      action = `<button class="btn" id="updateRequiredPrimary" disabled>${tr('updateRequired.checking', '正在检查可用版本…')}</button>`;
+    } else if (canInstall) {
+      action = state.updateRequiredConfirm
+        ? `<button class="btn danger" id="updateRequiredPrimary">${tr('updateRequired.installConfirm', '确认启动安装程序')}</button><button class="btn ghost" id="updateRequiredPrimaryBack">${tr('common.cancel', '取消')}</button>`
+        : `<button class="btn" id="updateRequiredPrimary">${tr('updateRequired.install', '立即安装')}</button>`;
+      note = tr('updateRequired.installBody', '安装包已下载并通过 SHA-256 校验。安装程序启动后，本程序可能需要关闭。');
+    } else if (running) {
+      action = `<button class="btn" disabled>${tr('updateRequired.downloading', '下载中…')}</button><button class="btn ghost" id="updateRequiredCancelDownload">${tr('common.cancel', '取消')}</button>`;
+    } else if (installer) {
+      action = `<button class="btn" id="updateRequiredPrimary">${failed ? tr('update.retryDownload', '重试下载') : tr('updateRequired.download', '下载更新')}</button>`;
+    } else if (u) {
+      note = tr('update.noInstaller', '此版本没有可自动下载的安装包，请手动前往 Release 下载');
+    } else if (state.updateRequiredCheckError) {
+      note = tr('updateRequired.checkFailed', '检查更新失败：{message}', { message: esc(state.updateRequiredCheckError) });
+    } else {
+      note = tr('updateRequired.noRelease', '暂时没有检查到可用的新版本，请稍后点“重新检查”或手动下载');
+    }
+    if (!action && !state.updateRequiredChecking && !running && !canInstall && !installer) {
+      action = `<button class="btn ghost" id="updateRequiredRecheck">${tr('updateRequired.recheck', '重新检查')}</button>`;
+    }
+    const installerSize = installer?.size ? formatUpdateBytes(installer.size) : '';
+    return `<div class="about update-required">
+      <div class="about-title">${tr('updateRequired.title', '需要更新 Wuwatappo Native')}</div>
+      <div class="about-note about-note--warn">
+        ${info.reason ? `<p>${esc(info.reason)}</p>` : ''}
+        <p>${tr('updateRequired.currentTo', '当前版本 {current}，请更新到 {target} 或更高版本。', { current: esc(current), target: esc(info.updateTo || tr('update.newVersionShort', '新版本')) })}</p>
+        <p>${tr('updateRequired.offlineNote', '联网功能（房间、宝箱、合成、兑换、外观同步、排行榜）已暂停，更新后恢复。本提示无法关闭。')}</p>
+      </div>
+      <div class="update-required-status">
+        ${displayVersion ? `<div class="update-required-latest">${tr('updateRequired.latest', '可用版本：{version}', { version: esc(displayVersion) })}${installerSize ? ` · ${esc(installerSize)}` : ''}</div>` : ''}
+        ${belowTarget ? `<div class="update-required-warn">${tr('updateRequired.belowTarget', '可用版本 {version} 仍低于要求的 {target}，请手动下载或稍后再试。', { version: esc(displayVersion), target: esc(info.updateTo) })}</div>` : ''}
+        ${note ? `<div class="update-required-note">${note}</div>` : ''}
+        <div class="update-download-status" id="updateRequiredDownloadStatus"></div>
+        <div class="update-progress" id="updateRequiredProgress" style="${running ? '' : 'display:none'}"><div class="update-progress-bar" id="updateRequiredProgressBar" style="width:0%"></div></div>
+      </div>
+      <div class="update-required-links">
+        <a href="https://code.danieluu.top/WuwaTappoNative/" target="_blank" rel="noreferrer">${tr('updateRequired.statusPage', '版本状态页')}</a>
+        <span>${tr('update.qqGroup', '交流 QQ 群：<strong>1130030892</strong>，群文件也可下载')}</span>
+      </div>
+      <div class="modal-actions update-required-actions">
+        ${action}
+        <a class="btn ghost" href="${esc(u?.url || 'https://github.com/DanielToyama/WuwaTappoNative/releases/latest')}" target="_blank" rel="noreferrer">${tr('updateRequired.manual', '手动下载')}</a>
+        <button class="btn ghost" id="updateRequiredExit">${tr('updateRequired.exit', '退出程序')}</button>
+      </div>
+    </div>`;
+  }
+
+  function renderUpdateRequiredModal() {
+    modal(updateRequiredModalHtml(), host => {
+      // 完全不可关闭：点遮罩无效，closeModal 也会被守卫拦下；只能更新或退出程序。
+      host.onclick = null;
+      host.querySelector('#updateRequiredPrimary')?.addEventListener('click', updateRequiredPrimaryClick);
+      host.querySelector('#updateRequiredRecheck')?.addEventListener('click', startUpdateRequiredCheck);
+      host.querySelector('#updateRequiredPrimaryBack')?.addEventListener('click', () => {
+        state.updateRequiredConfirm = false;
+        renderUpdateRequiredModal();
+      });
+      host.querySelector('#updateRequiredCancelDownload')?.addEventListener('click', async () => {
+        try { await tryCall('update.cancel'); } catch { }
+      });
+      host.querySelector('#updateRequiredExit')?.addEventListener('click', async () => {
+        const btn = host.querySelector('#updateRequiredExit');
+        btn.disabled = true;
+        try { await call('app.exit'); } catch { btn.disabled = false; }
+      });
+      updateRequiredProgressUi();
+    }, 'update-required-modal');
+  }
+
+  async function updateRequiredPrimaryClick() {
+    const u = state.update;
+    const tag = u?.tag || '';
+    const download = state.updateDownload && (!state.updateDownload.tag || state.updateDownload.tag === tag) ? state.updateDownload : null;
+    if (download?.phase === 'done' && download.path) {
+      // 安装前在按钮内二次确认，避免误触。
+      if (!state.updateRequiredConfirm) {
+        state.updateRequiredConfirm = true;
+        renderUpdateRequiredModal();
+        return;
+      }
+      try {
+        await call('update.install');
+        toast(tr('toast.installStarting', '正在启动安装程序…'));
+      } catch (e) {
+        state.updateRequiredConfirm = false;
+        toast(e.message || tr('updateRequired.installFailed', '启动安装程序失败'), 'err');
+        if (state.updateRequiredOpen) renderUpdateRequiredModal();
+      }
+      return;
+    }
+    if (!u?.installer) return;
+    state.updateDownload = { phase: 'starting', tag, message: tr('toast.preparingDownload', '正在准备下载…') };
+    renderUpdateRequiredModal();
+    try {
+      await call('update.download');
+    } catch (e) {
+      state.updateDownload = null;
+      toast(e.message || tr('updateRequired.downloadFailed', '开始下载失败'), 'err');
+      if (state.updateRequiredOpen) renderUpdateRequiredModal();
+    }
+  }
+
+  function updateRequiredProgressUi() {
+    const host = document.getElementById('modalHost');
+    if (!state.updateRequiredOpen || !host) return;
+    const d = state.updateDownload;
+    const active = !!d && ['starting', 'downloading', 'verifying', 'fallback'].includes(d.phase);
+    const status = host.querySelector('#updateRequiredDownloadStatus');
+    if (status && d) {
+      const progress = d.total > 0 ? ` · ${formatUpdateBytes(d.downloaded)} / ${formatUpdateBytes(d.total)}` : '';
+      const speed = d.phase === 'downloading' && d.speed > 0 ? ` · ${formatUpdateSpeed(d.speed)}` : '';
+      const source = d.source ? ` · ${esc(d.source)}` : '';
+      status.textContent = active || d.phase === 'error'
+        ? (d.message || tr('update.downloading', '正在下载更新…')) + progress + speed + source
+        : '';
+      status.classList.toggle('error', d.phase === 'error');
+    }
+    const bar = host.querySelector('#updateRequiredProgressBar');
+    if (bar && d) bar.style.width = (d.total > 0 ? Math.max(0, Math.min(100, Math.round(d.downloaded / d.total * 100))) : 0) + '%';
+    const progressHost = host.querySelector('#updateRequiredProgress');
+    if (progressHost) progressHost.style.display = active ? '' : 'none';
   }
 
   function updateBannerHtml() {
@@ -7259,6 +7501,7 @@
   /* ---------------- 社区排行榜 ---------------- */
 
   function maybeShowLeaderboardConsent(force = false) {
+    if (state.updateRequiredOpen) return;
     if (!isLogged()) return;
     const lb = state.boot?.leaderboard;
     if (!lb || state.leaderboardConsentOpen) return;
@@ -7552,6 +7795,7 @@
   let newbieGuideRetry = 0;
 
   function maybeShowNewbieGuide() {
+    if (state.updateRequiredOpen) return;
     if (!state.boot || state.boot.settings?.newbieGuideShown) return;
     if (state.newbieGuideOpen) return;
     if (state.disclaimerOpen || state.uacPromptOpen || state.leaderboardConsentOpen) {
@@ -7569,6 +7813,7 @@
 
   // 使用两天后显示一次右下角 Star 横幅；跳转和不再提示都只处理一次。
   function openStarPrompt() {
+    if (state.updateRequiredOpen) return;
     if (state.starPromptOpen || !state.boot?.starPromptDue) return;
     if (state.newbieGuideOpen || state.disclaimerOpen || state.uacPromptOpen || state.leaderboardConsentOpen) return;
     const modalHost = document.getElementById('modalHost');
@@ -8201,6 +8446,7 @@
         </div>
         <div class="setting-content">
           ${updated}
+          ${lb.configured ? `<button class="btn ghost" id="lbLastSeason">${tr('leaderboard.last.button', '上赛季结算')}</button>` : ''}
           <button class="btn ghost" id="lbRefresh">${tr('leaderboard.refresh', '刷新榜单')}</button>
           <button class="btn" id="lbSync" ${lb.configured && !lb.paused ? '' : 'disabled'}>${tr('leaderboard.sync', '同步我的数据')}</button>
         </div>
@@ -8269,6 +8515,8 @@
         if (state.page === 'leaderboard') renderLeaderboardPage(state.leaderboard);
       } catch { button.disabled = false; }
     };
+    const lastSeasonButton = document.getElementById('lbLastSeason');
+    if (lastSeasonButton) lastSeasonButton.onclick = () => showLastSeason(false);
     const luckHelpButton = document.getElementById('lbLuckHelp');
     if (luckHelpButton) luckHelpButton.onclick = showLuckHelp;
     const collectionHelpButton = document.getElementById('lbCollectionHelp');
@@ -8346,6 +8594,150 @@
     </div>`, host => {
       host.querySelector('#lbCollectionHelpClose').onclick = closeModal;
     });
+  }
+
+  // 上赛季结算：服务端固化的上一赛季欧气榜（本人成绩 + 最欧/最非 + 前 100），只读，不影响本月排名。
+  function luckTierLabel(value) {
+    const v = Number(value) || 0;
+    if (v >= 95) return tr('leaderboard.luckTier.legend', '欧皇');
+    if (v >= 80) return tr('leaderboard.luckTier.great', '很欧');
+    if (v >= 60) return tr('leaderboard.luckTier.good', '小欧');
+    if (v >= 40) return tr('leaderboard.luckTier.normal', '普通');
+    if (v >= 20) return tr('leaderboard.luckTier.bad', '偏非');
+    return tr('leaderboard.luckTier.unlucky', '非酋');
+  }
+
+  function lastSeasonRowHtml(entry, index) {
+    const rank = Number(entry?.rank || 0);
+    const luckIndex = Number(entry?.luckIndex ?? entry?.score ?? 0);
+    const chests = Number(entry?.chestCount || 0);
+    const ranked = rank > 0 && entry?.rankable !== false;
+    const sub = ranked
+      ? tr('leaderboard.luckSampleBeat', '样本 {n} 箱 · 超过 {p}%', { n: chests, p: Math.round(Math.max(0, Math.min(100, luckIndex))) })
+      : tr('leaderboard.last.unrankedRow', '未上榜 · {n} 箱', { n: chests });
+    const rarity = rarityCountsOf(entry);
+    const self = entry?.isSelf === true;
+    return `<div class="leaderboard-row leaderboard-row--luck${self ? ' self' : ''}">
+      <span class="leaderboard-rank">${ranked ? '#' + rank : '—'}</span>
+      <span class="leaderboard-name"><span class="leaderboard-name-line">${self ? `<span class="leaderboard-self-tag">${tr('leaderboard.you', '你')}</span>` : ''}${esc(entry?.nickname || tr('common.defaultNickname', '漂泊者'))}
+        <span class="leaderboard-uid">${esc(entry?.maskedUid || '')}</span></span>${rarity ? rarityBarHtml(rarity, true) : ''}</span>
+      <span class="leaderboard-metric">${Math.round(luckIndex)}${tr('leaderboard.pointsShort', '分')}<span class="leaderboard-sub">${sub}</span></span>
+    </div>`;
+  }
+
+  function lastSeasonCardHtml(kind, label, entry) {
+    if (!entry || typeof entry !== 'object') {
+      return `<div class="leaderboard-last-card leaderboard-last-card--${kind}">
+        <span class="leaderboard-last-tag">${label}</span>
+        <div class="setting-sub">${tr('leaderboard.last.extremesEmpty', '上赛季暂无达标玩家')}</div>
+      </div>`;
+    }
+    const index = Number(entry.luckIndex ?? entry.score ?? 0);
+    return `<div class="leaderboard-last-card leaderboard-last-card--${kind}">
+      <span class="leaderboard-last-tag">${label}</span>
+      <div class="leaderboard-last-who">#${Number(entry.rank || 0)} ${esc(entry.nickname || tr('common.defaultNickname', '漂泊者'))}<span class="leaderboard-uid">${esc(entry.maskedUid || '')}</span></div>
+      <div class="setting-sub">${Math.round(index)}${tr('leaderboard.pointsShort', '分')} · ${tr('leaderboard.last.chests', '{n} 箱', { n: Number(entry.chestCount || 0) })}</div>
+    </div>`;
+  }
+
+  function lastSeasonTimeText(ms) {
+    const n = Number(ms) || 0;
+    return n > 0 ? new Date(n).toLocaleString('zh-CN', { hour12: false }) : '';
+  }
+
+  function renderLastSeasonHtml(result) {
+    if (!result || result.ok !== true) {
+      // 404 多为旧版服务端尚未提供该接口。
+      const unsupported = result?.reason === 'http' && Number(result?.status) === 404;
+      const text = unsupported
+        ? tr('leaderboard.last.unsupported', '当前排行榜服务端暂不支持上赛季结算')
+        : tr('leaderboard.last.failed', '上赛季结算暂时无法读取');
+      return `<div class="empty-state">${esc(text)}
+        <br><button class="btn ghost" id="lbLastRetry" style="margin-top:12px">${tr('common.retry', '重试')}</button></div>`;
+    }
+    const entries = Array.isArray(result.entries) ? result.entries : [];
+    const self = result.self && typeof result.self === 'object' ? result.self : null;
+    const extremes = result.extremes && typeof result.extremes === 'object' ? result.extremes : {};
+    const total = Number(result.total || 0);
+    const minChests = Number(result.minChests || 0);
+    const meta = [
+      String(result.seasonId || ''),
+      tr('leaderboard.last.total', '共 {n} 人上榜', { n: total }),
+      result.cached
+        ? tr('leaderboard.last.snapshot', '快照 · {time}', { time: lastSeasonTimeText(result.snapshotAtMs) || '—' })
+        : tr('leaderboard.last.live', '实时数据'),
+    ].filter(Boolean).join(' · ');
+    let selfHtml = '';
+    if (!self) {
+      selfHtml = `<div class="setting-sub">${tr('leaderboard.last.selfNone', '上赛季没有你的开箱记录')}</div>`;
+    } else {
+      const selfRank = Number(self.rank || 0);
+      const selfIndex = Number(self.luckIndex ?? self.score ?? 0);
+      const selfChests = Number(self.chestCount || 0);
+      const ranked = selfRank > 0 && self.rankable !== false;
+      const selfRarity = rarityCountsOf(self);
+      selfHtml = `<div class="leaderboard-last-self${ranked ? '' : ' leaderboard-last-self--unranked'}">
+        <div class="leaderboard-last-rank">${ranked
+          ? tr('leaderboard.last.selfRank', '第 {rank} 名', { rank: selfRank })
+          : tr('leaderboard.last.selfUnrankedShort', '未上榜')}</div>
+        <div class="leaderboard-last-index">${Math.round(selfIndex)}<span class="leaderboard-summary-unit">/100</span><span class="leaderboard-luck-tier">${esc(luckTierLabel(selfIndex))}</span></div>
+        <div class="setting-sub leaderboard-summary-sub">${ranked
+          ? tr('leaderboard.luckSampleBeat', '样本 {n} 箱 · 超过 {p}%', { n: selfChests, p: Math.round(Math.max(0, Math.min(100, selfIndex))) })
+          : tr('leaderboard.last.selfUnranked', '上赛季开了 {n} 箱，未达到 {min} 箱的上榜门槛', { n: selfChests, min: minChests })}</div>
+        ${selfRarity ? rarityBarHtml(selfRarity) : ''}
+      </div>`;
+    }
+    let rows = entries.map((entry, index) => lastSeasonRowHtml(entry, index)).join('');
+    // 自己不在前 100 时服务端只通过 self 返回本人成绩，仍要追加在列表末尾并高亮。
+    if (self && Number(self.rank || 0) > 0 && self.rankable !== false && !entries.some(entry => entry?.isSelf === true)) {
+      rows += lastSeasonRowHtml({ ...self, isSelf: true }, entries.length);
+    }
+    return `<div class="leaderboard-last-meta">${esc(meta)}</div>
+      <div class="leaderboard-last-section-title">${tr('leaderboard.last.selfTitle', '我的上赛季')}</div>
+      ${selfHtml}
+      <div class="leaderboard-last-section-title">${tr('leaderboard.last.extremesTitle', '最欧 / 最非')}</div>
+      <div class="leaderboard-last-extremes">
+        ${lastSeasonCardHtml('luckiest', tr('leaderboard.last.luckiest', '最欧之人'), extremes.luckiest)}
+        ${lastSeasonCardHtml('unluckiest', tr('leaderboard.last.unluckiest', '最非之人'), extremes.unluckiest)}
+      </div>
+      <div class="leaderboard-last-section-title">${tr('leaderboard.last.topTitle', '上赛季前 {n}', { n: entries.length })}</div>
+      <div class="leaderboard-last-list">${rows || `<div class="empty-state">${tr('leaderboard.last.empty', '上赛季暂无榜单数据')}</div>`}</div>`;
+  }
+
+  async function loadLastSeason(force) {
+    const currentBody = () => document.getElementById('modalHost')?.querySelector('#lbLastBody') || null;
+    const body = currentBody();
+    if (!body) return;
+    body.innerHTML = `<div class="loading">${tr('leaderboard.last.loading', '正在读取上赛季结算…')}</div>`;
+    let result = null;
+    try {
+      // 不走 tryCall：失败在弹窗内提示即可，不再额外弹错误 toast。
+      result = await call('leaderboard.lastSeason', { force: !!force });
+    } catch {
+      result = { ok: false, reason: 'network' };
+    }
+    const target = currentBody();
+    if (!target) return; // 等待期间弹窗已被关闭或被其他弹窗替换
+    target.innerHTML = renderLastSeasonHtml(result);
+    const retry = target.querySelector('#lbLastRetry');
+    if (retry) retry.onclick = () => { loadLastSeason(true); };
+  }
+
+  function showLastSeason(force) {
+    modal(`<div class="about leaderboard-last-dialog">
+      <div class="about-title">${tr('leaderboard.last.title', '上赛季结算')}</div>
+      <div class="leaderboard-last-body" id="lbLastBody">
+        <div class="loading">${tr('leaderboard.last.loading', '正在读取上赛季结算…')}</div>
+      </div>
+      <div class="modal-actions">
+        <button class="btn ghost" id="lbLastRefresh">${tr('leaderboard.last.refresh', '刷新')}</button>
+        <button class="btn" id="lbLastClose">${tr('leaderboard.last.close', '关闭')}</button>
+      </div>
+    </div>`, host => {
+      host.querySelector('#lbLastClose').onclick = closeModal;
+      host.querySelector('#lbLastRefresh').onclick = () => { loadLastSeason(true); };
+    }, 'leaderboard-last-modal');
+    loadLastSeason(force);
   }
 
   function typeTextOf(type) {    return tr('type.' + type, TYPE_TEXT[type] || type);
@@ -10988,12 +11380,43 @@
     return settings;
   }
 
+  /** 普通更新 / 必须更新预览用的假 Release（带安装包），让预览能走完“下载更新 → 立即安装”的样式。 */
+  const PREVIEW_UPDATE_BODY = [
+    '<!-- lang:zh -->', '## 更新内容', '- 预览用的示例更新说明。', '<!-- /lang:zh -->', '',
+    '<!-- lang:en -->', "## What's new", '- Sample release notes for preview.', '<!-- /lang:en -->', '',
+    '<!-- lang:ja -->', '## 更新内容', '- プレビュー用のサンプル更新内容。', '<!-- /lang:ja -->',
+  ].join('\n');
+
+  /** 真实环境里 Release 正文由原生层按界面语言裁剪后再下发；预览在这里做同样的裁剪。 */
+  function previewUpdateRelease() {
+    const raw = String(window.I18N?.locale || state.boot?.settings?.locale || 'zh').toLowerCase();
+    const want = raw.startsWith('ja') || raw.startsWith('jp') ? 'ja' : raw.startsWith('en') ? 'en' : 'zh';
+    const section = new RegExp(`<!-- lang:${want} -->([\\s\\S]*?)<!-- /lang:${want} -->`).exec(PREVIEW_UPDATE_BODY);
+    return {
+      tag: 'v0.4.9.1',
+      name: 'Wuwatappo Native 0.4.9.1',
+      displayVersion: '0.4.9.1',
+      body: section ? section[1].trim() : PREVIEW_UPDATE_BODY,
+      url: 'https://github.com/DanielToyama/WuwaTappoNative/releases/tag/v0.4.9.1',
+      publishedAt: '2027-01-01T00:00:00Z',
+      installer: {
+        name: 'WuwatappoNative-0.4.9.1-Setup.exe',
+        url: 'https://example.invalid/WuwatappoNative-0.4.9.1-Setup.exe',
+        digest: 'sha256:' + '0'.repeat(64),
+        size: 65112005,
+      },
+      entries: [],
+    };
+  }
+
   function previewBoot(mode) {
     const authMode = PARAMS.get('auth') || '';
     const previewLoggedOut = authMode === 'loggedout' || PARAMS.get('guest') === '1';
     const previewGuest = PARAMS.get('guest') === '1';
     return {
-      version: '0.1.4',
+      // update / updateRequired 预览：当前版本用真实的显示版本格式。
+      version: mode === 'updateRequired' || mode === 'update' ? '0.4.9' : '0.1.4',
+      displayVersion: mode === 'updateRequired' || mode === 'update' ? '0.4.9-beta.7' : '0.1.4',
       disclaimerShown: true,
       uacPromptShown: true,
       starPromptDue: mode === 'star',
@@ -11139,7 +11562,8 @@
         : [],
       themePresets: [],
       themeRotation: { enabled: false, intervalMinutes: 30, currentPresetId: '', lastAppliedMs: 0 },
-      update: null,
+      // update 预览：直接带一个带安装包的新版本，设置页显示普通更新横幅。
+      update: mode === 'update' ? previewUpdateRelease() : null,
     };
   }
 
@@ -11156,7 +11580,11 @@
         global: { latest: '1.0.4', minOta: '1.0.0' },
       },
       protocol: { testedOfficial: '1.0.4', generation: 1, breaking: false },
-      killSwitch: { forceOffline: false, reason: '' },
+      // 静态 JSON 只有按版本的停机规则；原生层按当前版本判定后填入 offlineRule / updateRequired / updateTo。
+      offlineRules: [],
+      offlineRule: null,
+      updateRequired: false,
+      updateTo: '',
     };
     const official = (state, version, forced, message) => ({
       state,
@@ -11168,7 +11596,24 @@
       checkedAt,
       stale: false,
     });
-    if (mode === 'unverified') {
+    if (mode === 'updateRequired') {
+      // 模拟“当前版本命中停机规则”：原生层已判定并置位 updateRequired，前端据此打开不可关闭的弹窗。
+      const rule = {
+        id: 'preview-rule',
+        below: '0.4.9',
+        updateTo: '0.4.9.1',
+        reason: '官方客户端 1.0.8 调整了设备会话接口，0.4.9 之前的版本继续联网可能导致登录冲突，已停止联网。请更新到 0.4.9.1 或更高版本。',
+        reasonEn: 'Official client 1.0.8 changed the device session API; versions before 0.4.9 may hit sign-in conflicts, so online features are stopped. Please update to 0.4.9.1 or later.',
+        reasonJa: '公式クライアント 1.0.8 はデバイスセッション API を変更しました。0.4.9 未満はログイン競合の恐れがあるためオンライン機能を停止しました。0.4.9.1 以降に更新してください。',
+      };
+      base.message = 'Wuwatappo Native 0.4.9.1 已发布；0.4.9 之前的版本需要更新后才能联网。';
+      base.native = { latest: '0.4.9.1', minSafe: '0.4.9' };
+      base.offlineRules = [rule];
+      base.offlineRule = rule;
+      base.updateRequired = true;
+      base.updateTo = rule.updateTo;
+      base.officialCheck = official('verified', '1.0.7', false, '当前 Native 已验证官方 1.0.7，可继续使用。');
+    } else if (mode === 'unverified') {
       base.status = 'warning';
       base.message = '官方客户端已更新至 1.0.5，当前 Native 尚未验证该版本。';
       base.official.cn.latest = '1.0.5';
@@ -11285,6 +11730,8 @@
   if (PREVIEW) {
     window.__previewBoot = previewBoot;
     window.__previewMode = PREVIEW;
+    // 纯浏览器预览桩（index.html）在 update / updateRequired 模式下用它回答 update.check；按当前界面语言裁剪说明。
+    Object.defineProperty(window, '__previewUpdateRelease', { get: previewUpdateRelease, configurable: true });
     state.boot = previewBoot(PREVIEW);
     state.guestMode = !!state.boot.settings?.guestMode;
     applyTheme(state.boot.settings);
@@ -11370,6 +11817,8 @@
     renderPage();
     if (PREVIEW === 'guide') setTimeout(maybeShowNewbieGuide, 300);
     if (PREVIEW === 'star') setTimeout(maybeShowStarPrompt, 500);
+    // 纯浏览器预览里没有原生 boot 事件推送；必须更新弹窗由 init 的提示链打开，这里兜底再试一次。
+    if (PREVIEW === 'updateRequired') setTimeout(maybeShowUpdateRequired, 300);
     if (PREVIEW === 'announcement-history') {
       setTimeout(() => {
         const scroller = document.querySelector('.settings-scroll');

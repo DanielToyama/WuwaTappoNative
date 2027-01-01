@@ -15,6 +15,8 @@ internal static class Program
 {
     static readonly List<string> OffsetCommands = new();
     static int _lbRefreshCalls;
+    // 必须更新弹窗场景：内置检查 / 下载 / 安装 / 退出的调用计数。
+    static int _updateCheckCalls, _updateDownloadCalls, _updateInstallCalls, _appExitCalls;
 
     [STAThread]
     static int Main(string[] args)
@@ -1547,6 +1549,68 @@ internal static class Program
                     if (JsonSerializer.Deserialize<string>(luckHelpClosed) != "hidden")
                         throw new InvalidOperationException("Leaderboard luck help did not close: " + luckHelpClosed);
                     Console.WriteLine("PASS: leaderboard luck help explains the probability index, weights, example and sample threshold.");
+
+                    // 上赛季结算：按钮打开覆盖弹窗，显示我的成绩、最欧/最非和前 100；不在前列的自己追加在末尾并高亮。
+                    await core.ExecuteScriptAsync("document.getElementById('lbLastSeason')?.click()");
+                    await Task.Delay(500);
+                    string lbLastJson = await core.ExecuteScriptAsync(@"
+                      (() => JSON.stringify({
+                        modal: !document.getElementById('modalHost')?.classList.contains('hidden'),
+                        title: document.querySelector('#modalHost .about-title')?.textContent || '',
+                        meta: document.querySelector('#lbLastBody .leaderboard-last-meta')?.textContent || '',
+                        self: document.querySelector('#lbLastBody .leaderboard-last-self')?.textContent || '',
+                        luckiest: document.querySelector('#lbLastBody .leaderboard-last-card--luckiest')?.textContent || '',
+                        unluckiest: document.querySelector('#lbLastBody .leaderboard-last-card--unluckiest')?.textContent || '',
+                        rows: [...document.querySelectorAll('#lbLastBody .leaderboard-last-list .leaderboard-row')].map(x => (x.textContent || '').replace(/\s+/g, ' ').trim()),
+                        selfRows: document.querySelectorAll('#lbLastBody .leaderboard-last-list .leaderboard-row.self').length,
+                        selfTag: !!document.querySelector('#lbLastBody .leaderboard-last-list .leaderboard-row.self .leaderboard-self-tag'),
+                        xss: !!document.querySelector('#lbLastBody img'),
+                        literal: [...document.querySelectorAll('#lbLastBody .leaderboard-last-list .leaderboard-row')].some(x => (x.textContent || '').includes('<img')),
+                        bodyScroll: (() => {
+                          const b = document.querySelector('#lbLastBody');
+                          return b ? getComputedStyle(b).overflowY + '|' + getComputedStyle(b).overscrollBehavior : '';
+                        })(),
+                        bodyFits: (() => {
+                          const d = document.querySelector('#modalHost .leaderboard-last-dialog');
+                          return d ? d.scrollHeight <= d.clientHeight + 1 : false;
+                        })()
+                      }))()");
+                    var lbLast = JsonNode.Parse(JsonSerializer.Deserialize<string>(lbLastJson)!)!.AsObject();
+                    var lbLastRows = lbLast["rows"]!.AsArray().Select(x => x!.GetValue<string>()).ToArray();
+                    if (!lbLast["modal"]!.GetValue<bool>()
+                        || !lbLast["title"]!.GetValue<string>().Contains("上赛季结算", StringComparison.Ordinal)
+                        || !lbLast["meta"]!.GetValue<string>().Contains("2026-10", StringComparison.Ordinal)
+                        || !lbLast["meta"]!.GetValue<string>().Contains("128", StringComparison.Ordinal)
+                        || !lbLast["meta"]!.GetValue<string>().Contains("快照", StringComparison.Ordinal)
+                        || !lbLast["self"]!.GetValue<string>().Contains("第 57 名", StringComparison.Ordinal)
+                        || !lbLast["self"]!.GetValue<string>().Contains("61", StringComparison.Ordinal)
+                        || !lbLast["self"]!.GetValue<string>().Contains("35", StringComparison.Ordinal)
+                        || !lbLast["luckiest"]!.GetValue<string>().Contains("上季欧皇", StringComparison.Ordinal)
+                        || !lbLast["luckiest"]!.GetValue<string>().Contains("97", StringComparison.Ordinal)
+                        || !lbLast["unluckiest"]!.GetValue<string>().Contains("上季非酋", StringComparison.Ordinal)
+                        || !lbLast["unluckiest"]!.GetValue<string>().Contains("9", StringComparison.Ordinal)
+                        || lbLastRows.Length != 4
+                        || !lbLastRows[0].Contains("#1", StringComparison.Ordinal)
+                        || !lbLastRows[2].Contains("上季恶意昵称", StringComparison.Ordinal)
+                        || lbLast["selfRows"]!.GetValue<int>() != 1
+                        || !lbLast["selfTag"]!.GetValue<bool>()
+                        || !lbLastRows[3].Contains("测试玩家", StringComparison.Ordinal)
+                        || !lbLastRows[3].Contains("#57", StringComparison.Ordinal)
+                        || lbLast["xss"]!.GetValue<bool>() || !lbLast["literal"]!.GetValue<bool>()
+                        || lbLast["bodyScroll"]!.GetValue<string>() != "auto|contain"
+                        || !lbLast["bodyFits"]!.GetValue<bool>())
+                        throw new InvalidOperationException("Last season results dialog did not render self result, extremes and top list: " + lbLastJson);
+                    // 弹窗截图留在主截图同目录，便于人工核对布局。
+                    string lastSeasonShot = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output)) ?? ".", "leaderboard-last.png");
+                    using (var lastSeasonStream = File.Create(lastSeasonShot))
+                        await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, lastSeasonStream);
+                    await core.ExecuteScriptAsync("document.getElementById('lbLastClose')?.click()");
+                    await Task.Delay(200);
+                    string lbLastClosed = await core.ExecuteScriptAsync(
+                        "document.getElementById('modalHost')?.classList.contains('hidden') ? 'hidden' : 'open'");
+                    if (JsonSerializer.Deserialize<string>(lbLastClosed) != "hidden")
+                        throw new InvalidOperationException("Last season results dialog did not close: " + lbLastClosed);
+                    Console.WriteLine("PASS: leaderboard last-season dialog shows my result, luckiest/unluckiest and the top 100 with self highlighted.");
                     if (_lbRefreshCalls < 1)
                         throw new InvalidOperationException("Opening the leaderboard must refresh it once: " + _lbRefreshCalls);
                     int refreshBeforeSwitch = _lbRefreshCalls;
@@ -1585,6 +1649,150 @@ internal static class Program
                     if (!afterSyncRows.Any(x => x.Contains('%')) || afterSyncRows.Any(x => x.Contains("/箱")))
                         throw new InvalidOperationException("Syncing from the collection tab must keep collection rows: " + lbAfterSyncJson);
                     Console.WriteLine("PASS: leaderboard nav sits above settings; disclaimer, luck/collection boards and self highlight render.");
+
+                    // 普通预览（未命中规则）绝不出现必须更新弹窗。
+                    string noRequiredModal = await core.ExecuteScriptAsync(
+                        "document.querySelector('#modalHost .update-required-modal') ? 'present' : 'absent'");
+                    if (JsonSerializer.Deserialize<string>(noRequiredModal) != "absent")
+                        throw new InvalidOperationException("Normal previews must not show the must-update modal.");
+
+                    // 必须更新弹窗：当前版本命中停机规则（updateRequired）。不可关闭；内置检查 → 下载 → 安装 → 退出。
+                    var requiredLoaded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    core.NavigationCompleted += (_, ev) => requiredLoaded.TrySetResult(ev.IsSuccess);
+                    core.Navigate("https://wuwatappo.local/index.html?preview=updateRequired#page=settings");
+                    if (!await requiredLoaded.Task) throw new InvalidOperationException("update-required preview navigation failed.");
+                    await Task.Delay(1200);
+                    string requiredBootJson = JsonSerializer.Deserialize<string>(
+                        await core.ExecuteScriptAsync("JSON.stringify(window.__previewBoot(window.__previewMode))"));
+                    var requiredBoot = JsonNode.Parse(requiredBootJson) as JsonObject
+                        ?? throw new InvalidOperationException("update-required boot missing");
+                    boot = requiredBoot;
+                    core.PostWebMessageAsJson(JsonSerializer.Serialize(new { evt = "boot", data = requiredBoot }));
+                    await Task.Delay(900);
+                    string requiredJson = await core.ExecuteScriptAsync(@"
+                      (() => JSON.stringify({
+                        modal: !document.getElementById('modalHost')?.classList.contains('hidden'),
+                        cls: document.querySelector('#modalHost .modal')?.className || '',
+                        title: document.querySelector('#modalHost .about-title')?.textContent || '',
+                        body: (document.querySelector('#modalHost .update-required')?.textContent || '').replace(/\s+/g, ' ').trim(),
+                        primary: document.getElementById('updateRequiredPrimary')?.textContent || '',
+                        exitBtn: !!document.getElementById('updateRequiredExit'),
+                        backdropDismiss: document.getElementById('modalHost')?.onclick === null,
+                        rules: (document.querySelector('.compat-rules')?.textContent || '').replace(/\s+/g, ' ').trim(),
+                        forceLine: document.querySelector('.compat-force')?.textContent || ''
+                      }))()");
+                    var requiredState = JsonNode.Parse(JsonSerializer.Deserialize<string>(requiredJson)!)!.AsObject();
+                    string requiredBody = requiredState["body"]!.GetValue<string>();
+                    if (!requiredState["modal"]!.GetValue<bool>()
+                        || !requiredState["cls"]!.GetValue<string>().Contains("update-required-modal", StringComparison.Ordinal)
+                        || !requiredState["title"]!.GetValue<string>().Contains("需要更新", StringComparison.Ordinal)
+                        || !requiredBody.Contains("0.4.9-beta.7", StringComparison.Ordinal)
+                        || !requiredBody.Contains("0.4.9.1", StringComparison.Ordinal)
+                        || !requiredBody.Contains("0.4.9 之前的版本", StringComparison.Ordinal)
+                        || !requiredBody.Contains("0.4.9.1", StringComparison.Ordinal)
+                        || !requiredBody.Contains("无法关闭", StringComparison.Ordinal)
+                        || !requiredState["primary"]!.GetValue<string>().Contains("下载更新", StringComparison.Ordinal)
+                        || !requiredState["exitBtn"]!.GetValue<bool>()
+                        || !requiredState["backdropDismiss"]!.GetValue<bool>()
+                        || _updateCheckCalls < 1)
+                        throw new InvalidOperationException("Must-update modal did not render reason, versions and actions: " + requiredJson);
+                    // 不可关闭：点遮罩、Esc、再推一次 boot 都关不掉。
+                    await core.ExecuteScriptAsync("document.getElementById('modalHost').click(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
+                    core.PostWebMessageAsJson(JsonSerializer.Serialize(new { evt = "boot", data = requiredBoot }));
+                    await Task.Delay(400);
+                    string stillOpen = await core.ExecuteScriptAsync(
+                        "document.querySelector('#modalHost .update-required-modal') ? 'open' : 'closed'");
+                    if (JsonSerializer.Deserialize<string>(stillOpen) != "open")
+                        throw new InvalidOperationException("Must-update modal must survive backdrop click, Escape and a re-sent boot event.");
+                    string requiredShot = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output)) ?? ".", "update-required.png");
+                    using (var requiredStream = File.Create(requiredShot))
+                        await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, requiredStream);
+                    // 下载 → 进度 → 完成 → 安装二次确认 → 安装。
+                    await core.ExecuteScriptAsync("document.getElementById('updateRequiredPrimary')?.click()");
+                    await Task.Delay(500);
+                    if (_updateDownloadCalls != 1)
+                        throw new InvalidOperationException("Primary button must start the update download exactly once: " + _updateDownloadCalls);
+                    core.PostWebMessageAsJson(JsonSerializer.Serialize(new
+                    {
+                        evt = "update.progress",
+                        data = new { tag = "v0.4.9.1", phase = "downloading", downloaded = 31_457_280L, total = 104_857_600L, speed = 2_097_152L, source = "gh-proxy", message = "正在下载更新" },
+                    }));
+                    await Task.Delay(400);
+                    string progressJson = await core.ExecuteScriptAsync(@"
+                      (() => JSON.stringify({
+                        width: document.getElementById('updateRequiredProgressBar')?.style.width || '',
+                        status: document.getElementById('updateRequiredDownloadStatus')?.textContent || '',
+                        shown: document.getElementById('updateRequiredProgress')?.style.display !== 'none'
+                      }))()");
+                    var progressState = JsonNode.Parse(JsonSerializer.Deserialize<string>(progressJson)!)!.AsObject();
+                    if (progressState["width"]!.GetValue<string>() != "30%"
+                        || !progressState["shown"]!.GetValue<bool>()
+                        || !progressState["status"]!.GetValue<string>().Contains("MB", StringComparison.Ordinal))
+                        throw new InvalidOperationException("Must-update modal must show download progress: " + progressJson);
+                    core.PostWebMessageAsJson(JsonSerializer.Serialize(new
+                    {
+                        evt = "update.progress",
+                        data = new { tag = "v0.4.9.1", phase = "done", downloaded = 104_857_600L, total = 104_857_600L, path = @"C:\Temp\WuwatappoNative-0.4.9.1-Setup.exe" },
+                    }));
+                    await Task.Delay(400);
+                    string installJson = await core.ExecuteScriptAsync(@"
+                      (() => JSON.stringify({
+                        primary: document.getElementById('updateRequiredPrimary')?.textContent || '',
+                        note: (document.querySelector('#modalHost .update-required-note')?.textContent || '').replace(/\s+/g, ' ').trim()
+                      }))()");
+                    var installState = JsonNode.Parse(JsonSerializer.Deserialize<string>(installJson)!)!.AsObject();
+                    if (!installState["primary"]!.GetValue<string>().Contains("立即安装", StringComparison.Ordinal)
+                        || !installState["note"]!.GetValue<string>().Contains("SHA-256", StringComparison.Ordinal))
+                        throw new InvalidOperationException("Download completion must offer install inside the must-update modal: " + installJson);
+                    await core.ExecuteScriptAsync("document.getElementById('updateRequiredPrimary')?.click()");
+                    await Task.Delay(300);
+                    string confirmJson = await core.ExecuteScriptAsync(
+                        "document.getElementById('updateRequiredPrimary')?.textContent || ''");
+                    if (!JsonSerializer.Deserialize<string>(confirmJson)!.Contains("确认启动安装程序", StringComparison.Ordinal))
+                        throw new InvalidOperationException("Install must ask for a second click before starting the installer: " + confirmJson);
+                    await core.ExecuteScriptAsync("document.getElementById('updateRequiredPrimary')?.click()");
+                    await Task.Delay(400);
+                    if (_updateInstallCalls != 1)
+                        throw new InvalidOperationException("Confirmed install must launch the installer exactly once: " + _updateInstallCalls);
+                    // 退出程序走 app.exit。
+                    await core.ExecuteScriptAsync("document.getElementById('updateRequiredExit')?.click()");
+                    await Task.Delay(300);
+                    if (_appExitCalls != 1)
+                        throw new InvalidOperationException("Exit button must call app.exit exactly once: " + _appExitCalls);
+                    Console.WriteLine("PASS: must-update modal is non-dismissable and runs check -> download -> install -> exit in place.");
+
+                    // 普通更新预览：只有设置页更新横幅，桌宠 / 弹窗 / 门禁提示都不出现。
+                    var updateLoaded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    core.NavigationCompleted += (_, ev) => updateLoaded.TrySetResult(ev.IsSuccess);
+                    core.Navigate("https://wuwatappo.local/index.html?preview=update#page=settings");
+                    if (!await updateLoaded.Task) throw new InvalidOperationException("update preview navigation failed.");
+                    await Task.Delay(900);
+                    string updateBootJson = JsonSerializer.Deserialize<string>(
+                        await core.ExecuteScriptAsync("JSON.stringify(window.__previewBoot(window.__previewMode))"));
+                    var updateBoot = JsonNode.Parse(updateBootJson) as JsonObject
+                        ?? throw new InvalidOperationException("update preview boot missing");
+                    boot = updateBoot;
+                    core.PostWebMessageAsJson(JsonSerializer.Serialize(new { evt = "boot", data = updateBoot }));
+                    await Task.Delay(600);
+                    string normalUpdateJson = await core.ExecuteScriptAsync(@"
+                      (() => JSON.stringify({
+                        banner: (document.querySelector('.update-banner')?.textContent || '').replace(/\s+/g, ' ').trim(),
+                        download: document.getElementById('updateDownloadBtn')?.textContent || '',
+                        mustUpdate: !!document.querySelector('#modalHost .update-required-modal'),
+                        modalHidden: document.getElementById('modalHost')?.classList.contains('hidden'),
+                        compatForced: document.querySelector('.compat-force')?.textContent || ''
+                      }))()");
+                    var normalUpdate = JsonNode.Parse(JsonSerializer.Deserialize<string>(normalUpdateJson)!)!.AsObject();
+                    if (!normalUpdate["banner"]!.GetValue<string>().Contains("发现新版本 0.4.9.1", StringComparison.Ordinal)
+                        || !normalUpdate["download"]!.GetValue<string>().Contains("下载更新", StringComparison.Ordinal)
+                        || normalUpdate["mustUpdate"]!.GetValue<bool>()
+                        || !normalUpdate["modalHidden"]!.GetValue<bool>()
+                        || normalUpdate["compatForced"]!.GetValue<string>().Length > 0)
+                        throw new InvalidOperationException("Normal update preview must only show the settings banner: " + normalUpdateJson);
+                    string normalUpdateShot = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output)) ?? ".", "update-normal.png");
+                    using (var normalUpdateStream = File.Create(normalUpdateShot))
+                        await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, normalUpdateStream);
+                    Console.WriteLine("PASS: normal update preview shows only the settings banner and never the must-update modal.");
 
                     // 首次进入拒绝后隐藏入口，设置里可重新启用。
                     var consentLoaded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -2028,6 +2236,44 @@ internal static class Program
             case "leaderboard.refresh":
                 _lbRefreshCalls++;
                 return LeaderboardStatus(boot, data);
+            case "leaderboard.lastSeason":
+                return LeaderboardLastSeason(boot, data);
+            case "update.check":
+                _updateCheckCalls++;
+                // 必须更新弹窗：返回一个带安装包的新版本，让弹窗走“下载更新 → 立即安装”。
+                return new JsonObject
+                {
+                    ["available"] = true,
+                    ["currentVersion"] = "0.4.9-beta.7",
+                    ["update"] = new JsonObject
+                    {
+                        ["tag"] = "v0.4.9.1",
+                        ["name"] = "Wuwatappo Native 0.4.9.1",
+                        ["displayVersion"] = "0.4.9.1",
+                        ["body"] = "",
+                        ["url"] = "https://github.com/DanielToyama/WuwaTappoNative/releases/tag/v0.4.9.1",
+                        ["publishedAt"] = "2027-01-01T00:00:00Z",
+                        ["installer"] = new JsonObject
+                        {
+                            ["name"] = "WuwatappoNative-0.4.9.1-Setup.exe",
+                            ["url"] = "https://example.invalid/WuwatappoNative-0.4.9.1-Setup.exe",
+                            ["digest"] = "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                            ["size"] = 65_112_005L,
+                        },
+                        ["entries"] = new JsonArray(),
+                    },
+                };
+            case "update.download":
+                _updateDownloadCalls++;
+                return new JsonObject { ["started"] = true, ["tag"] = "v0.4.9.1", ["source"] = "auto" };
+            case "update.cancel":
+                return new JsonObject { ["cancelled"] = true };
+            case "update.install":
+                _updateInstallCalls++;
+                return new JsonObject { ["started"] = true, ["path"] = @"C:\Temp\WuwatappoNative-0.4.9.1-Setup.exe" };
+            case "app.exit":
+                _appExitCalls++;
+                return true;
             case "leaderboard.status":
             case "leaderboard.sync":
                 return LeaderboardStatus(boot, data);
@@ -2284,6 +2530,52 @@ internal static class Program
             ["board"] = board,
             ["boardFetchedAt"] = 0,
             ["rateLimited"] = false,
+        };
+    }
+
+    /// <summary>上赛季结算桩：本人第 57 名不在前 3 里，验证弹窗会把 self 追加到列表末尾；第 3 名带 XSS 昵称。</summary>
+    static JsonObject LeaderboardLastSeason(JsonObject boot, JsonObject data)
+    {
+        var lb = LeaderboardBoot(boot);
+        JsonObject Entry(long rank, string nickname, string uid, int index, int chests, int epic, int rare, int uncommon, int common) => new()
+        {
+            ["rank"] = rank,
+            ["rankable"] = true,
+            ["nickname"] = nickname,
+            ["maskedUid"] = uid,
+            ["score"] = index,
+            ["luckIndex"] = index,
+            ["rawAverage"] = Math.Round(index / 40.0, 2),
+            ["chestCount"] = chests,
+            ["isSelf"] = false,
+            ["rarityCounts"] = new JsonObject { ["epic"] = epic, ["rare"] = rare, ["uncommon"] = uncommon, ["common"] = common },
+        };
+        return new JsonObject
+        {
+            ["ok"] = true,
+            ["schema"] = 2,
+            ["board"] = "luck",
+            ["region"] = lb["region"]?.DeepClone() ?? "cn",
+            ["seasonId"] = "2026-10",
+            ["total"] = 128,
+            ["minChests"] = 20,
+            ["cached"] = true,
+            ["snapshotAtMs"] = 1793491200000,
+            ["updatedAt"] = "2026-11-01T00:00:00Z",
+            ["luckMean"] = 3.0,
+            ["luckStdDev"] = 1.0,
+            ["self"] = Entry(57, "测试玩家", "456****12", 61, 35, 0, 2, 5, 28),
+            ["extremes"] = new JsonObject
+            {
+                ["luckiest"] = Entry(1, "上季欧皇", "100****21", 97, 80, 1, 5, 14, 60),
+                ["unluckiest"] = Entry(128, "上季非酋", "100****22", 9, 24, 0, 0, 1, 23),
+            },
+            ["entries"] = new JsonArray
+            {
+                Entry(1, "上季欧皇", "100****21", 97, 80, 1, 5, 14, 60),
+                Entry(2, "上季欧皇B", "100****23", 93, 64, 0, 6, 12, 46),
+                Entry(3, "<img src=x onerror=window.__lbLastXss=1>上季恶意昵称", "100****24", 90, 52, 1, 3, 9, 39),
+            },
         };
     }
 

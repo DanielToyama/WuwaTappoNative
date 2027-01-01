@@ -30,12 +30,14 @@
   "tray.resetPosition": "位置をリセット",
   "tray.restart": "ペットを再起動",
   "tray.exit": "終了",
+  "tray.updateRequired": "要更新：今すぐ更新…",
 
   "screen.label": "スクリーン {0} · {1}{2}",
   "screen.primary": "（メイン）",
 
   "notify.accountOtherDevice": "別のデバイスでログインされました",
   "notify.deviceSleeping": "デバイスが休眠しました。アクティベートしてください。",
+  "notify.updateRequired": "Wuwatappo Native の更新が必要です。クリックして確認してください。",
   "notify.deviceActivated": "デバイスをアクティベートしました",
   "notify.deviceActivateFailed": "デバイスのアクティベートに失敗しました：{0}",
   "notify.roomClosed": "ルームが閉じられました",
@@ -99,6 +101,8 @@
 
   "pet.notLoggedIn": "未ログイン",
   "pet.activate": "アクティベート",
+  "pet.needsUpdate": "要更新",
+  "pet.update": "更新",
   "bubble.mouseLeft": "左",
   "bubble.mouseRight": "右",
 

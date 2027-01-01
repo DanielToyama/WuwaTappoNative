@@ -492,15 +492,32 @@
             reply({ accepted: true, clicks: boot.auth.clicks, clickTotal: boot.auth.clickTotal, clickConsume: boot.auth.clickConsume || 0, boot });
           }
           else if (msg.cmd === 'update.check') {
-            reply({ update: null });
+            // update / updateRequired 预览返回带安装包的假新版本，便于走完“下载更新 → 立即安装”的样式。
+            const update = window.__previewUpdateRelease && (window.__previewMode === 'update' || window.__previewMode === 'updateRequired')
+              ? window.__previewUpdateRelease : null;
+            reply({ available: !!update, update, currentVersion: '0.4.9-beta.7' });
           }
-          else if (msg.cmd === 'update.download' || msg.cmd === 'update.cancel' || msg.cmd === 'update.install') {
+          else if (msg.cmd === 'update.download') {
+            const update = window.__previewUpdateRelease || null;
+            const tag = update?.tag || 'v0.4.9.1';
+            const total = Number(update?.installer?.size) || 65112005;
+            reply({ started: true, tag, source: 'auto' });
+            // 模拟真实下载的进度事件序列（starting → downloading → verifying → done）。
+            const emit = data => listeners.forEach(fn => { try { fn({ data: { evt: 'update.progress', data } }); } catch { } });
+            emit({ tag, phase: 'starting', message: '正在准备下载…' });
+            [12, 38, 71, 96].forEach((pct, i) => setTimeout(() => emit({
+              tag, phase: 'downloading', downloaded: Math.round(total * pct / 100), total, speed: 2097152, source: 'gh-proxy', message: '正在下载更新',
+            }), 350 * (i + 1)));
+            setTimeout(() => emit({ tag, phase: 'verifying', downloaded: total, total, message: '正在校验 SHA-256…' }), 350 * 6);
+            setTimeout(() => emit({ tag, phase: 'done', downloaded: total, total, path: 'C:\\Preview\\WuwatappoNative-0.4.9.1-Setup.exe', message: '下载完成' }), 350 * 7);
+          }
+          else if (msg.cmd === 'update.cancel' || msg.cmd === 'update.install') {
             reply({ ok: true });
           }
           else if (msg.cmd === 'compatibility.check') {
             reply(null);
           }
-          else if (msg.cmd === 'open.log' || msg.cmd === 'room.resetOrder' || msg.cmd === 'guest.set' || msg.cmd === 'ui.newbieGuideShown' || msg.cmd === 'leaderboard.pause' || msg.cmd === 'leaderboard.withdraw' || msg.cmd === 'logout') {
+          else if (msg.cmd === 'open.log' || msg.cmd === 'app.exit' || msg.cmd === 'room.resetOrder' || msg.cmd === 'guest.set' || msg.cmd === 'ui.newbieGuideShown' || msg.cmd === 'leaderboard.pause' || msg.cmd === 'leaderboard.withdraw' || msg.cmd === 'logout') {
             reply({ ok: true });
           }
           else if (msg.cmd === 'redeem') {

@@ -52,6 +52,9 @@ public sealed class Catalog
     /// <summary>
     /// 官方外观目录重排 id 后，旧图鉴接口的 atlas asset_id 与目录不一致时的兼容映射：
     /// 1583/1584（accessory_1108/1109，飞廉之猩/燎照之骑）在新目录中为 3222/3225。
+    /// atlas 条目的 url 是 GUID 文件名，无法按 asset_name 反查，只能显式映射；
+    /// 官方客户端不需要它，是因为已拥有条目直接用背包返回的 asset_id（按 asset_name 匹配）。
+    /// tappoHang 服务端排行榜有同一份映射（lib/leaderboard-catalog.js 的 ATLAS_ID_ALIASES），改一处要同步另一处。
     /// </summary>
     static readonly Dictionary<long, long> AtlasIdAliases = new()
     {
@@ -60,6 +63,11 @@ public sealed class Catalog
     };
     /// <summary>正片 id → 素材文件名（来自图鉴 height_light_id 反查），用于显示名称。</summary>
     public readonly Dictionary<long, string> AssetNameById = new();
+    /// <summary>
+    /// 最近一次图鉴接口里既不在当前目录、也不在 AtlasIdAliases 的 atlas 条目（官方可能再次重排 id），
+    /// 形如 accessory_atlas#1583(accessory_1108.png)；加载时会写入日志提醒补映射。
+    /// </summary>
+    public readonly List<string> UnmatchedAtlas = new();
     public readonly Dictionary<string, string> DictCharacter = new(StringComparer.OrdinalIgnoreCase);
     public readonly Dictionary<string, string> DictSeries = new(StringComparer.OrdinalIgnoreCase);
     public readonly Dictionary<string, string> DictAccessory = new(StringComparer.OrdinalIgnoreCase);
@@ -434,6 +442,16 @@ public sealed class Catalog
     public AssetEntry FindAtlas(string atlasType, long atlasId)
         => Find(atlasType, ResolveAtlasId(atlasType, atlasId));
 
+    /// <summary>
+    /// 图鉴接口的 atlas id 在当前目录（含 AtlasIdAliases 兼容映射）里都找不到时为 true：该条目拿不到正片 id。
+    /// 缩略图与已拥有条目仍会按 asset_name 兜底，但稀有度无法挂到正片 id 上，需要补 AtlasIdAliases。
+    /// </summary>
+    public bool IsAtlasUnresolved(string atlasType, long atlasId)
+    {
+        if (!ByType.TryGetValue(atlasType ?? "", out var map)) return true;
+        return !map.ContainsKey(ResolveAtlasId(atlasType, atlasId));
+    }
+
     /// <summary>素材缩略图：先用 asset_name 找到图鉴 asset_id，再取 CDN 目录里的 atlas 图片。</summary>
     public string ThumbUrl(string assetType, string assetName)
     {
@@ -552,6 +570,7 @@ public sealed class Catalog
         var atlasIdByName = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
         var idByAssetName = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
         var assetNameById = new Dictionary<long, string>();
+        var unmatched = new List<string>();
         foreach (var item in arr)
         {
             if (item is not JsonObject o) continue;
@@ -580,6 +599,10 @@ public sealed class Catalog
                     string seriesName = SeriesName(type, assetName);
                     if (!string.IsNullOrEmpty(seriesName)) series[baseId] = seriesName;
                 }
+                else if (IsAtlasUnresolved(type, id))
+                {
+                    unmatched.Add($"{type}#{id}({assetName})");
+                }
             }
         }
         // 只在完整成功后替换，瞬时网络失败不会清空默认中文模式的名称。
@@ -589,6 +612,15 @@ public sealed class Catalog
         AtlasIdByName.Clear(); foreach (var pair in atlasIdByName) AtlasIdByName[pair.Key] = pair.Value;
         IdByAssetName.Clear(); foreach (var pair in idByAssetName) IdByAssetName[pair.Key] = pair.Value;
         AssetNameById.Clear(); foreach (var pair in assetNameById) AssetNameById[pair.Key] = pair.Value;
+        UnmatchedAtlas.Clear();
+        UnmatchedAtlas.AddRange(unmatched);
+        // 目录六个区全空说明外观目录根本没加载，此时逐条告警没有意义。
+        if (unmatched.Count > 0 && (Count("character_skin_atlas") > 0 || Count("accessory_atlas") > 0 || Count("emote_atlas") > 0))
+        {
+            // 多为官方再次重排 id：缩略图与已拥有条目仍按 asset_name 兜底，但稀有度挂不到正片 id，需补 AtlasIdAliases。
+            Log.Write($"图鉴警告：{unmatched.Count} 条图鉴条目在外观目录里找不到（官方可能重新编号，需补 AtlasIdAliases）："
+                + string.Join(", ", unmatched.Take(10)));
+        }
         Log.Write("图鉴名称 " + Names.Count);
         return true;
     }

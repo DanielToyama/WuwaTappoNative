@@ -927,7 +927,7 @@ public sealed class PanelWindow : Form
     {
         var auth = _app.Auth;
         var cfg = _app.Cfg;
-        // 统一兼容性门禁：killSwitch/unsafe 时所有会改动服务器状态的命令直接失败，
+        // 统一兼容性门禁：命中停机规则 / unsafe 时所有会改动服务器状态的命令直接失败，
         // 不再出现“状态横幅说不安全、操作却照样成功”的不一致。
         if (IsNetworkGuardedCommand(cmd, data))
         {
@@ -2615,6 +2615,9 @@ public sealed class PanelWindow : Form
                 return await _app.Leaderboard.RefreshBoardAsync(
                     ApiClient.ReadString(data["board"]), ApiClient.ReadBool(data["force"]));
 
+            case "leaderboard.lastSeason":
+                return await _app.Leaderboard.LastSeasonBoardAsync(ApiClient.ReadBool(data["force"]));
+
             case "leaderboard.sync":
                 return await _app.Leaderboard.SyncAsync(
                     ApiClient.ReadBool(data["force"]), ApiClient.ReadString(data["board"]));
@@ -2721,6 +2724,10 @@ public sealed class PanelWindow : Form
 
             case "open.log":
                 OpenLogLocation();
+                return true;
+            case "app.exit":
+                // “必须更新”弹窗的“退出程序”：与托盘退出走同一条关闭路径。
+                _app.ExitFromPanel();
                 return true;
         }
         throw new ApiException(-1, "未知命令 " + cmd);
