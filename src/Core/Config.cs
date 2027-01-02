@@ -236,6 +236,8 @@ public sealed class Settings
     public string[] GameModeRules { get; set; } = Array.Empty<string>();
     /// <summary>检测到前台窗口全屏时自动开启鼠标穿透；退出全屏后恢复。</summary>
     public bool AutoGameModeOnFullscreen { get; set; } = true;
+    /// <summary>全屏需持续满该秒数才进入自动游戏模式（0–30，0 为立即）；中途退出全屏重新计时。进程规则不受影响。</summary>
+    public int GameModeFullscreenDelaySeconds { get; set; } = 5;
     /// <summary>进入自动游戏模式（全屏/进程规则）时应用下面的临时配置，退出后恢复原设置。</summary>
     public bool GameModeCustomEnabled { get; set; }
     public bool GameModeHideOtherPets { get; set; }
@@ -449,6 +451,7 @@ public static class ConfigStore
                     cfg.GameModeScale = Math.Clamp(cfg.GameModeScale, 0.25, 2.0);
                     cfg.GameModeRemoteScale = Math.Clamp(cfg.GameModeRemoteScale, 0.25, 2.0);
                     cfg.GameModeAnimationFps = Settings.NormalizeAnimationFps(cfg.GameModeAnimationFps);
+                    cfg.GameModeFullscreenDelaySeconds = GameModeRules.NormalizeFullscreenDelay(cfg.GameModeFullscreenDelaySeconds);
                     cfg.RotationCharacterIds = AppearanceRotation.NormalizeIds(cfg.RotationCharacterIds);
                     cfg.RotationAccessoryIds = AppearanceRotation.NormalizeIds(cfg.RotationAccessoryIds);
                     cfg.RotationIntervalMinutes = AppearanceRotation.NormalizeInterval(cfg.RotationIntervalMinutes);

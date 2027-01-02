@@ -29,6 +29,7 @@ public sealed class ReleaseEntry
     [JsonPropertyName("url")] public string Url { get; set; } = "";
     [JsonPropertyName("publishedAt")] public string PublishedAt { get; set; } = "";
     [JsonPropertyName("installer")] public ReleaseAsset Installer { get; set; }
+    [JsonPropertyName("portable")] public ReleaseAsset Portable { get; set; }
 }
 
 public sealed class ReleaseInfo
@@ -40,6 +41,7 @@ public sealed class ReleaseInfo
     [JsonPropertyName("url")] public string Url { get; set; } = "";
     [JsonPropertyName("publishedAt")] public string PublishedAt { get; set; } = "";
     [JsonPropertyName("installer")] public ReleaseAsset Installer { get; set; }
+    [JsonPropertyName("portable")] public ReleaseAsset Portable { get; set; }
     /// <summary>从新到旧的更新日志；当前版本与最新版之间跨多个版本时用于拼接展示。</summary>
     [JsonPropertyName("entries")] public ReleaseEntry[] Entries { get; set; } = Array.Empty<ReleaseEntry>();
 }
@@ -222,6 +224,7 @@ public static class UpdateChecker
                     Url = ReadString(root["html_url"]),
                     PublishedAt = ReadString(root["published_at"]),
                     Installer = SelectInstaller(assets),
+                    Portable = SelectPortable(assets),
                 }, version));
             }
             if (newer.Count == 0)
@@ -244,6 +247,7 @@ public static class UpdateChecker
                 Url = string.IsNullOrEmpty(latest.Url) ? ReleasesPage : latest.Url,
                 PublishedAt = latest.PublishedAt,
                 Installer = latest.Installer,
+                Portable = latest.Portable,
                 Entries = newer.Select(x => x.Entry).ToArray(),
             };
             _cachedRaw = rawInfo;
@@ -337,6 +341,7 @@ public static class UpdateChecker
             Url = source.Url,
             PublishedAt = source.PublishedAt,
             Installer = source.Installer,
+            Portable = source.Portable,
             Entries = entries.Select(entry => new ReleaseEntry
             {
                 Tag = entry.Tag,
@@ -346,6 +351,7 @@ public static class UpdateChecker
                 Url = entry.Url,
                 PublishedAt = entry.PublishedAt,
                 Installer = entry.Installer,
+                Portable = entry.Portable,
             }).ToArray(),
         };
     }
@@ -398,11 +404,19 @@ public static class UpdateChecker
         return assets;
     }
 
-    static ReleaseAsset SelectInstaller(List<ReleaseAsset> assets)
+    internal static ReleaseAsset SelectInstaller(List<ReleaseAsset> assets)
     {
         return assets.FirstOrDefault(a => a.Name.EndsWith("-Setup.exe", StringComparison.OrdinalIgnoreCase))
             ?? assets.FirstOrDefault(a => a.Name.IndexOf("Setup", StringComparison.OrdinalIgnoreCase) >= 0 &&
                                           a.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>便携版只认本程序的 *-portable.zip，绝不拿 Setup 或其它 zip 顶替。</summary>
+    internal static ReleaseAsset SelectPortable(List<ReleaseAsset> assets)
+    {
+        return assets.FirstOrDefault(a =>
+            a.Name.StartsWith("WuwatappoNative-", StringComparison.OrdinalIgnoreCase) &&
+            a.Name.EndsWith("-portable.zip", StringComparison.OrdinalIgnoreCase));
     }
 
     static string ReadString(JsonNode node)

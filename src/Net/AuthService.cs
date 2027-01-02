@@ -1264,11 +1264,12 @@ public sealed class AuthService
         }
         deviceId = (deviceId ?? "").Trim();
         if (deviceId.Length == 0) throw new ApiException(-1, "缺少要移除的设备");
+        // 与官方 login-devices 窗口一致：当前设备 = pending_device_id || 本机 device_id；
+        // 旧的 active_device_id 可以被移除（常见场景：新设备受限时登出旧活跃设备）。
         string currentDevice = !string.IsNullOrEmpty(pending.PendingDeviceId)
             ? pending.PendingDeviceId
             : LoginDevice.DeviceId;
-        if (string.Equals(deviceId, currentDevice, StringComparison.Ordinal)
-            || string.Equals(deviceId, pending.ActiveDeviceId, StringComparison.Ordinal))
+        if (string.Equals(deviceId, currentDevice, StringComparison.Ordinal))
             throw new ApiException(-1, "不能移除当前设备");
 
         string ticket = pending.KickTicket;
@@ -1294,7 +1295,7 @@ public sealed class AuthService
         _pendingLoginDeviceLimit = null;
         lock (_sessionGate)
         {
-            ReplaceSession(ticket, expire, newLogin: true);
+            ReplaceSession(ticket, expire, newLogin: true, deviceOwned: true);
             ConfigStore.Save(_cfg);
         }
         SetState(AuthState.Checking, "正在确认登录状态…");

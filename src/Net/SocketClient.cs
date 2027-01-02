@@ -145,8 +145,9 @@ public sealed class SocketClient : IDisposable
                         try
                         {
                             var node = JsonNode.Parse(body.Substring(i));
-                            // 服务端 ack 形如 43<id>[{...}]，统一取出第一项
-                            if (node is JsonArray ackArr && ackArr.Count == 1) node = ackArr[0]?.DeepClone();
+                            // 服务端 ack 形如 43<id>[{...}]；和 socket.io 回调一致，取第一个参数。
+                            if (node is JsonArray ackArr)
+                                node = ackArr.Count > 0 ? ackArr[0]?.DeepClone() : null;
                             tcs.TrySetResult(node);
                         }
                         catch { tcs.TrySetResult(null); }

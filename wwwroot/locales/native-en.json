@@ -245,5 +245,7 @@
   "widgets.http": "The widget service returned HTTP {0}.",
   "widgets.unavailable": "Cannot reach the widget. Check the local service and its URL.",
   "widgets.timeout": "The widget didn't respond within 10 seconds.",
-  "region.switching": "Switching to {0}…"
+  "region.switching": "Switching to {0}…",
+  "update.portableApplyTitle": "Wuwatappo Native update",
+  "update.portableApplyFailed": "The portable update could not be applied. The original program has been kept; please reopen Wuwatappo Native."
 }

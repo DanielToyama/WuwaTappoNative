@@ -76,7 +76,7 @@ public static class UpdateDownloader
                 Source = "已缓存",
                 Downloaded = size,
                 Total = size,
-                Message = "安装包已下载并通过 SHA-256 校验",
+                Message = "更新包已下载并通过 SHA-256 校验",
                 Path = finalPath,
             });
             return new UpdateDownloadResult { Path = finalPath, Source = "已缓存", Sha256 = expected, Bytes = size };
@@ -222,7 +222,7 @@ public static class UpdateDownloader
             Source = attempt.Label,
             Downloaded = downloaded,
             Total = total,
-            Message = "安装包下载完成，已通过 SHA-256 校验",
+            Message = "更新包下载完成，已通过 SHA-256 校验",
             Path = finalPath,
         });
         return new UpdateDownloadResult
@@ -282,7 +282,9 @@ public static class UpdateDownloader
             try { file = Path.GetFileName(new Uri(url).LocalPath); } catch { }
         }
         file = Path.GetFileName((file ?? "").Trim());
-        if (string.IsNullOrWhiteSpace(file) || !file.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrWhiteSpace(file) ||
+            (!file.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+             !file.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)))
             throw new UpdateDownloadException("发布资产文件名无效，已停止自动下载");
         return file;
     }

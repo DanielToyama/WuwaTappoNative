@@ -62,6 +62,8 @@ public sealed class App : ApplicationContext
     long _gameModeProcessScanMs;
     bool _gameModeProcessMatched;
     string _gameModeProcessName;
+    /// <summary>前台首次检测到全屏的时刻（TickCount64）；0 表示当前不在全屏，退出全屏后重新计时。</summary>
+    long _gameModeFullscreenSinceMs;
     long _clickUserId;
     string _serverChanAccountKey = "";
     string _serverChanAccountRegion = "";
@@ -801,6 +803,7 @@ public sealed class App : ApplicationContext
 
     /// <summary>
     /// 每 2 秒扫描一次进程名；命中规则或前台全屏时进入游戏模式，条件结束后恢复。
+    /// 全屏需持续满 GameModeFullscreenDelaySeconds 才算命中（进程规则不受延迟影响）。
     /// 只在匹配状态发生边沿变化时操作，避免反复覆盖用户手动切换的开关。
     /// </summary>
     void CheckGameModeRules()
@@ -839,16 +842,27 @@ public sealed class App : ApplicationContext
             string matchedName = _gameModeProcessName;
 
             // 1.0.5 风格的全屏自动游戏模式：前台窗口完整覆盖所在显示器时也视为游戏模式。
+            // 全屏需持续满 GameModeFullscreenDelaySeconds 才算命中，短暂全屏不会触发；
+            // 已处于游戏模式时不再计延迟，避免右键菜单/面板短暂切走前台后再次全屏被误判为退出。
             if (Cfg.AutoGameModeOnFullscreen)
             {
                 bool fullscreen = FullscreenDetector.IsForegroundFullscreen(out string fullscreenProcess);
-                if (fullscreen)
+                if (!fullscreen) _gameModeFullscreenSinceMs = 0;
+                else
                 {
-                    matched = true;
-                    string label = string.IsNullOrEmpty(fullscreenProcess) ? "全屏应用" : "全屏:" + fullscreenProcess;
-                    matchedName = matchedName == null ? label : matchedName + " + " + label;
+                    if (_gameModeFullscreenSinceMs == 0) _gameModeFullscreenSinceMs = nowMs;
+                    bool alreadyMatched;
+                    lock (_gameModeRuleGate) alreadyMatched = _gameModeRuleMatched;
+                    if (alreadyMatched || GameModeRules.FullscreenDelaySatisfied(
+                            _gameModeFullscreenSinceMs, nowMs, Cfg.GameModeFullscreenDelaySeconds))
+                    {
+                        matched = true;
+                        string label = string.IsNullOrEmpty(fullscreenProcess) ? "全屏应用" : "全屏:" + fullscreenProcess;
+                        matchedName = matchedName == null ? label : matchedName + " + " + label;
+                    }
                 }
             }
+            else _gameModeFullscreenSinceMs = 0;
 
             // 自定义游戏模式期间，桌宠右键菜单/设置面板会暂时成为前台；这时不能误判为全屏结束，
             // 否则用户在菜单里改游戏模式尺寸的瞬间会恢复普通配置。

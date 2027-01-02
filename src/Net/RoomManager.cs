@@ -122,6 +122,8 @@ public sealed class RoomManager : IDisposable
     public event Action<string> JoinRejected;
     /// <summary>房间内的一次性提示（被移出房间、成为新房主等），由面板转成 toast。</summary>
     public event Action<string> RoomNotice;
+    /// <summary>房主操作被服务端明确拒绝（业务错误码）时触发，由面板转成错误 toast。</summary>
+    public event Action<string> RoomActionFailed;
 
     public RoomManager(AuthService auth, Settings cfg, Func<string> blockedReason = null)
     {
@@ -347,21 +349,31 @@ public sealed class RoomManager : IDisposable
     }
 
     /// <summary>1.0.5 房主移出成员。出站 rk 的 u 是单个成员 id，和入站数组不同。</summary>
-    public async Task KickMemberAsync(long memberId)
+    public Task KickMemberAsync(long memberId)
     {
         EnsureNetworkAllowed();
         EnsureCanManageMember(memberId, "移出成员");
-        var ack = await _socket.EmitAsync("rk", new JsonObject { ["u"] = memberId }, 8000);
-        EnsureSocketAck(ack, "移出成员");
+        var socket = _socket;
+        if (socket?.Connected != true)
+            throw new ApiException(-1, "房间连接已断开");
+        // 与官方 1.0.7 一致：rk/rt 发出后不阻塞面板，也不把 ack 超时当作失败，
+        // 实际结果以服务端广播的 rk/rt 或后续 rm 快照为准。
+        var ackTask = socket.EmitAsync("rk", new JsonObject { ["u"] = memberId }, 8000);
+        _ = HandleRoomActionAckAsync(socket, ackTask, "移出成员");
+        return Task.CompletedTask;
     }
 
     /// <summary>1.0.5 房主转让。官方不在本地先改 owner，等服务端 rt 广播。</summary>
-    public async Task TransferOwnerAsync(long memberId)
+    public Task TransferOwnerAsync(long memberId)
     {
         EnsureNetworkAllowed();
         EnsureCanManageMember(memberId, "转让房主");
-        var ack = await _socket.EmitAsync("rt", new JsonObject { ["u"] = memberId }, 8000);
-        EnsureSocketAck(ack, "转让房主");
+        var socket = _socket;
+        if (socket?.Connected != true)
+            throw new ApiException(-1, "房间连接已断开");
+        var ackTask = socket.EmitAsync("rt", new JsonObject { ["u"] = memberId }, 8000);
+        _ = HandleRoomActionAckAsync(socket, ackTask, "转让房主");
+        return Task.CompletedTask;
     }
 
     void EnsureCanManageMember(long memberId, string action)
@@ -378,17 +390,27 @@ public sealed class RoomManager : IDisposable
             throw new ApiException(-1, "房间连接已断开");
     }
 
-    static void EnsureSocketAck(JsonNode ack, string action)
+    async Task HandleRoomActionAckAsync(SocketClient socket, Task<JsonNode> ackTask, string action)
     {
-        if (ack is not JsonObject o)
-            throw new ApiException(-1, action + "超时，请稍后重试");
-        if (o["c"] == null)
-            throw new ApiException(-1, action + "响应异常，请稍后重试");
-        int code = ApiClient.ReadInt(o["c"]);
-        if (code == 0 || code == 200) return;
-        string message = ApiClient.ReadString(o["message"]);
-        string requestId = ApiClient.ReadString(o["request_id"]);
-        throw new ApiException(code, ApiClient.DescribeCode(code, message), requestId);
+        try
+        {
+            var ack = await ackTask.ConfigureAwait(false);
+            if (ack is not JsonObject o || o["c"] == null)
+            {
+                // 官方 1.0.7：rk/rt 的 ack 超时/缺失不算失败，由服务端 rk/rt 广播或 rm 快照更新状态。
+                Log.Info($"{action}未收到 ack，等待服务端广播或快照同步", "room");
+                if (ReferenceEquals(socket, _socket))
+                    _ = RefreshMemberSnapshotAsync();
+                return;
+            }
+            int code = ApiClient.ReadInt(o["c"]);
+            if (code == 0 || code == 200) return;
+            string message = ApiClient.ReadString(o["message"]);
+            string requestId = ApiClient.ReadString(o["request_id"]);
+            Log.Warn($"{action}被拒绝 code={code} request_id={requestId} message={message}", "room");
+            RoomActionFailed?.Invoke(ApiClient.DescribeCode(code, message));
+        }
+        catch (Exception ex) { Log.Write($"{action}响应处理失败 " + ex.Message); }
     }
 
     /// <param name="reconnectLobby">

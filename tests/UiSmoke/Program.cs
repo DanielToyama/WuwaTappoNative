@@ -16,7 +16,7 @@ internal static class Program
     static readonly List<string> OffsetCommands = new();
     static int _lbRefreshCalls;
     // 必须更新弹窗场景：内置检查 / 下载 / 安装 / 退出的调用计数。
-    static int _updateCheckCalls, _updateDownloadCalls, _updateInstallCalls, _appExitCalls;
+    static int _updateCheckCalls, _updateDownloadCalls, _updateInstallCalls, _appExitCalls, _updateRevealCalls;
 
     [STAThread]
     static int Main(string[] args)
@@ -145,6 +145,8 @@ internal static class Program
                         opacity: document.getElementById('setGameModeOpacity')?.value,
                         scale: document.getElementById('setGameModeScale')?.value,
                         fps: document.querySelectorAll('#setGameModeFps [data-fps]').length,
+                        delay: document.getElementById('setGameModeFullscreenDelay')?.value,
+                        delayMax: document.getElementById('setGameModeFullscreenDelay')?.max,
                         boxed: !!document.querySelector('#gameModeProfileBox'),
                         boxBorder: parseFloat(getComputedStyle(document.querySelector('#gameModeProfileBox') || document.body).borderTopWidth) > 0,
                         allInside: [
@@ -153,7 +155,8 @@ internal static class Program
                         ].every(k => document.querySelector('[data-switch=""' + k + '""]')?.closest('#gameModeProfileBox')) &&
                           !!document.getElementById('setGameModeOpacity')?.closest('#gameModeProfileBox') &&
                           !!document.getElementById('setGameModeScale')?.closest('#gameModeProfileBox') &&
-                          !!document.getElementById('setGameModeFps')?.closest('#gameModeProfileBox')
+                          !!document.getElementById('setGameModeFps')?.closest('#gameModeProfileBox') &&
+                          !!document.getElementById('setGameModeFullscreenDelay')?.closest('#gameModeProfileBox')
                       }))()");
                     var gameModeState = JsonNode.Parse(JsonSerializer.Deserialize<string>(gameModeProfileUi)!)!.AsObject();
                     if (!gameModeState["custom"]!.GetValue<bool>() || !gameModeState["hideOthers"]!.GetValue<bool>()
@@ -162,6 +165,8 @@ internal static class Program
                         || gameModeState["opacity"]!.GetValue<string>() != "100"
                         || gameModeState["scale"]!.GetValue<string>() != "100"
                         || gameModeState["fps"]!.GetValue<int>() != 3
+                        || gameModeState["delay"]!.GetValue<string>() != "5"
+                        || gameModeState["delayMax"]!.GetValue<string>() != "30"
                         || !gameModeState["boxed"]!.GetValue<bool>()
                         || !gameModeState["boxBorder"]!.GetValue<bool>()
                         || !gameModeState["allInside"]!.GetValue<bool>())
@@ -786,13 +791,17 @@ internal static class Program
                       (() => JSON.stringify({
                         rows: document.querySelectorAll('.devices-dialog .device-row').length,
                         current: document.querySelectorAll('.devices-dialog .device-row.current').length,
-                        remove: document.querySelectorAll('.devices-dialog [data-device-remove]').length
+                        remove: document.querySelectorAll('.devices-dialog [data-device-remove]').length,
+                        meta: document.querySelector('.devices-dialog .device-meta')?.textContent || ''
                       }))()");
                     var devicesModalState = JsonNode.Parse(JsonSerializer.Deserialize<string>(devicesModal)!)!.AsObject();
+                    string deviceMeta = devicesModalState["meta"]?.GetValue<string>() ?? "";
                     if (devicesModalState["rows"]!.GetValue<int>() != 2
                         || devicesModalState["current"]!.GetValue<int>() != 1
                         || devicesModalState["remove"]!.GetValue<int>() != 1)
                         throw new InvalidOperationException("Devices modal did not render 2 rows with one current/removable row: " + devicesModal);
+                    if (!System.Text.RegularExpressions.Regex.IsMatch(deviceMeta, @"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$"))
+                        throw new InvalidOperationException("Devices modal did not display official time-only text: " + devicesModal);
                     await core.ExecuteScriptAsync("document.querySelector('.devices-dialog [data-device-remove]')?.click()");
                     await Task.Delay(400);
                     await core.ExecuteScriptAsync("document.getElementById('deviceRemoveConfirm')?.click()");
@@ -1794,6 +1803,69 @@ internal static class Program
                         await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, normalUpdateStream);
                     Console.WriteLine("PASS: normal update preview shows only the settings banner and never the must-update modal.");
 
+                    // 便携版更新：横幅选用 portable 资产；下载完成后确认替换并重启；目录不可写时改为打开下载位置。
+                    var portableBoot = updateBoot.DeepClone().AsObject();
+                    portableBoot["install"] = new JsonObject { ["mode"] = "portable", ["canAutoInstall"] = true };
+                    core.PostWebMessageAsJson(JsonSerializer.Serialize(new { evt = "boot", data = portableBoot }));
+                    await Task.Delay(200);
+                    core.PostWebMessageAsJson(JsonSerializer.Serialize(new { evt = "update", data = portableBoot["update"] }));
+                    await Task.Delay(500);
+                    string portableBannerJson = await core.ExecuteScriptAsync(@"
+                      (() => JSON.stringify({
+                        banner: (document.querySelector('.update-banner')?.textContent || '').replace(/\s+/g, ' ').trim(),
+                        download: document.getElementById('updateDownloadBtn')?.textContent || ''
+                      }))()");
+                    var portableBanner = JsonNode.Parse(JsonSerializer.Deserialize<string>(portableBannerJson)!)!.AsObject();
+                    if (!portableBanner["banner"]!.GetValue<string>().Contains("便携包", StringComparison.Ordinal)
+                        || !portableBanner["download"]!.GetValue<string>().Contains("下载更新", StringComparison.Ordinal))
+                        throw new InvalidOperationException("Portable update banner must use the portable asset copy: " + portableBannerJson);
+                    core.PostWebMessageAsJson(JsonSerializer.Serialize(new
+                    {
+                        evt = "update.progress",
+                        data = new { tag = "v0.4.9.1", phase = "done", downloaded = 63_948_208L, total = 63_948_208L, path = @"C:\Temp\WuwatappoNative-0.4.9.1-portable.zip" },
+                    }));
+                    await Task.Delay(500);
+                    string portableReadyJson = await core.ExecuteScriptAsync(
+                        "document.getElementById('updateInstallBtn')?.textContent || ''");
+                    if (!JsonSerializer.Deserialize<string>(portableReadyJson)!.Contains("立即安装", StringComparison.Ordinal))
+                        throw new InvalidOperationException("Portable download completion must offer install: " + portableReadyJson);
+                    await core.ExecuteScriptAsync("document.getElementById('updateInstallBtn')?.click()");
+                    await Task.Delay(400);
+                    string portableModalJson = await core.ExecuteScriptAsync(@"
+                      (() => JSON.stringify({
+                        title: document.querySelector('#modalHost .about-title')?.textContent || '',
+                        confirm: document.getElementById('updateInstallConfirm')?.textContent || ''
+                      }))()");
+                    var portableModal = JsonNode.Parse(JsonSerializer.Deserialize<string>(portableModalJson)!)!.AsObject();
+                    if (!portableModal["title"]!.GetValue<string>().Contains("更新便携版", StringComparison.Ordinal)
+                        || !portableModal["confirm"]!.GetValue<string>().Contains("确认替换并重启", StringComparison.Ordinal))
+                        throw new InvalidOperationException("Portable install modal must confirm replacing and restarting: " + portableModalJson);
+                    int installCallsBefore = _updateInstallCalls;
+                    await core.ExecuteScriptAsync("document.getElementById('updateInstallConfirm')?.click()");
+                    await Task.Delay(400);
+                    if (_updateInstallCalls != installCallsBefore + 1)
+                        throw new InvalidOperationException("Portable install confirm must call update.install exactly once: " + _updateInstallCalls);
+                    var portableReadOnlyBoot = updateBoot.DeepClone().AsObject();
+                    portableReadOnlyBoot["install"] = new JsonObject { ["mode"] = "portable", ["canAutoInstall"] = false };
+                    core.PostWebMessageAsJson(JsonSerializer.Serialize(new { evt = "boot", data = portableReadOnlyBoot }));
+                    await Task.Delay(200);
+                    core.PostWebMessageAsJson(JsonSerializer.Serialize(new { evt = "update", data = portableReadOnlyBoot["update"] }));
+                    await Task.Delay(500);
+                    string revealJson = await core.ExecuteScriptAsync(@"
+                      (() => JSON.stringify({
+                        reveal: document.getElementById('updateRevealBtn')?.textContent || '',
+                        install: !!document.getElementById('updateInstallBtn')
+                      }))()");
+                    var revealState = JsonNode.Parse(JsonSerializer.Deserialize<string>(revealJson)!)!.AsObject();
+                    if (!revealState["reveal"]!.GetValue<string>().Contains("打开所在文件夹", StringComparison.Ordinal)
+                        || revealState["install"]!.GetValue<bool>())
+                        throw new InvalidOperationException("Read-only portable directory must offer reveal instead of auto install: " + revealJson);
+                    await core.ExecuteScriptAsync("document.getElementById('updateRevealBtn')?.click()");
+                    await Task.Delay(300);
+                    if (_updateRevealCalls != 1)
+                        throw new InvalidOperationException("Reveal button must call update.reveal exactly once: " + _updateRevealCalls);
+                    Console.WriteLine("PASS: portable update uses the portable asset, confirms replace-and-restart and falls back to reveal when not writable.");
+
                     // 首次进入拒绝后隐藏入口，设置里可重新启用。
                     var consentLoaded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                     core.NavigationCompleted += (_, ev) => consentLoaded.TrySetResult(ev.IsSuccess);
@@ -1975,6 +2047,34 @@ internal static class Program
                         || zhStatic["theme"]!.GetValue<string>() != "主题设置")
                         throw new InvalidOperationException("i18n static title/aria did not round-trip back to Chinese: " + roundTripJson);
                     Console.WriteLine("PASS: English/Japanese i18n preview translates navigation, page title and settings groups.");
+
+                    // OBS 采集页与快捷键列表共享同一个 capture 绑定：在任一输入框录制后两处同步显示。
+                    string obsHotkeyJson = await core.ExecuteScriptAsync(@"
+                      (() => {
+                        document.querySelector('.settings-card[data-page=""obs""]')?.click();
+                        const inputs = [...document.querySelectorAll('[data-hotkey=""capture""]')];
+                        const obs = inputs.find(el => !!el.closest('[data-section-id=""obs""]'));
+                        const list = inputs.find(el => !el.closest('[data-section-id=""obs""]'));
+                        if (!obs || !list) return JSON.stringify({ count: inputs.length });
+                        obs.focus();
+                        obs.dispatchEvent(new KeyboardEvent('keydown', { key: 'F6', code: 'F6', bubbles: true }));
+                        return JSON.stringify({
+                          count: inputs.length,
+                          obsValue: obs.dataset.value,
+                          listValue: list.dataset.value,
+                          obsShown: obs.value,
+                          listShown: list.value
+                        });
+                      })()");
+                    var obsHotkey = JsonNode.Parse(JsonSerializer.Deserialize<string>(obsHotkeyJson)!)!.AsObject();
+                    if (obsHotkey["count"]?.GetValue<int>() != 2
+                        || obsHotkey["obsValue"]?.GetValue<string>() != "F6"
+                        || obsHotkey["listValue"]?.GetValue<string>() != "F6"
+                        || obsHotkey["obsShown"]?.GetValue<string>() != "F6"
+                        || obsHotkey["listShown"]?.GetValue<string>() != "F6")
+                        throw new InvalidOperationException("OBS capture hotkey must stay in sync with the shortcuts list: " + obsHotkeyJson);
+                    await Task.Delay(500);
+                    Console.WriteLine("PASS: OBS capture hotkey row stays in sync with the shortcuts list.");
                     Console.WriteLine("screenshot=" + output);
                     form.Close();
                 }
@@ -2260,6 +2360,13 @@ internal static class Program
                             ["digest"] = "sha256:0000000000000000000000000000000000000000000000000000000000000000",
                             ["size"] = 65_112_005L,
                         },
+                        ["portable"] = new JsonObject
+                        {
+                            ["name"] = "WuwatappoNative-0.4.9.1-portable.zip",
+                            ["url"] = "https://example.invalid/WuwatappoNative-0.4.9.1-portable.zip",
+                            ["digest"] = "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                            ["size"] = 63_948_208L,
+                        },
                         ["entries"] = new JsonArray(),
                     },
                 };
@@ -2271,6 +2378,9 @@ internal static class Program
             case "update.install":
                 _updateInstallCalls++;
                 return new JsonObject { ["started"] = true, ["path"] = @"C:\Temp\WuwatappoNative-0.4.9.1-Setup.exe" };
+            case "update.reveal":
+                _updateRevealCalls++;
+                return new JsonObject { ["revealed"] = true };
             case "app.exit":
                 _appExitCalls++;
                 return true;

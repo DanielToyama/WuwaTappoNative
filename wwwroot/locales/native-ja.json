@@ -245,5 +245,7 @@
   "widgets.http": "モジュールのサービスから HTTP {0} が返されました。",
   "widgets.unavailable": "モジュールに接続できません。ローカルサービスの起動状況と URL を確認してください。",
   "widgets.timeout": "モジュールが 10 秒以内に応答しませんでした。",
-  "region.switching": "{0}に切り替えています…"
+  "region.switching": "{0}に切り替えています…",
+  "update.portableApplyTitle": "Wuwatappo Native の更新",
+  "update.portableApplyFailed": "ポータブル版の更新を適用できませんでした。元のプログラムは保持されています。Wuwatappo Native を開き直してください。"
 }

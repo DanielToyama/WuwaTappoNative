@@ -511,7 +511,7 @@
             setTimeout(() => emit({ tag, phase: 'verifying', downloaded: total, total, message: '正在校验 SHA-256…' }), 350 * 6);
             setTimeout(() => emit({ tag, phase: 'done', downloaded: total, total, path: 'C:\\Preview\\WuwatappoNative-0.4.9.1-Setup.exe', message: '下载完成' }), 350 * 7);
           }
-          else if (msg.cmd === 'update.cancel' || msg.cmd === 'update.install') {
+          else if (msg.cmd === 'update.cancel' || msg.cmd === 'update.install' || msg.cmd === 'update.reveal') {
             reply({ ok: true });
           }
           else if (msg.cmd === 'compatibility.check') {

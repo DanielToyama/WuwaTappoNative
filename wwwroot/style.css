@@ -1505,6 +1505,11 @@ body.theme-has-bg .modal-actions { background-color: color-mix(in srgb, var(--cr
 /* 上赛季结算弹窗：标题与操作区固定，中间内容区独立滚动，不带动页面。 */
 .modal.leaderboard-last-modal { width: min(680px, calc(100vw - 32px)); }
 .leaderboard-last-dialog { max-height: calc(100vh - 140px); overflow: hidden; }
+/* 该弹窗信息密度高，背景图主题下也保持近乎不透明的底色，避免透出背后文字影响阅读。 */
+body.theme-has-bg .modal.leaderboard-last-modal,
+body.theme-has-bg .modal.leaderboard-last-modal .modal-actions {
+  background-color: color-mix(in srgb, var(--cream-2) 96%, transparent);
+}
 
 /* 必须更新弹窗（当前版本命中停机规则）：不可关闭，更新 / 退出是仅有的出口 */
 .modal.update-required-modal { width: min(560px, calc(100vw - 32px)); border-color: #e0a06a; }

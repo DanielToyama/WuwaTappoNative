@@ -52,6 +52,7 @@ public sealed class PanelWindow : Form
     CancellationTokenSource _updateDownloadCts;
     string _updateDownloadPath = "";
     string _updateDownloadTag = "";
+    string _updateDownloadDigest = "";
     bool _updateDownloading;
     bool _updateInstalling;
     DateTimeOffset _ownedAssetsAt = DateTimeOffset.MinValue;
@@ -89,6 +90,7 @@ public sealed class PanelWindow : Form
         // 拒绝/强制断开/断线以前只进托盘；面板房间页也要立即显示持久错误和重试入口。
         app.Room.JoinRejected += OnRoomJoinRejected;
         app.Room.RoomNotice += OnRoomNotice;
+        app.Room.RoomActionFailed += OnRoomActionFailed;
         app.Room.ForcedDisconnect += OnRoomForcedDisconnect;
         app.Room.SocketClosed += OnRoomSocketClosed;
         app.Auth.Changed += OnAuthChanged;
@@ -104,6 +106,13 @@ public sealed class PanelWindow : Form
     {
         if (string.IsNullOrWhiteSpace(message)) return;
         Push("toast", new { text = message, kind = "info" });
+        Push("room", _app.RoomState());
+    });
+
+    void OnRoomActionFailed(string message) => Safe(() =>
+    {
+        if (string.IsNullOrWhiteSpace(message)) return;
+        Push("toast", new { text = message, kind = "err" });
         Push("room", _app.RoomState());
     });
 
@@ -148,6 +157,7 @@ public sealed class PanelWindow : Form
         try { _app.Room.RosterChanged -= QueuePushRoom; } catch { }
         try { _app.Room.JoinRejected -= OnRoomJoinRejected; } catch { }
         try { _app.Room.RoomNotice -= OnRoomNotice; } catch { }
+        try { _app.Room.RoomActionFailed -= OnRoomActionFailed; } catch { }
         try { _app.Room.ForcedDisconnect -= OnRoomForcedDisconnect; } catch { }
         try { _app.Room.SocketClosed -= OnRoomSocketClosed; } catch { }
         try { _app.Auth.Changed -= OnAuthChanged; } catch { }
@@ -689,6 +699,11 @@ public sealed class PanelWindow : Form
         leaderboard = _app.Leaderboard.BootPayload(),
         serverchan = _app.ServerChan.BootPayload(),
         update = _updateInfo,
+        install = new
+        {
+            mode = InstallModeDetector.ModeName,
+            canAutoInstall = InstallModeDetector.CanAutoInstall,
+        },
         compatibility = _app.Compatibility,
         announcements = _app.Announcements.Visible,
         announcementHistory = _app.Announcements.All,
@@ -784,6 +799,7 @@ public sealed class PanelWindow : Form
             runAsAdmin = _app.Cfg.RunAsAdmin,
             gameModeRules = _app.Cfg.GameModeRules,
             autoGameModeOnFullscreen = _app.Cfg.AutoGameModeOnFullscreen,
+            gameModeFullscreenDelaySeconds = _app.Cfg.GameModeFullscreenDelaySeconds,
             gameModeCustomEnabled = _app.Cfg.GameModeCustomEnabled,
             gameModeHideOtherPets = _app.Cfg.GameModeHideOtherPets,
             gameModeOpacity = _app.Cfg.GameModeOpacity,
@@ -2056,6 +2072,10 @@ public sealed class PanelWindow : Form
                         case "autoGameModeOnFullscreen":
                             cfg.AutoGameModeOnFullscreen = ApiClient.ReadBool(kv.Value);
                             break;
+                        case "gameModeFullscreenDelaySeconds":
+                            cfg.GameModeFullscreenDelaySeconds = GameModeRules.NormalizeFullscreenDelay(
+                                (int)Math.Clamp(ApiClient.ReadLong(kv.Value), 0, 1000));
+                            break;
                         case "gameModeCustomEnabled": cfg.GameModeCustomEnabled = ApiClient.ReadBool(kv.Value); break;
                         case "gameModeHideOtherPets": cfg.GameModeHideOtherPets = ApiClient.ReadBool(kv.Value); break;
                         case "gameModeClickThrough": cfg.GameModeClickThrough = ApiClient.ReadBool(kv.Value); break;
@@ -2537,39 +2557,90 @@ public sealed class PanelWindow : Form
             {
                 if (_updateDownloading) return new { started = true, already = true };
                 var info = _updateInfo;
-                if (info?.Installer == null)
-                    throw new ApiException(-1, "当前发布没有可自动下载的安装包，请手动前往 Release");
+                // 便携版只下载 portable zip 并自替换；安装版才下载 Setup，互不混用。
+                bool portable = InstallModeDetector.Current == UpdateInstallKind.Portable;
+                var asset = portable ? info?.Portable : info?.Installer;
+                if (asset == null)
+                    throw new ApiException(-1, portable
+                        ? "当前发布没有可自动下载的便携包，请手动前往 Release 下载"
+                        : "当前发布没有可自动下载的安装包，请手动前往 Release");
                 string source = cfg.UpdateDownloadSource;
                 string proxy = cfg.UpdateUseProxy ? cfg.UpdateHttpProxy : null;
                 string tag = info.Tag;
-                var installer = info.Installer;
                 _updateDownloading = true;
                 _updateDownloadPath = "";
                 _updateDownloadTag = tag;
+                _updateDownloadDigest = asset.Digest ?? "";
                 _updateDownloadCts = new CancellationTokenSource();
                 var token = _updateDownloadCts.Token;
-                _ = Task.Run(() => DownloadUpdateAsync(installer, tag, source, proxy, token));
-                return new { started = true, tag, source };
+                _ = Task.Run(() => DownloadUpdateAsync(asset, tag, source, proxy, token));
+                return new { started = true, tag, source, portable };
             }
 
             case "update.cancel":
                 _updateDownloadCts?.Cancel();
                 return new { cancelled = true };
 
+            case "update.reveal":
+            {
+                // 便携版目录不可写时，下载完成后在资源管理器里定位更新包，方便手动替换。
+                string path = _updateDownloadPath;
+                if (string.IsNullOrEmpty(path) || !File.Exists(path))
+                    throw new ApiException(-1, "还没有下载更新包");
+                Process.Start(new ProcessStartInfo("explorer.exe", "/select,\"" + path + "\""));
+                return new { revealed = true };
+            }
+
             case "update.install":
             {
                 if (_updateInstalling)
                     return new { started = true, already = true };
                 var info = _updateInfo;
-                if (info?.Installer == null || string.IsNullOrEmpty(_updateDownloadPath))
-                    throw new ApiException(-1, "请先下载更新安装包");
+                bool portable = InstallModeDetector.Current == UpdateInstallKind.Portable;
+                if (string.IsNullOrEmpty(_updateDownloadPath) || info == null)
+                    throw new ApiException(-1, portable ? "请先下载便携版更新包" : "请先下载更新安装包");
                 if (!string.Equals(_updateDownloadTag, info.Tag, StringComparison.Ordinal))
-                    throw new ApiException(-1, "下载的安装包与当前版本不匹配，请重新下载");
-                if (!UpdateDownloader.VerifyFile(_updateDownloadPath, info.Installer.Digest, out string actual))
+                    throw new ApiException(-1, "下载的更新包与当前版本不匹配，请重新下载");
+                string digest = !string.IsNullOrEmpty(_updateDownloadDigest)
+                    ? _updateDownloadDigest
+                    : (portable ? info.Portable?.Digest : info.Installer?.Digest) ?? "";
+                if (!UpdateDownloader.VerifyFile(_updateDownloadPath, digest, out string actual))
                 {
                     try { File.Delete(_updateDownloadPath); } catch { }
-                    throw new ApiException(-1, "安装包 SHA-256 校验失败，已删除，请重新下载（实际 " + actual + "）");
+                    throw new ApiException(-1, "更新包 SHA-256 校验失败，已删除，请重新下载（实际 " + actual + "）");
                 }
+
+                if (portable)
+                {
+                    string targetExe = InstallModeDetector.ResolveExePath();
+                    if (!InstallModeDetector.CanAutoInstallFresh())
+                        throw new ApiException(-1, "便携版所在目录不可写，无法自动替换；请把程序移到可写目录后重试，或手动解压已下载的便携包");
+                    _updateInstalling = true;
+                    try
+                    {
+                        // 只取 zip 内唯一的 WuwatappoNative.exe 暂存并校验，再由它替换当前 exe。
+                        string stagedExe = PortableUpdatePackage.ExtractStagedExe(_updateDownloadPath, targetExe);
+                        PortableUpdateApplier.Launch(stagedExe, targetExe);
+                        Log.Write("已启动便携版更新助手 " + stagedExe + " -> " + targetExe);
+                        // 先让本次响应返回页面，再走与“退出程序”相同的关闭路径，由助手等待本进程退出后替换。
+                        string downloadedPath = _updateDownloadPath;
+                        _ = Task.Run(async () =>
+                        {
+                            await Task.Delay(350).ConfigureAwait(false);
+                            try { _app.ExitFromPanel(); } catch { }
+                        });
+                        return new { started = true, portable = true, path = downloadedPath };
+                    }
+                    catch (Exception ex)
+                    {
+                        _updateInstalling = false;
+                        if (ex is ApiException) throw;
+                        throw new ApiException(-1, ex.Message);
+                    }
+                }
+
+                if (info.Installer == null)
+                    throw new ApiException(-1, "当前发布没有可自动下载的安装包，请手动前往 Release");
                 _updateInstalling = true;
                 try
                 {

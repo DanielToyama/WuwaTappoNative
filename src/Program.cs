@@ -21,6 +21,14 @@ static class Program
             ControllerBridgeHost.Run(args[1]);
             return;
         }
+        // 便携版自替换助手：必须放在单实例检查之前，否则会被正在运行的旧实例挡下。
+        if (PortableUpdateApplier.IsApplyInvocation(args))
+        {
+            Paths.EnsureDirs();
+            Log.Init(args);
+            PortableUpdateApplier.Run(args);
+            return;
+        }
         Paths.EnsureDirs();
         Log.Init(args);
         OfficialTokenReader.CleanupStaleDumps();
@@ -91,11 +99,12 @@ static class Program
             if (string.IsNullOrWhiteSpace(current))
                 current = assembly.GetName().Version?.ToString() ?? "";
             int deleted = UpdateCacheCleaner.CleanupObsoleteInstallers(Paths.UpdatesDir, current);
-            if (deleted > 0) Log.Write($"已清理 {deleted} 个旧版安装包");
+            deleted += UpdateCacheCleaner.CleanupStaleDownloads(Paths.UpdatesDir);
+            if (deleted > 0) Log.Write($"已清理 {deleted} 个旧版更新包/临时文件");
         }
         catch (Exception ex)
         {
-            Log.Write("清理旧版安装包失败：" + ex.Message);
+            Log.Write("清理旧版更新包失败：" + ex.Message);
         }
     }
 

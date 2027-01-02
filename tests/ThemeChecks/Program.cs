@@ -55,6 +55,7 @@ internal static class Program
             CheckUpdateVersionOrdering();
             CheckUpdateFailureHandling();
             CheckUpdateCacheCleanup();
+            CheckPortableUpdateSafety();
             CheckBundleCacheCleanup();
             CheckReleaseNotesLocalization();
             CheckControllerProtocolExtensionWiring();
@@ -2558,13 +2559,30 @@ internal static class Program
                File.Exists(Path.Combine(dir, "WuwatappoNative-latest-Setup.exe")),
             "An unparseable Setup filename must be preserved without blocking older cleanup.");
 
-        dir = CreateUpdateCacheCase("other-files",
+        dir = CreateUpdateCacheCase("portable-old",
             "other.exe",
-            "WuwatappoNative-0.3.6-portable.zip");
-        Assert(UpdateCacheCleaner.CleanupObsoleteInstallers(dir, "0.3.7") == 0 &&
+            "WuwatappoNative-0.3.6-portable.zip",
+            "WuwatappoNative-0.3.7-portable.zip",
+            "WuwatappoNative-0.3.6-other.zip");
+        Assert(UpdateCacheCleaner.CleanupObsoleteInstallers(dir, "0.3.7") == 1 &&
+               !File.Exists(Path.Combine(dir, "WuwatappoNative-0.3.6-portable.zip")) &&
+               File.Exists(Path.Combine(dir, "WuwatappoNative-0.3.7-portable.zip")) &&
                File.Exists(Path.Combine(dir, "other.exe")) &&
-               File.Exists(Path.Combine(dir, "WuwatappoNative-0.3.6-portable.zip")),
-            "Non-Setup files must not be treated as installer packages.");
+               File.Exists(Path.Combine(dir, "WuwatappoNative-0.3.6-other.zip")),
+            "Older portable packages must be deleted while current packages and unrelated files are kept.");
+
+        dir = CreateUpdateCacheCase("stale-downloads",
+            "WuwatappoNative-0.3.7-portable.zip.part",
+            "notes.part",
+            "other.part");
+        Directory.CreateDirectory(Path.Combine(dir, "portable-stage-old"));
+        File.WriteAllText(Path.Combine(dir, "portable-stage-old", "WuwatappoNative.exe"), "test");
+        Directory.CreateDirectory(Path.Combine(dir, "unrelated-dir"));
+        Assert(UpdateCacheCleaner.CleanupStaleDownloads(dir) == 4 &&
+               !Directory.Exists(Path.Combine(dir, "portable-stage-old")) &&
+               Directory.Exists(Path.Combine(dir, "unrelated-dir")) &&
+               !File.Exists(Path.Combine(dir, "WuwatappoNative-0.3.7-portable.zip.part")),
+            "Stale .part files and portable-stage directories must be cleaned without touching unrelated folders.");
 
         dir = CreateUpdateCacheCase("invalid-current", "WuwatappoNative-0.3.6-Setup.exe");
         Assert(UpdateCacheCleaner.CleanupObsoleteInstallers(dir, "unknown") == 0 &&
@@ -2573,10 +2591,151 @@ internal static class Program
 
         string program = ReadRepoSource("src", "Program.cs");
         Assert(program.Contains("CleanupObsoleteUpdatePackages();", StringComparison.Ordinal) &&
-               program.Contains("UpdateCacheCleaner.CleanupObsoleteInstallers(Paths.UpdatesDir, current)", StringComparison.Ordinal),
+               program.Contains("UpdateCacheCleaner.CleanupObsoleteInstallers(Paths.UpdatesDir, current)", StringComparison.Ordinal) &&
+               program.Contains("UpdateCacheCleaner.CleanupStaleDownloads(Paths.UpdatesDir)", StringComparison.Ordinal),
             "Startup must invoke the update-cache cleanup after the single-instance gate.");
 
-        Console.WriteLine("PASS: obsolete update installers are removed while current, newer and unknown packages are kept.");
+        Console.WriteLine("PASS: obsolete update packages are removed while current, newer and unknown packages are kept.");
+    }
+
+    static void CheckPortableUpdateSafety()
+    {
+        // 安装版/便携版识别：注册表安装目录或目录内有 unins*.exe 即安装版，其余按便携版。
+        string installedDir = Path.Combine(_root, "installed-mode");
+        Directory.CreateDirectory(installedDir);
+        string installedExe = Path.Combine(installedDir, "WuwatappoNative.exe");
+        File.WriteAllText(installedExe, "test");
+        Assert(InstallModeDetector.Detect(installedExe, new[] { installedDir.ToUpperInvariant() + "\\" }) == UpdateInstallKind.Installed,
+            "An exe under the registered InstallLocation must be treated as installed.");
+
+        string uninstallerDir = Path.Combine(_root, "uninstaller-mode");
+        Directory.CreateDirectory(uninstallerDir);
+        string uninstallerExe = Path.Combine(uninstallerDir, "WuwatappoNative.exe");
+        File.WriteAllText(uninstallerExe, "test");
+        Assert(InstallModeDetector.Detect(uninstallerExe, Array.Empty<string>()) == UpdateInstallKind.Portable,
+            "A directory without uninstaller or registry entry starts as portable.");
+        File.WriteAllText(Path.Combine(uninstallerDir, "unins000.exe"), "test");
+        Assert(InstallModeDetector.Detect(uninstallerExe, Array.Empty<string>()) == UpdateInstallKind.Installed,
+            "A directory containing unins*.exe must be treated as installed.");
+
+        string portableDir = Path.Combine(_root, "portable-mode");
+        Directory.CreateDirectory(portableDir);
+        string portableExe = Path.Combine(portableDir, "WuwatappoNative.exe");
+        File.WriteAllText(portableExe, "test");
+        Assert(InstallModeDetector.Detect(portableExe, new[] { installedDir }) == UpdateInstallKind.Portable,
+            "An exe outside any install location without uninstaller must be treated as portable.");
+        Assert(InstallModeDetector.Detect("", null) == UpdateInstallKind.Installed,
+            "An unknown exe path must fall back to installed mode for safety.");
+        Assert(InstallModeDetector.IsDirectoryWritable(portableDir) &&
+               !InstallModeDetector.IsDirectoryWritable(Path.Combine(_root, "missing-dir")),
+            "Writable probing must only succeed for existing writable directories.");
+
+        // 资产选择：便携版只认本程序 *-portable.zip，安装版只认 Setup。
+        var assets = new System.Collections.Generic.List<ReleaseAsset>
+        {
+            new ReleaseAsset { Name = "WuwatappoNative-0.4.9.1-Setup.exe", Url = "https://example.invalid/setup" },
+            new ReleaseAsset { Name = "WuwatappoNative-0.4.9.1-portable.zip", Url = "https://example.invalid/portable" },
+            new ReleaseAsset { Name = "WuwatappoNativeTokenExtractor-1.1.2-x64.zip", Url = "https://example.invalid/token" },
+            new ReleaseAsset { Name = "other-portable.zip", Url = "https://example.invalid/other" },
+        };
+        Assert(UpdateChecker.SelectPortable(assets)?.Name == "WuwatappoNative-0.4.9.1-portable.zip",
+            "Portable asset selection must only pick the app's own *-portable.zip.");
+        Assert(UpdateChecker.SelectInstaller(assets)?.Name == "WuwatappoNative-0.4.9.1-Setup.exe",
+            "Installer asset selection must keep picking Setup.exe.");
+        Assert(UpdateChecker.SelectPortable(new System.Collections.Generic.List<ReleaseAsset> {
+                   new ReleaseAsset { Name = "WuwatappoNative-0.4.9.1-Setup.exe", Url = "https://example.invalid/setup" }
+               }) == null,
+            "Portable selection must never fall back to a Setup installer.");
+
+        // 便携包解包只接受根目录唯一的 WuwatappoNative.exe，带路径或重复项一律拒绝。
+        string zipDir = Path.Combine(_root, "portable-zips");
+        Directory.CreateDirectory(zipDir);
+        string goodZip = Path.Combine(zipDir, "good.zip");
+        using (var archive = System.IO.Compression.ZipFile.Open(goodZip, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            using var writer = new StreamWriter(archive.CreateEntry("WuwatappoNative.exe").Open());
+            writer.Write("exe");
+        }
+        using (var archive = System.IO.Compression.ZipFile.OpenRead(goodZip))
+        {
+            var entry = PortableUpdatePackage.FindPayloadEntry(archive);
+            Assert(entry != null && entry.FullName == "WuwatappoNative.exe",
+                "A portable zip with the root WuwatappoNative.exe must be accepted.");
+        }
+
+        string nestedZip = Path.Combine(zipDir, "nested.zip");
+        using (var archive = System.IO.Compression.ZipFile.Open(nestedZip, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            using var writer = new StreamWriter(archive.CreateEntry("sub/WuwatappoNative.exe").Open());
+            writer.Write("exe");
+        }
+        using (var archive = System.IO.Compression.ZipFile.OpenRead(nestedZip))
+        {
+            Assert(PortableUpdatePackage.FindPayloadEntry(archive) == null,
+                "A nested WuwatappoNative.exe must not be accepted as the payload.");
+        }
+
+        string duplicateZip = Path.Combine(zipDir, "duplicate.zip");
+        using (var archive = System.IO.Compression.ZipFile.Open(duplicateZip, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            using (var writer = new StreamWriter(archive.CreateEntry("WuwatappoNative.exe").Open())) writer.Write("a");
+            using (var writer = new StreamWriter(archive.CreateEntry("WuwatappoNative.exe").Open())) writer.Write("b");
+        }
+        bool duplicateRejected = false;
+        try
+        {
+            using var archive = System.IO.Compression.ZipFile.OpenRead(duplicateZip);
+            PortableUpdatePackage.FindPayloadEntry(archive);
+        }
+        catch (UpdateDownloadException) { duplicateRejected = true; }
+        Assert(duplicateRejected, "A portable zip with duplicate payload entries must be rejected.");
+
+        Assert(PortableUpdatePackage.TryParseFileVersion("0.4.10.3", out var parsedVersion) &&
+               parsedVersion == new Version(0, 4, 10, 3) &&
+               !PortableUpdatePackage.TryParseFileVersion("unknown", out _),
+            "File version parsing must handle numeric versions and reject invalid input.");
+
+        // 自替换助手的安全护栏：目标必须是同名程序且版本更高，绝不替换其他文件或链接。
+        string helperSelf = Path.Combine(portableDir, "WuwatappoNative.exe");
+        bool wrongNameRejected = false;
+        try { PortableUpdateApplier.ValidateTarget(helperSelf, Path.Combine(installedDir, "other.exe")); }
+        catch (InvalidOperationException) { wrongNameRejected = true; }
+        Assert(wrongNameRejected, "The portable applier must reject targets that are not WuwatappoNative.exe.");
+
+        bool sameDirRejected = false;
+        try { PortableUpdateApplier.ValidateTarget(helperSelf, Path.Combine(portableDir, "WuwatappoNative.exe")); }
+        catch (InvalidOperationException) { sameDirRejected = true; }
+        Assert(sameDirRejected, "The portable applier must reject a target in the same directory as the staged helper.");
+
+        bool sameVersionRejected = false;
+        try { PortableUpdateApplier.ValidateTarget(helperSelf, installedExe); }
+        catch (InvalidOperationException) { sameVersionRejected = true; }
+        Assert(sameVersionRejected, "The portable applier must reject replacing with a non-higher version or invalid app metadata.");
+
+        // 接线：前端按 install.mode 选资产并给出便携版文案；原生层按模式下载/安装。
+        string app = ReadRepoSource("wwwroot", "app.js");
+        string i18n = ReadRepoSource("wwwroot", "i18n.js");
+        string panel = ReadRepoSource("src", "Ui", "PanelWindow.cs");
+        string program = ReadRepoSource("src", "Program.cs");
+        Assert(app.Contains("function isPortableInstall()", StringComparison.Ordinal) &&
+               app.Contains("function updateAssetFor(u)", StringComparison.Ordinal) &&
+               app.Contains("u.portable || u.Portable", StringComparison.Ordinal) &&
+               app.Contains("call('update.reveal')", StringComparison.Ordinal),
+            "The panel must select the portable asset for portable builds and offer manual reveal.");
+        foreach (string key in new[] { "update.portableSize", "update.noPortable", "update.revealPackage", "update.portableConfirm", "updateRequired.portableConfirm" })
+            Assert(Regex.Matches(i18n, Regex.Escape("'" + key + "'")).Count == 2, "i18n must define " + key + " in en and ja.");
+        Assert(panel.Contains("InstallModeDetector.Current == UpdateInstallKind.Portable", StringComparison.Ordinal) &&
+               panel.Contains("PortableUpdatePackage.ExtractStagedExe(_updateDownloadPath, targetExe)", StringComparison.Ordinal) &&
+               panel.Contains("PortableUpdateApplier.Launch(stagedExe, targetExe)", StringComparison.Ordinal) &&
+               panel.Contains("install = new", StringComparison.Ordinal) &&
+               panel.Contains("case \"update.reveal\":", StringComparison.Ordinal),
+            "PanelWindow must branch update download/install by install mode and expose reveal.");
+        Assert(program.Contains("PortableUpdateApplier.IsApplyInvocation(args)", StringComparison.Ordinal) &&
+               program.IndexOf("PortableUpdateApplier.IsApplyInvocation(args)", StringComparison.Ordinal) <
+               program.IndexOf("SingleInstance.Acquire()", StringComparison.Ordinal),
+            "The apply-update helper must run before the single-instance gate.");
+
+        Console.WriteLine("PASS: portable/installed detection, portable asset selection, staged zip validation and self-replace guards.");
     }
 
     static string CreateUpdateCacheCase(string name, params string[] files)
@@ -2862,8 +3021,16 @@ internal static class Program
             "Valid count/limit/active_device_id must be preserved.");
         Assert(DeviceLimitPayload.Parse(JsonNode.Parse("""{ "devices": [{ "device_id": "" }] }""")) == null,
             "A list whose rows are all invalid must be rejected.");
+        Assert(DeviceLimitPayload.Parse(JsonNode.Parse("""{ "devices": [] }""")) == null,
+            "Empty device list must be rejected like official parseLoginDeviceLimit.");
         Assert(DeviceLimitPayload.Parse(JsonNode.Parse("""{ "nope": true }""")) == null,
             "Non-device payload must be rejected.");
+        var trimmed = DeviceLimitPayload.Parse(JsonNode.Parse("""
+        { "devices": [{ "device_id": " dev-a ", "device_name": " PC ", "platform": " windows " }], "active_device_id": " dev-a ", "kick_ticket": " tk " }
+        """));
+        Assert(trimmed != null && trimmed.Devices[0].DeviceId == "dev-a" && trimmed.Devices[0].DeviceName == "PC"
+               && trimmed.Devices[0].Platform == "windows" && trimmed.ActiveDeviceId == "dev-a" && trimmed.KickTicket == "tk",
+            "Device list strings must be trimmed like official readText.");
 
         long now = 1_760_000_000_000L;
         string validActivate = """{ "token": "tok", "is_active": 1, "device_id": "dev-a", "active_device_id": "dev-a", "expire_time": 1760000010000 }""";
@@ -2932,6 +3099,12 @@ internal static class Program
         Assert(sleepIndex > 0 && takeoverIndex > sleepIndex, "fd 90003 must be handled separately from 90002 takeover.");
         string app = ReadRepoSource("wwwroot", "app.js");
         Assert(!app.Contains("scrollIntoView(", StringComparison.Ordinal), "Frontend must not use scrollIntoView.");
+        string i18n = ReadRepoSource("wwwroot", "i18n.js");
+        Assert(app.Contains("String(d.getFullYear()).padStart(4, '0')", StringComparison.Ordinal)
+               && app.Contains("<div class=\"device-meta\">${esc(deviceLastActiveText(d.lastActiveAt))}</div>", StringComparison.Ordinal)
+               && !app.Contains("devices.loginTime", StringComparison.Ordinal)
+               && !i18n.Contains("devices.loginTime", StringComparison.Ordinal),
+            "Device list must render only the official YYYY-MM-DD HH:mm:ss time like official DeviceLimit.");
         string en = ReadRepoSource("wwwroot", "locales", "native-en.json");
         string ja = ReadRepoSource("wwwroot", "locales", "native-ja.json");
         foreach (string key in new[] { "api.code.12001", "api.code.12006", "api.code.90003", "auth.pause.sleeping", "auth.msg.sleeping", "notify.deviceSleeping", "room.forcedSleeping" })
@@ -4218,12 +4391,31 @@ internal static class Program
         Assert(!FullscreenDetector.Covers(100, 100, 1820, 980, 0, 0, 1920, 1080),
             "A normal window must not be treated as fullscreen.");
 
+        // 全屏进入延迟：0–30 秒钳制；未满延迟不算命中，满延迟或 0 秒立即命中，不在全屏（since=0）永远不命中。
+        Assert(GameModeRules.NormalizeFullscreenDelay(-3) == 0 &&
+               GameModeRules.NormalizeFullscreenDelay(5) == 5 &&
+               GameModeRules.NormalizeFullscreenDelay(45) == 30 &&
+               GameModeRules.FullscreenDelayMs(99) == 30_000L,
+            "Fullscreen game-mode delay must be clamped to 0–30 seconds.");
+        Assert(!GameModeRules.FullscreenDelaySatisfied(10_000, 14_999, 5) &&
+               GameModeRules.FullscreenDelaySatisfied(10_000, 15_000, 5) &&
+               GameModeRules.FullscreenDelaySatisfied(10_000, 10_000, 0) &&
+               !GameModeRules.FullscreenDelaySatisfied(0, 10_000, 0),
+            "Fullscreen must stay foreground for the full delay before game mode can start.");
+        ConfigStore.Save(new Settings { GameModeFullscreenDelaySeconds = 45 });
+        Assert(ConfigStore.Load().GameModeFullscreenDelaySeconds == 30,
+            "Persisted fullscreen delay must be clamped on load.");
+
         string app = ReadRepoSource("src", "App.cs");
         string menu = ReadRepoSource("src", "Pet", "PetContextMenu.cs");
         string remote = ReadRepoSource("src", "Pet", "RemoteCatWindow.cs");
         Assert(app.Contains("IsForegroundFullscreen", StringComparison.Ordinal)
                 && app.Contains("AutoGameModeOnFullscreen", StringComparison.Ordinal),
             "App must combine foreground fullscreen detection with the auto game-mode setting.");
+        Assert(app.Contains("_gameModeFullscreenSinceMs", StringComparison.Ordinal) &&
+               app.Contains("GameModeRules.FullscreenDelaySatisfied", StringComparison.Ordinal) &&
+               app.Contains("Cfg.GameModeFullscreenDelaySeconds", StringComparison.Ordinal),
+            "Auto game mode must wait for the configured fullscreen delay before entering.");
         Assert(!PetContextMenu.IsOpen,
             "No pet context menu should be registered as open during headless checks.");
         Assert(app.Contains("PetContextMenu.IsOpen", StringComparison.Ordinal) &&
@@ -4251,13 +4443,15 @@ internal static class Program
         Assert(!defaults.GameModeCustomEnabled && defaults.GameModeOpacity == 1.0 &&
                defaults.GameModeClickThrough && defaults.GameModeScale == 1.0 &&
                !defaults.GameModeShowKeyboard && !defaults.GameModeHideBars &&
-               defaults.GameModeKeyBubbles && defaults.GameModeAnimationFps == 60,
+               defaults.GameModeKeyBubbles && defaults.GameModeAnimationFps == 60 &&
+               defaults.GameModeFullscreenDelaySeconds == 5,
             "Game-mode profile must start disabled with safe default values.");
         foreach (string key in new[]
                  {
                      "gameModeCustomEnabled", "gameModeHideOtherPets", "gameModeOpacity",
                      "gameModeClickThrough", "gameModeScale", "gameModeShowKeyboard",
                      "gameModeHideBars", "gameModeKeyBubbles", "gameModeAnimationFps",
+                     "gameModeFullscreenDelaySeconds",
                  })
         {
             Assert(panel.Contains($"case \"{key}\"", StringComparison.Ordinal) &&
@@ -4277,7 +4471,8 @@ internal static class Program
                config.Contains("GameModeShowKeyboard", StringComparison.Ordinal) &&
                config.Contains("GameModeHideBars", StringComparison.Ordinal) &&
                config.Contains("GameModeKeyBubbles", StringComparison.Ordinal) &&
-               config.Contains("GameModeAnimationFps", StringComparison.Ordinal),
+               config.Contains("GameModeAnimationFps", StringComparison.Ordinal) &&
+               config.Contains("GameModeFullscreenDelaySeconds", StringComparison.Ordinal),
             "Settings must persist the full game-mode profile.");
         Assert(app.Contains("Pet.SetAutoGameMode(true)", StringComparison.Ordinal) &&
                app.Contains("Pet.SetAutoGameMode(false)", StringComparison.Ordinal) &&
@@ -4300,6 +4495,11 @@ internal static class Program
                web.Contains("setGameModeFps", StringComparison.Ordinal) &&
                i18n.Contains("settings.window.gameModeCustom.title", StringComparison.Ordinal),
             "Settings UI must expose all game-mode profile controls.");
+        Assert(web.Contains("setGameModeFullscreenDelay", StringComparison.Ordinal) &&
+               web.Contains("min=\"0\" max=\"30\" step=\"1\" value=\"${gameModeDelaySec}\" id=\"setGameModeFullscreenDelay\"", StringComparison.Ordinal) &&
+               Regex.Matches(i18n, Regex.Escape("'settings.window.gameModeCustom.delay.title'")).Count == 2 &&
+               Regex.Matches(i18n, Regex.Escape("'settings.window.gameModeCustom.delay.value'")).Count == 2,
+            "Fullscreen delay must be a 0–30 s slider with English and Japanese labels.");
 
         Console.WriteLine("PASS: fullscreen game mode detection, custom profile and UI wiring.");
     }

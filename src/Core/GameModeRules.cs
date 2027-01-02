@@ -11,6 +11,23 @@ namespace WuwatappoNative.Core;
 public static class GameModeRules
 {
     public const int MaxRules = 32;
+    public const int MaxFullscreenDelaySeconds = 30;
+
+    /// <summary>全屏自动游戏模式的进入延迟（秒）：0–30，0 表示检测到全屏立即进入。</summary>
+    public static int NormalizeFullscreenDelay(int seconds)
+        => Math.Clamp(seconds, 0, MaxFullscreenDelaySeconds);
+
+    /// <summary>延迟换算为毫秒；传入未经过 Normalize 的配置值也安全。</summary>
+    public static long FullscreenDelayMs(int seconds)
+        => NormalizeFullscreenDelay(seconds) * 1000L;
+
+    /// <summary>全屏自 sinceMs 起是否已持续满延迟；sinceMs 为 0 表示当前未处于全屏。</summary>
+    public static bool FullscreenDelaySatisfied(long sinceMs, long nowMs, int delaySeconds)
+    {
+        if (sinceMs <= 0) return false;
+        long delayMs = FullscreenDelayMs(delaySeconds);
+        return delayMs <= 0 || nowMs - sinceMs >= delayMs;
+    }
 
     public static string[] Normalize(IEnumerable<string> values)
     {

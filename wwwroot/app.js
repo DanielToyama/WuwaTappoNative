@@ -2075,12 +2075,14 @@
   }
 
   /* ---------------- 登录设备（官方 1.0.7） ---------------- */
+  // 官方 DeviceLimit 组件格式：YYYY-MM-DD HH:mm:ss（本地时区，补零）；无效时间显示 —。
   function deviceLastActiveText(ts) {
     const n = Number(ts);
     if (!Number.isFinite(n) || n <= 0) return '—';
     const d = new Date(n);
     if (Number.isNaN(d.getTime())) return '—';
-    return d.toLocaleString('zh-CN', { hour12: false });
+    const pad = v => String(v).padStart(2, '0');
+    return `${String(d.getFullYear()).padStart(4, '0')}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
   }
 
   function deviceListModalHtml(data, pendingMode) {
@@ -2097,7 +2099,7 @@
       return `<div class="device-row ${current ? 'current' : ''}" data-device-id="${esc(id)}">
         <div class="device-main">
           <div class="device-name">${esc(name)}${current ? `<span class="device-current-tag">${tr('devices.current', '本设备')}</span>` : ''}</div>
-          <div class="device-meta">${esc(String(d.platform || '—'))} · ${tr('devices.lastActive', '最后活跃：{time}', { time: deviceLastActiveText(d.lastActiveAt) })}</div>
+          <div class="device-meta">${esc(deviceLastActiveText(d.lastActiveAt))}</div>
         </div>
         ${current ? '' : `<button class="btn ghost" data-device-remove="${esc(id)}">${tr('devices.remove', '登出')}</button>`}
       </div>`;
@@ -6611,6 +6613,28 @@
     return bytes.toFixed(0) + ' B/s';
   }
 
+  function isPortableInstall() {
+    return state.boot?.install?.mode === 'portable';
+  }
+
+  function updateCanAutoInstall() {
+    return state.boot?.install?.canAutoInstall !== false;
+  }
+
+  /** 便携版只下载 portable zip，安装版只下载 Setup，绝不混用。 */
+  function updateAssetFor(u) {
+    if (!u) return null;
+    return isPortableInstall()
+      ? (u.portable || u.Portable || null)
+      : (u.installer || u.Installer || null);
+  }
+
+  function updateInstallStartingToast() {
+    return isPortableInstall()
+      ? tr('toast.portableInstalling', '正在替换程序并重启…')
+      : tr('toast.installStarting', '正在启动安装程序…');
+  }
+
   function updateDownloadStatusUi() {
     const d = state.updateDownload;
     if (!d) return;
@@ -6699,29 +6723,42 @@
     const u = state.update;
     const tag = u?.tag || '';
     const displayVersion = u?.displayVersion || tag;
-    const installer = u?.installer || null;
+    const installer = updateAssetFor(u);
     const download = state.updateDownload && (!state.updateDownload.tag || state.updateDownload.tag === tag)
       ? state.updateDownload : null;
     const phase = download?.phase || '';
     const running = ['starting', 'downloading', 'verifying', 'fallback'].includes(phase);
     const canInstall = phase === 'done' && !!download?.path;
     const failed = phase === 'error' || phase === 'cancelled';
+    const portableManual = isPortableInstall() && !updateCanAutoInstall();
     const belowTarget = !!(displayVersion && info.updateTo && compareVersions(displayVersion, info.updateTo) < 0);
     let action = '';
     let note = '';
     if (state.updateRequiredChecking) {
       action = `<button class="btn" id="updateRequiredPrimary" disabled>${tr('updateRequired.checking', '正在检查可用版本…')}</button>`;
     } else if (canInstall) {
-      action = state.updateRequiredConfirm
-        ? `<button class="btn danger" id="updateRequiredPrimary">${tr('updateRequired.installConfirm', '确认启动安装程序')}</button><button class="btn ghost" id="updateRequiredPrimaryBack">${tr('common.cancel', '取消')}</button>`
-        : `<button class="btn" id="updateRequiredPrimary">${tr('updateRequired.install', '立即安装')}</button>`;
-      note = tr('updateRequired.installBody', '安装包已下载并通过 SHA-256 校验。安装程序启动后，本程序可能需要关闭。');
+      if (portableManual) {
+        action = `<button class="btn" id="updateRequiredPrimary">${tr('update.revealPackage', '打开所在文件夹')}</button>`;
+        note = tr('update.portableManualBody', '当前目录不可写，无法自动替换。已下载的便携包已通过校验，请手动解压并覆盖 WuwatappoNative.exe。');
+      } else {
+        const confirmText = isPortableInstall()
+          ? tr('updateRequired.portableConfirm', '确认替换并重启程序')
+          : tr('updateRequired.installConfirm', '确认启动安装程序');
+        action = state.updateRequiredConfirm
+          ? `<button class="btn danger" id="updateRequiredPrimary">${confirmText}</button><button class="btn ghost" id="updateRequiredPrimaryBack">${tr('common.cancel', '取消')}</button>`
+          : `<button class="btn" id="updateRequiredPrimary">${tr('updateRequired.install', '立即安装')}</button>`;
+        note = isPortableInstall()
+          ? tr('updateRequired.portableInstallBody', '便携包已下载并通过 SHA-256 校验。将替换当前程序并自动重启，程序会自动关闭。')
+          : tr('updateRequired.installBody', '安装包已下载并通过 SHA-256 校验。安装程序启动后，本程序可能需要关闭。');
+      }
     } else if (running) {
       action = `<button class="btn" disabled>${tr('updateRequired.downloading', '下载中…')}</button><button class="btn ghost" id="updateRequiredCancelDownload">${tr('common.cancel', '取消')}</button>`;
     } else if (installer) {
       action = `<button class="btn" id="updateRequiredPrimary">${failed ? tr('update.retryDownload', '重试下载') : tr('updateRequired.download', '下载更新')}</button>`;
     } else if (u) {
-      note = tr('update.noInstaller', '此版本没有可自动下载的安装包，请手动前往 Release 下载');
+      note = isPortableInstall()
+        ? tr('update.noPortable', '此版本没有可自动下载的便携包，请手动前往 Release 下载')
+        : tr('update.noInstaller', '此版本没有可自动下载的安装包，请手动前往 Release 下载');
     } else if (state.updateRequiredCheckError) {
       note = tr('updateRequired.checkFailed', '检查更新失败：{message}', { message: esc(state.updateRequiredCheckError) });
     } else {
@@ -6784,6 +6821,15 @@
     const tag = u?.tag || '';
     const download = state.updateDownload && (!state.updateDownload.tag || state.updateDownload.tag === tag) ? state.updateDownload : null;
     if (download?.phase === 'done' && download.path) {
+      // 便携版目录不可写时只打开下载位置，由用户手动替换。
+      if (isPortableInstall() && !updateCanAutoInstall()) {
+        try {
+          await call('update.reveal');
+        } catch (e) {
+          toast(e.message || tr('update.revealFailed', '打开文件夹失败'), 'err');
+        }
+        return;
+      }
       // 安装前在按钮内二次确认，避免误触。
       if (!state.updateRequiredConfirm) {
         state.updateRequiredConfirm = true;
@@ -6792,7 +6838,7 @@
       }
       try {
         await call('update.install');
-        toast(tr('toast.installStarting', '正在启动安装程序…'));
+        toast(updateInstallStartingToast());
       } catch (e) {
         state.updateRequiredConfirm = false;
         toast(e.message || tr('updateRequired.installFailed', '启动安装程序失败'), 'err');
@@ -6800,7 +6846,7 @@
       }
       return;
     }
-    if (!u?.installer) return;
+    if (!updateAssetFor(u)) return;
     state.updateDownload = { phase: 'starting', tag, message: tr('toast.preparingDownload', '正在准备下载…') };
     renderUpdateRequiredModal();
     try {
@@ -6844,7 +6890,7 @@
     const date = dateValue ? new Date(dateValue).toLocaleDateString(updateDateLocale()) : '';
     const entries = Array.isArray(u.entries) ? u.entries : (Array.isArray(u.Entries) ? u.Entries : []);
     const multi = entries.length > 1;
-    const installer = u.installer || u.Installer;
+    const installer = updateAssetFor(u);
     const download = state.updateDownload && (!state.updateDownload.tag || state.updateDownload.tag === tag)
       ? state.updateDownload : null;
     const phase = download?.phase || '';
@@ -6865,11 +6911,18 @@
         }).join('')
       : (releaseNotesHtml(body) || emptyNotes);
     const status = download?.message || (installer
-      ? tr('update.installerSize', '安装包 {size}；下载后会自动校验 SHA-256', { size: formatUpdateBytes(installer.size) })
-      : tr('update.noInstaller', '此版本没有可自动下载的安装包，请手动前往 Release 下载'));
+      ? (isPortableInstall()
+        ? tr('update.portableSize', '便携包 {size}；下载后会自动校验 SHA-256', { size: formatUpdateBytes(installer.size) })
+        : tr('update.installerSize', '安装包 {size}；下载后会自动校验 SHA-256', { size: formatUpdateBytes(installer.size) }))
+      : (isPortableInstall()
+        ? tr('update.noPortable', '此版本没有可自动下载的便携包，请手动前往 Release 下载')
+        : tr('update.noInstaller', '此版本没有可自动下载的安装包，请手动前往 Release 下载')));
     const meta = download?.source ? ' · ' + download.source : '';
+    const portableManual = isPortableInstall() && !updateCanAutoInstall();
     const downloadButton = !installer ? '' : canInstall
-      ? `<button class="btn" id="updateInstallBtn">${tr('update.installNow', '立即安装')}</button>`
+      ? (portableManual
+        ? `<button class="btn" id="updateRevealBtn">${tr('update.revealPackage', '打开所在文件夹')}</button>`
+        : `<button class="btn" id="updateInstallBtn">${tr('update.installNow', '立即安装')}</button>`)
       : running
         ? `<button class="btn" id="updateDownloadBtn" disabled>${tr('update.downloadingBtn', '下载中…')}</button><button class="btn ghost" id="updateCancelBtn">${tr('common.cancel', '取消')}</button>`
         : `<button class="btn" id="updateDownloadBtn">${phase === 'error' ? tr('update.retryDownload', '重试下载') : tr('update.download', '下载更新')}</button>`;
@@ -8790,6 +8843,7 @@
     const gameModeRemoteCustomPct = Math.max(25, Math.min(200, Math.round((Number(s.gameModeRemoteScale) || 1) * 100)));
     const gameModeRemotePct = gameModeRemoteFollowMain ? gameModeScalePct : gameModeRemoteCustomPct;
     const gameModeRemotePreset = [25, 50, 75, 100, 125, 150, 200].includes(gameModeRemotePct);
+    const gameModeDelaySec = Math.max(0, Math.min(30, Math.round(Number(s.gameModeFullscreenDelaySeconds ?? 5))));
     const opacityPct = Math.max(20, Math.min(100, Math.round((Number(s.opacity) || 1) * 100)));
     const remoteFollowMainOpacity = s.remoteFollowMainOpacity !== false;
     const remoteCustomOpacityPct = Math.max(20, Math.min(100, Math.round((Number(s.remoteOpacity) || 1) * 100)));
@@ -9091,6 +9145,13 @@
           </div>
           <div class="game-mode-profile" id="gameModeProfileBox">
             <div class="game-mode-profile-title">${tr('settings.window.gameModeCustom.badge', '游戏模式')}</div>
+          <div class="setting-item">
+            <div><div class="setting-title">${tr('settings.window.gameModeCustom.delay.title', '全屏触发延迟')}</div><div class="setting-sub">${tr('settings.window.gameModeCustom.delay.sub', '全屏持续达到该时长后才进入游戏模式，默认 5 秒；0 秒为检测到全屏立即进入')}</div></div>
+            <div class="setting-content">
+              <input type="range" min="0" max="30" step="1" value="${gameModeDelaySec}" id="setGameModeFullscreenDelay" style="width:180px" />
+              <span id="gameModeFullscreenDelayVal">${tr('settings.window.gameModeCustom.delay.value', '{sec} 秒', { sec: gameModeDelaySec })}</span>
+            </div>
+          </div>
           <div class="setting-item" data-guide="guide-gamemode" data-guide-name="${esc(tr('guide.link.gamemode', '游戏模式'))}">
             <div><div class="setting-title">${tr('settings.window.gameModeCustom.title', '游戏模式自定义')}</div><div class="setting-sub">${tr('settings.window.gameModeCustom.sub', '全屏或进程规则进入游戏模式时临时应用以下设置，退出后自动恢复')}</div></div>
             <div class="switch ${s.gameModeCustomEnabled ? 'on' : ''}" data-switch="gameModeCustomEnabled"></div>
@@ -9226,6 +9287,13 @@
           <div class="setting-item" data-guide="guide-obs" data-guide-name="${esc(tr('settings.section.obs', 'OBS 采集'))}">
             <div><div class="setting-title">${tr('settings.obs.enable.title', 'OBS 采集窗口')}</div><div class="setting-sub">${tr('settings.obs.enable.sub', '主角完整 GUI（数字/计数条/宝箱/昵称）和键盘/手柄面板一起显示；可自定义背景色或设为透明')}</div></div>
             <div class="switch ${s.captureMode ? 'on' : ''}" data-switch="captureMode"></div>
+          </div>
+          <div class="setting-item">
+            <div><div class="setting-title">${tr('settings.obs.hotkey.title', '采集窗口快捷键')}</div><div class="setting-sub">${tr('settings.obs.hotkey.sub', '与「输入与录制 → 快捷键」中的「OBS 采集窗口」是同一项，两处修改自动同步并保存；点击输入框后按下新组合键，退格清除')}</div></div>
+            <div class="setting-content">
+              <input class="input hotkey-input" style="flex:0 0 132px;width:132px" readonly data-hotkey="capture" data-value="${esc((s.hotkeys || {}).capture || '')}" value="${esc((s.hotkeys || {}).capture || tr('common.notSet', '未设置'))}" />
+              <button class="btn ghost hotkey-clear" data-hotkey-clear="capture">${tr('settings.hotkeys.clear', '清除')}</button>
+            </div>
           </div>
           <div class="setting-item">
             <div><div class="setting-title">${tr('settings.obs.size.title', '采集窗口大小')}</div><div class="setting-sub">${tr('settings.obs.size.sub', '单位像素，指客户区大小；OBS 窗口采集选择 “Wuwatappo Capture”')}</div></div>
@@ -9835,17 +9903,26 @@
   }
 
   function bindHotkeys() {
+    // 同一个快捷键可能同时出现在快捷键列表和 OBS 采集等设置页，rows 存该操作的全部输入框。
     const rows = {};
+    const rowsOf = id => rows[id] || (rows[id] = []);
+    // 两处输入框共享同一配置：任一处改动都写回所有输入框，避免切换页面后显示不一致。
+    const setRowValue = (id, value) => {
+      for (const input of rowsOf(id)) {
+        input.dataset.value = value;
+        input.value = value || tr('common.notSet', '未设置');
+      }
+    };
     let saveTimer = 0;
     let savePending = false;
     let saveBusy = false;
     const collect = () => {
       const table = {};
       for (const a of HOTKEY_ACTIONS) {
-        const input = rows[a.id];
-        if (!input) continue;
+        const inputs = rows[a.id];
+        if (!inputs || !inputs.length) continue;
         // 只读写 data-value，绝不把“未设置/请按下新快捷键”等可翻译显示文案当成逻辑值。
-        table[a.id] = input.dataset.value ?? '';
+        table[a.id] = inputs[0].dataset.value ?? '';
       }
       return table;
     };
@@ -9882,7 +9959,7 @@
     };
     document.querySelectorAll('[data-hotkey]').forEach(input => {
       const id = input.dataset.hotkey;
-      rows[id] = input;
+      rowsOf(id).push(input);
       let listening = false;
       const display = () => input.dataset.value || tr('common.notSet', '未设置');
       input.addEventListener('focus', () => { listening = true; input.value = tr('settings.hotkeys.pressNew', '请按下新快捷键…'); });
@@ -9895,34 +9972,24 @@
         e.preventDefault(); e.stopPropagation();
         if (e.key === 'Escape') { input.blur(); return; }
         if (e.key === 'Backspace' || e.key === 'Delete') {
-          input.dataset.value = '';
+          setRowValue(id, '');
           queueSave();
           input.blur();
           return;
         }
         const chord = hotkeyFromEvent(e);
         if (!chord) return;
-        input.dataset.value = chord;
-        input.value = chord;
+        setRowValue(id, chord);
         queueSave();
         input.blur();
       });
     });
     document.querySelectorAll('[data-hotkey-clear]').forEach(btn => btn.onclick = () => {
-      const input = rows[btn.dataset.hotkeyClear];
-      if (input) {
-        input.dataset.value = '';
-        input.value = tr('common.notSet', '未设置');
-        queueSave();
-      }
+      setRowValue(btn.dataset.hotkeyClear, '');
+      queueSave();
     });
     document.getElementById('hotkeysReset')?.addEventListener('click', async () => {
-      for (const a of HOTKEY_ACTIONS) {
-        const input = rows[a.id];
-        if (!input) continue;
-        input.dataset.value = a.def || '';
-        input.value = a.def || tr('common.notSet', '未设置');
-      }
+      for (const a of HOTKEY_ACTIONS) setRowValue(a.id, a.def || '');
       queueSave();
       await save();
       toast(tr('toast.hotkeyReset', '已恢复默认快捷键'));
@@ -10651,6 +10718,15 @@
     gmo?.addEventListener('change', async () => {
       try { await tryCall('settings.set', { gameModeOpacity: Number(gmo.value) / 100 }); await syncBoot(); } catch { }
     });
+    const gmd = document.getElementById('setGameModeFullscreenDelay');
+    const gameModeDelayText = (sec) => tr('settings.window.gameModeCustom.delay.value', '{sec} 秒', { sec });
+    gmd?.addEventListener('input', () => {
+      const label = document.getElementById('gameModeFullscreenDelayVal');
+      if (label) label.textContent = gameModeDelayText(gmd.value);
+    });
+    gmd?.addEventListener('change', async () => {
+      try { await tryCall('settings.set', { gameModeFullscreenDelaySeconds: Number(gmd.value) }); await syncBoot(); } catch { }
+    });
     const gms = document.getElementById('setGameModeScale');
     const syncGameModeRemoteFollowUi = (pct) => {
       if (!document.getElementById('gameModeRemoteFollowMain')?.checked) return;
@@ -11114,13 +11190,32 @@
     document.getElementById('updateCancelBtn')?.addEventListener('click', async () => {
       try { await tryCall('update.cancel'); } catch { }
     });
+    const revealUpdatePackage = async () => {
+      try {
+        await call('update.reveal');
+      } catch (e) {
+        toast(e.message || tr('update.revealFailed', '打开文件夹失败'), 'err');
+      }
+    };
+    document.getElementById('updateRevealBtn')?.addEventListener('click', revealUpdatePackage);
     document.getElementById('updateInstallBtn')?.addEventListener('click', () => {
+      if (isPortableInstall() && !updateCanAutoInstall()) {
+        revealUpdatePackage();
+        return;
+      }
+      const portable = isPortableInstall();
+      const title = portable
+        ? tr('update.portableInstallTitle', '更新便携版')
+        : tr('update.installTitle', '安装更新');
+      const body = portable
+        ? tr('update.portableInstallBody', '便携包已下载并通过 SHA-256 校验。将替换当前程序并自动重启，程序会自动关闭。')
+        : tr('update.installBody', '安装包已下载并通过 SHA-256 校验。将启动安装程序，当前程序可能需要关闭。');
       modal(`<div class="about">
-        <div class="about-title">${tr('update.installTitle', '安装更新')}</div>
-        <div class="about-note"><p>${tr('update.installBody', '安装包已下载并通过 SHA-256 校验。将启动安装程序，当前程序可能需要关闭。')}</p></div>
+        <div class="about-title">${title}</div>
+        <div class="about-note"><p>${body}</p></div>
         <div class="modal-actions" style="display:flex;gap:10px;justify-content:flex-end;margin-top:12px">
           <button class="btn ghost" id="updateInstallCancel">${tr('update.later', '稍后')}</button>
-          <button class="btn" id="updateInstallConfirm">${tr('update.installNow', '立即安装')}</button>
+          <button class="btn" id="updateInstallConfirm">${portable ? tr('update.portableConfirm', '确认替换并重启') : tr('update.installNow', '立即安装')}</button>
         </div>
       </div>`, host => {
         host.querySelector('#updateInstallCancel').onclick = closeModal;
@@ -11128,7 +11223,7 @@
           try {
             await tryCall('update.install');
             closeModal();
-            toast(tr('toast.installStarting', '正在启动安装程序…'));
+            toast(updateInstallStartingToast());
           } catch { }
         };
       });
@@ -11405,6 +11500,12 @@
         digest: 'sha256:' + '0'.repeat(64),
         size: 65112005,
       },
+      portable: {
+        name: 'WuwatappoNative-0.4.9.1-portable.zip',
+        url: 'https://example.invalid/WuwatappoNative-0.4.9.1-portable.zip',
+        digest: 'sha256:' + '0'.repeat(64),
+        size: 63948208,
+      },
       entries: [],
     };
   }
@@ -11519,6 +11620,7 @@
         forcedOnlineAcceptedVersion: '',
         gameModeRules: [],
         autoGameModeOnFullscreen: true,
+        gameModeFullscreenDelaySeconds: 5,
         gameModeCustomEnabled: false,
         gameModeHideOtherPets: false,
         gameModeOpacity: 1,

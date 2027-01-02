@@ -40,9 +40,8 @@ public sealed class DeviceLimitPayload
             if (item is not JsonObject row) continue;
             string id = (ReadStringExact(row["device_id"]) ?? "").Trim();
             if (id.Length == 0) continue;
-            string name = ReadStringExact(row["device_name"]);
-            if (name == null) name = "";
-            string platform = ReadStringExact(row["platform"]) ?? "";
+            string name = (ReadStringExact(row["device_name"]) ?? "").Trim();
+            string platform = (ReadStringExact(row["platform"]) ?? "").Trim();
             long? lastActive = null;
             if (DeviceSessionRules.TryReadSafeInteger(row["last_active_at"], out long ts) && ts > 0 && ts <= DeviceSessionRules.MaxTimestampMs)
                 lastActive = ts;
@@ -54,8 +53,8 @@ public sealed class DeviceLimitPayload
                 LastActiveAt = lastActive,
             });
         }
-        // 官方约定所有行都无效时整组设备视为无效；空数组仍允许表示没有设备。
-        if (arr.Count > 0 && payload.Devices.Count == 0) return null;
+        // 官方 parseLoginDeviceLimit：没有任何有效设备时整组视为无效（空数组同样无效）。
+        if (payload.Devices.Count == 0) return null;
 
         payload.Count = payload.Devices.Count;
         if (DeviceSessionRules.TryReadSafeInteger(obj["count"], out long count) && count >= 0 && count <= int.MaxValue)
@@ -64,10 +63,11 @@ public sealed class DeviceLimitPayload
         if (DeviceSessionRules.TryReadSafeInteger(obj["limit"], out long limit) && limit > 0 && limit <= int.MaxValue)
             payload.Limit = (int)limit;
 
-        payload.ActiveDeviceId = ReadStringExact(obj["active_device_id"]) ?? "";
-        payload.PendingDeviceId = ReadStringExact(obj["pending_device_id"]) ?? "";
-        payload.KickTicket = ReadStringExact(obj["kick_ticket"]) ?? "";
-        if (DeviceSessionRules.TryReadSafeInteger(obj["kick_expire_at"], out long expire) && expire > 0)
+        payload.ActiveDeviceId = (ReadStringExact(obj["active_device_id"]) ?? "").Trim();
+        payload.PendingDeviceId = (ReadStringExact(obj["pending_device_id"]) ?? "").Trim();
+        payload.KickTicket = (ReadStringExact(obj["kick_ticket"]) ?? "").Trim();
+        if (DeviceSessionRules.TryReadSafeInteger(obj["kick_expire_at"], out long expire)
+            && expire > 0 && expire <= DeviceSessionRules.MaxTimestampMs)
             payload.KickExpireAt = expire;
 
         return payload;

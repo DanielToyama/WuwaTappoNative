@@ -84,6 +84,19 @@ public static class SingleInstance
         }, null, Timeout.Infinite, false);
     }
 
+    /// <summary>只探测单实例锁是否仍被持有（便携版更新助手等待旧实例完全退出时使用）。</summary>
+    internal static bool IsHeld()
+    {
+        try
+        {
+            using var mutex = Mutex.OpenExisting(MutexName);
+            return true;
+        }
+        catch (WaitHandleCannotBeOpenedException) { return false; }
+        catch (UnauthorizedAccessException) { return true; } // 无法确认时按仍占用处理
+        catch (Exception) { return false; }
+    }
+
     /// <summary>提权重启前释放命名对象，否则新的管理员实例会把自己当成第二个实例。</summary>
     public static void ReleaseForRelaunch()
     {
